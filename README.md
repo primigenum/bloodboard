@@ -44,7 +44,7 @@ Paginas de release:
 | `en-0.1.0.zip` | 273436 | `725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip` |
 | `ru-0.1.0.zip` | 307024 | `ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip` |
 | `catalog.json` | 1848 | `3aa430ea56432a7c25aea854b95c573d92c107582e030925efc745d9ac97240c` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/catalog.json` |
-| `SHA256SUMS` | - | - | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/SHA256SUMS` |
+| `SHA256SUMS` | 331 | `8d4e7d341d3263a6c6074fbb0d4c6b681f3726eb0f02c820abd6fb436dfaf811` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/SHA256SUMS` |
 
 ### Assets de `v0.2.1`
 
@@ -52,12 +52,12 @@ Paginas de release:
 |---|---|---|---|
 | `es-0.2.1.zip` | 252922 | `2af24ba4ce62ae0274edc86e7dfb4589617a7202f399bf0597a23591c907c849` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.1/es-0.2.1.zip` |
 | `catalog.json` | 1848 | `3aa430ea56432a7c25aea854b95c573d92c107582e030925efc745d9ac97240c` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.1/catalog.json` |
-| `SHA256SUMS` | - | - | `https://github.com/primigenum/bloodboard/releases/download/v0.2.1/SHA256SUMS` |
+| `SHA256SUMS` | 158 | `3411a110f3fc5239a792ee65eecce66b2c2e9b5864d955c0402fcaf522485125` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.1/SHA256SUMS` |
 
 `catalog.json` es el mismo fichero en ambos releases (y el mismo que va embebido en
 el APK): lista los tres packs con id, version, layout, tamano, SHA-256, licencia y
-URL de descarga. El APK solo descarga nada a traves de la app: los zips se bajan con
-el navegador o con `gh`/`curl` y se importan desde Ajustes.
+URL de descarga. La app no descarga nada: los zips se bajan con el navegador o con
+`gh`/`curl` y se importan desde Ajustes.
 
 ### Verificar integridad
 
@@ -73,7 +73,8 @@ cd ../bloodboard-v0.2.1
 sha256sum -c SHA256SUMS
 ```
 
-Salida esperada:
+Salida esperada: todas las lineas indican coincidencia (en locale ingles
+`OK`; en espanol `La suma coincide`):
 
 ```text
 bloodboard-0.1.10-blood.apk: OK
@@ -142,7 +143,8 @@ en un dispositivo limpio.
    el zip descargado en el selector de archivos del sistema. La app comprueba
    tamano y SHA-256 contra el catalogo; si no coinciden rechaza el archivo y
    conserva el pack anterior. Al terminar aparece `Pack es 0.2.1 instalado` (o el
-   idioma correspondiente) y el pack queda activo.
+   idioma correspondiente); si no estaba activo, pulsa **Activo** en ese pack para
+   seleccionarlo.
 6. Cambia de idioma con la tecla `ES`/`EN`/`RU` (si esta visible) o desde Ajustes;
    el espacio sigue mostrando el idioma activo. El pack ES es el recomendado para
    empezar.
@@ -248,10 +250,10 @@ app/src/main/res/                               recursos, fuentes OFL, method.xm
 app/src/main/assets/catalog.json                catalogo de packs embebido
 app/src/main/assets/licenses/                   textos OFL y CC BY 2.0 FR
 app/src/main/jniLibs/arm64-v8a/                 libteclado_blood.so (motor) y libblood_jni.so
-app/src/main/jni/                               blood_jni.c, cabecera C y Android.mk
 app/src/debug/                                  DebugActivity y stub x86_64 para emulador
 app/src/test/                                   tests JVM (JUnit 4), 16 suites / 229 tests
-jni/                                            fuentes JNI y Android.mk
+jni/                                            blood_jni.c, teclado_blood.h y Android.mk
+                                                (reconstruccion manual de libblood_jni.so con NDK)
 .github/workflows/ci.yml                        tests + build debug + comprobacion de permisos
 ```
 
@@ -303,10 +305,10 @@ almacenamiento.
 5. **Guiar al usuario en los pasos manuales** de la seccion "Instalacion manual":
    descargar la APK, permitir instalar apps desconocidas una vez, activar
    BloodBoard en Ajustes de Android y elegir BloodBoard como teclado, importar el
-   pack ES desde Ajustes de BloodBoard -> Importar pack eligiendo `es-0.2.1.zip`.
-   Comprobacion esperada: en Ajustes -> DICCIONARIOS aparece `Instalado 0.2.1` para
-   Espanol, y al escribir `hol` en un campo de texto aparece `hola` en la franja de
-   sugerencias.
+   pack ES desde Ajustes de BloodBoard -> Importar pack eligiendo `es-0.2.1.zip` y
+   pulsar **Activo** en ese pack si no estaba activo. Comprobacion esperada: en
+   Ajustes -> DICCIONARIOS aparece `Instalado 0.2.1` para Espanol, y al escribir
+   `hol` en un campo de texto aparece `hola` en la franja de sugerencias.
 6. **Importar el pack en el dispositivo** (si se opta por ADB): `adb push
    es-0.2.1.zip /sdcard/Download/es-0.2.1.zip` solo con confirmacion del usuario,
    y despues seguir el paso manual de importacion. La app verifica tamano y

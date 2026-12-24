@@ -21,11 +21,12 @@ Identidad: `primigenum.blood.keyboard`, servicio
   `PackCatalog`/`PackImporter`/`PackStore`, `BloodEngine`/JNI, `SuggestionPolicy`,
   `CursorGesture`, `MultiTouch`.
 - `app/src/main/res/`: recursos, fuentes OFL y `xml/method.xml`.
-- `app/src/main/jni/`: `blood_jni.c`, `teclado_blood.h` y `Android.mk`.
+- `app/src/main/jniLibs/`: binarios prebuilt (`libteclado_blood.so`, `libblood_jni.so`).
 - `app/src/main/assets/`: `catalog.json` y `licenses/`.
 - `app/src/debug/`: `DebugActivity` y stub x86_64 del motor (solo debug).
 - `app/src/test/`: tests JVM (JUnit 4); 16 suites, 229 tests por variante.
-- `jni/`: copia de trabajo de las fuentes JNI; `Android.mk` documenta el build arm64.
+- `jni/`: `blood_jni.c`, `teclado_blood.h` y `Android.mk` para reconstruir
+  `libblood_jni.so` a mano con el NDK (Gradle no compila codigo nativo).
 - Documentacion: `README.md` (instalacion, uso, licencias), `NOTICE`, `LICENSE`.
 
 El motor, formato de packs, C ABI y procedencia de datos estan en

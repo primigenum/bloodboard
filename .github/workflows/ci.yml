@@ -8,8 +8,20 @@ on:
 jobs:
   test-debug:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workspace/teclado_blood_app
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout BloodBoard app
+        uses: actions/checkout@v4
+        with:
+          path: workspace/teclado_blood_app
+
+      - name: Checkout BloodBoard core (catalog and pack fixtures)
+        uses: actions/checkout@v4
+        with:
+          repository: primigenum/bloodboard-core
+          path: workspace/teclado_blood_core
 
       - uses: actions/setup-java@v4
         with:
@@ -22,6 +34,16 @@ jobs:
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           "$sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+
+      # Tests resolve teclado_blood_core/catalog.json, packs/*/rules.json and
+      # build/packs/*.zip from the sibling repository layout; the zips are release
+      # assets, so fetch them into build/packs (gitignored).
+      - name: Fetch published pack zips for tests
+        run: |
+          mkdir -p ../teclado_blood_core/build/packs
+          curl -fsSL -o ../teclado_blood_core/build/packs/es-0.2.1.zip https://github.com/primigenum/bloodboard/releases/download/v0.2.1/es-0.2.1.zip
+          curl -fsSL -o ../teclado_blood_core/build/packs/en-0.1.0.zip https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip
+          curl -fsSL -o ../teclado_blood_core/build/packs/ru-0.1.0.zip https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip
 
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
