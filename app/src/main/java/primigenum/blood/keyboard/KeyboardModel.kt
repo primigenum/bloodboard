@@ -1,0 +1,775 @@
+package primigenum.blood.keyboard
+
+// Pure Kotlin keyboard model: layout, geometry, hit-testing, popup geometry and state
+// transitions. It must stay free of Android imports so it can be unit-tested on the JVM.
+
+enum class Layer { LETTERS, SYMBOLS }
+
+/** Shift cycle: OFF -> ONCE -> ON -> OFF. */
+enum class ShiftState { OFF, ONCE, ON }
+
+enum class KeyAction { TEXT, SHIFT, DELETE, LAYER, ENTER, SYMBOLS_PAGE, SWITCH_LANGUAGE }
+
+/** What a held key does after the long-press delay. */
+enum class LongPressAction { NONE, ALTERNATIVES, SWITCH_IME, OPEN_SETTINGS }
+
+/**
+ * API 30+ can ask the framework to hide the IME navigation bar (`captionBar`), where
+ * Android draws the hide-keyboard and IME-switcher buttons; older APIs cannot.
+ */
+fun shouldHideImeNavBar(sdkInt: Int): Boolean = sdkInt >= 30
+
+data class KeySpec(
+    val id: String,
+    val label: String,
+    val upperLabel: String = label,
+    val action: KeyAction = KeyAction.TEXT,
+    val isLetter: Boolean = false,
+    val alternatives: List<String> = emptyList(),
+    val alternativesUpper: List<String> = emptyList(),
+    val weight: Float = 1f,
+    val displayLabel: String? = null,
+)
+
+/** Density-independent metrics of the keyboard surface around the key area. */
+data class KeyboardMetrics(
+    val rowHeight: Float,
+    val stripHeight: Float,
+    val paddingX: Float,
+    val paddingTop: Float,
+    val paddingBottom: Float,
+    val gapX: Float,
+    val gapY: Float,
+)
+
+/**
+ * Blood key metrics: tall rows (62dp) with narrow but visible gaps and 4dp padding so keys
+ * use more of the surface without overlapping or losing the 48dp strip and 64dp settings seal.
+ */
+object BloodKeyboardMetrics {
+    const val ROW_HEIGHT_DP = 62f
+    const val STRIP_HEIGHT_DP = 48f
+    const val PADDING_X_DP = 4f
+    const val PADDING_TOP_DP = 4f
+    const val PADDING_BOTTOM_DP = 4f
+    const val GAP_X_DP = 6f
+    const val GAP_Y_DP = 8f
+
+    fun toMetrics(density: Float): KeyboardMetrics = KeyboardMetrics(
+        rowHeight = ROW_HEIGHT_DP * density,
+        stripHeight = STRIP_HEIGHT_DP * density,
+        paddingX = PADDING_X_DP * density,
+        paddingTop = PADDING_TOP_DP * density,
+        paddingBottom = PADDING_BOTTOM_DP * density,
+        gapX = GAP_X_DP * density,
+        gapY = GAP_Y_DP * density,
+    )
+}
+
+data class KeyRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    val width: Float get() = right - left
+    val height: Float get() = bottom - top
+    val centerX: Float get() = (left + right) / 2f
+    val centerY: Float get() = (top + bottom) / 2f
+
+    // Half-open on right/bottom so adjacent rects never both claim a border point.
+    fun contains(x: Float, y: Float): Boolean =
+        x >= left && x < right && y >= top && y < bottom
+}
+
+data class PositionedKey(val key: KeySpec, val rect: KeyRect)
+
+sealed class InputAction {
+    data class Commit(val text: String) : InputAction()
+    object Delete : InputAction()
+    object Enter : InputAction()
+    object SwitchLanguage : InputAction()
+}
+
+data class SuggestionStripGeometry(
+    val total: KeyRect,
+    val chips: KeyRect,
+    val settings: KeyRect,
+)
+
+enum class SuggestionStripContent { CHIPS, NO_DICTIONARY, EMPTY }
+
+object SuggestionStrip {
+    const val SETTINGS_WIDTH_DP = 64f
+
+    /**
+     * The 48dp strip always keeps a right-aligned settings button (64dp) so it stays
+     * reachable with or without chips; suggestion chips share only the remaining width.
+     */
+    fun geometry(width: Float, height: Float, density: Float): SuggestionStripGeometry {
+        val safeWidth = width.coerceAtLeast(0f)
+        val safeHeight = height.coerceAtLeast(0f)
+        val settingsWidth = (SETTINGS_WIDTH_DP * density).coerceIn(0f, safeWidth)
+        val chipsWidth = (safeWidth - settingsWidth).coerceAtLeast(0f)
+        return SuggestionStripGeometry(
+            total = KeyRect(0f, 0f, safeWidth, safeHeight),
+            chips = KeyRect(0f, 0f, chipsWidth, safeHeight),
+            settings = KeyRect(chipsWidth, 0f, safeWidth, safeHeight),
+        )
+    }
+
+    fun content(chipsCount: Int, hasDictionary: Boolean): SuggestionStripContent = when {
+        chipsCount > 0 -> SuggestionStripContent.CHIPS
+        !hasDictionary -> SuggestionStripContent.NO_DICTIONARY
+        else -> SuggestionStripContent.EMPTY
+    }
+
+    fun chipRects(geometry: SuggestionStripGeometry, chipCount: Int): List<KeyRect> {
+        val area = geometry.chips
+        if (chipCount <= 0 || area.width <= 0f || area.height <= 0f) return emptyList()
+        val cellWidth = area.width / chipCount
+        return (0 until chipCount).map { index ->
+            KeyRect(
+                left = area.left + index * cellWidth,
+                top = area.top,
+                right = area.left + (index + 1) * cellWidth,
+                bottom = area.bottom,
+            )
+        }
+    }
+
+    fun chipIndexAt(
+        geometry: SuggestionStripGeometry,
+        chipCount: Int,
+        x: Float,
+        y: Float,
+    ): Int? {
+        val area = geometry.chips
+        if (chipCount <= 0 || area.width <= 0f || !area.contains(x, y)) return null
+        val index = ((x - area.left) / area.width * chipCount).toInt()
+        return index.coerceIn(0, chipCount - 1)
+    }
+
+    fun settingsContains(geometry: SuggestionStripGeometry, x: Float, y: Float): Boolean =
+        geometry.settings.contains(x, y)
+}
+
+data class PopupLayout(val rect: KeyRect, val cells: List<KeyRect>)
+
+/**
+ * Pure layout registry keyed by the pack manifest `layout` id. Each spec owns the letter rows
+ * (including the bottom row with the compact language switch key) and spacebar label; symbol
+ * pages and long-press popups stay shared. Unknown ids resolve to Spanish QWERTY.
+ */
+data class LayoutSpec(
+    val id: String,
+    val rows: List<List<KeySpec>>,
+    val spaceLabel: String,
+    val languageCode: String,
+)
+
+object LayoutRegistry {
+    const val QWERTY_ES = "qwerty_es"
+    const val QWERTY_EN = "qwerty_en"
+    const val JCYUKEN = "jcyuken"
+    const val FALLBACK_ID = QWERTY_ES
+
+    private fun letter(lower: String, lowerAlternatives: List<String> = emptyList()): KeySpec {
+        val upper = lower.uppercase()
+        return KeySpec(
+            id = "letter_$lower",
+            label = lower,
+            upperLabel = upper,
+            action = KeyAction.TEXT,
+            isLetter = true,
+            alternatives = lowerAlternatives,
+            alternativesUpper = lowerAlternatives.map { it.uppercase() },
+        )
+    }
+
+    private fun shiftKey(): KeySpec =
+        KeySpec(
+            id = "shift",
+            label = KeyboardLayout.SHIFT_LABEL_OFF,
+            action = KeyAction.SHIFT,
+            weight = 1.5f,
+        )
+
+    private fun deleteKey(): KeySpec =
+        KeySpec(
+            id = "delete",
+            label = KeyboardLayout.LABEL_DELETE,
+            action = KeyAction.DELETE,
+            weight = 1.6f,
+        )
+
+    private fun switchLanguageKey(code: String): KeySpec =
+        KeySpec(
+            id = "switch_language",
+            label = code,
+            action = KeyAction.SWITCH_LANGUAGE,
+            weight = 0.9f,
+        )
+
+    private fun textKey(label: String, id: String): KeySpec =
+        KeySpec(id = id, label = label, action = KeyAction.TEXT, weight = 1f)
+
+    // Label is a single space so commitText receives " " while the key draws the language name.
+    private fun spaceKey(label: String, weight: Float = 5.0f): KeySpec = KeySpec(
+        id = KeyboardController.KEY_SPACE,
+        label = " ",
+        action = KeyAction.TEXT,
+        weight = weight,
+        displayLabel = label,
+    )
+
+    private fun enterKey(): KeySpec =
+        KeySpec(
+            id = "enter",
+            label = KeyboardLayout.LABEL_ENTER,
+            action = KeyAction.ENTER,
+            weight = 1.6f,
+        )
+
+    // Bottom row weights sum to 11 in both variants: the hidden switch hands its 0.9 weight
+    // to the spacebar so the remaining four keys keep their previous widths.
+    private fun bottomRow(
+        languageCode: String,
+        spaceLabel: String,
+        showLanguageKey: Boolean,
+    ): List<KeySpec> {
+        val keys = ArrayList<KeySpec>(if (showLanguageKey) 6 else 5)
+        keys.add(
+            KeySpec(
+                id = "layer",
+                label = KeyboardLayout.LABEL_LETTERS_TOGGLE,
+                action = KeyAction.LAYER,
+                weight = 1.5f,
+            )
+        )
+        if (showLanguageKey) keys.add(switchLanguageKey(languageCode))
+        keys.add(textKey(",", "comma"))
+        keys.add(spaceKey(spaceLabel, if (showLanguageKey) 5.0f else 5.9f))
+        keys.add(textKey(".", "period"))
+        keys.add(enterKey())
+        return keys
+    }
+
+    private fun spanishRows(showLanguageKey: Boolean): List<List<KeySpec>> = listOf(
+        listOf(
+            letter("q"), letter("w"), letter("e", listOf("é")), letter("r"), letter("t"),
+            letter("y"), letter("u", listOf("ú", "ü")), letter("i", listOf("í")),
+            letter("o", listOf("ó")), letter("p"),
+        ),
+        listOf(
+            letter("a", listOf("á")), letter("s"), letter("d"), letter("f"), letter("g"),
+            letter("h"), letter("j"), letter("k"), letter("l"), letter("ñ"),
+        ),
+        listOf(shiftKey()) +
+            listOf("z", "x", "c", "v", "b").map { letter(it) } +
+            listOf(letter("n", listOf("ñ")), letter("m")) +
+            listOf(deleteKey()),
+        bottomRow("ES", "Español", showLanguageKey),
+    )
+
+    private fun englishRows(showLanguageKey: Boolean): List<List<KeySpec>> = listOf(
+        "qwertyuiop".map { letter(it.toString()) },
+        "asdfghjkl".map { letter(it.toString()) },
+        listOf(shiftKey()) + "zxcvbnm".map { letter(it.toString()) } + listOf(deleteKey()),
+        bottomRow("EN", "English", showLanguageKey),
+    )
+
+    private fun russianRows(showLanguageKey: Boolean): List<List<KeySpec>> = listOf(
+        "йцукенгшщзхъ".map { ch ->
+            if (ch == 'е') letter("е", listOf("ё")) else letter(ch.toString())
+        },
+        "фывапролджэ".map { letter(it.toString()) },
+        listOf(shiftKey()) + "ячсмитьбю".map { letter(it.toString()) } + listOf(deleteKey()),
+        bottomRow("RU", "Русский", showLanguageKey),
+    )
+
+    private fun buildSpecs(showLanguageKey: Boolean): Map<String, LayoutSpec> = linkedMapOf(
+        QWERTY_ES to LayoutSpec(QWERTY_ES, spanishRows(showLanguageKey), "Español", "ES"),
+        QWERTY_EN to LayoutSpec(QWERTY_EN, englishRows(showLanguageKey), "English", "EN"),
+        JCYUKEN to LayoutSpec(JCYUKEN, russianRows(showLanguageKey), "Русский", "RU"),
+    )
+
+    private val specs: Map<String, LayoutSpec> = buildSpecs(true)
+    private val specsWithoutLanguageKey: Map<String, LayoutSpec> = buildSpecs(false)
+
+    fun spec(id: String?, showLanguageKey: Boolean = true): LayoutSpec {
+        val table = if (showLanguageKey) specs else specsWithoutLanguageKey
+        return table[id] ?: table.getValue(FALLBACK_ID)
+    }
+
+    fun resolveId(id: String?, showLanguageKey: Boolean = true): String = spec(id, showLanguageKey).id
+}
+
+object KeyboardLayout {
+    const val SHIFT_LABEL_OFF = "Mayús"
+    const val SHIFT_LABEL_ON = "MAYÚS"
+    const val LABEL_SHIFT_ONCE = "Mayús"
+    const val LABEL_DELETE = "Borrar"
+    const val LABEL_ENTER = "Enter"
+    const val LABEL_LETTERS_TOGGLE = "?123"
+    const val LABEL_SYMBOLS_TOGGLE = "ABC"
+    const val LABEL_SYMBOLS_PAGE = "=\\<"
+    const val LABEL_SYMBOLS_PAGE_BACK = "123"
+    const val LABEL_SETTINGS = "Ajustes"
+    const val LABEL_NO_DICTIONARY = "Sin diccionario"
+
+    private fun symbol(
+        label: String,
+        id: String = "sym_$label",
+        weight: Float = 1f,
+        alternatives: List<String> = emptyList(),
+    ): KeySpec = KeySpec(
+        id = id,
+        label = label,
+        action = KeyAction.TEXT,
+        weight = weight,
+        alternatives = alternatives,
+    )
+
+    private fun digit(value: Int): KeySpec =
+        symbol(value.toString(), "digit_$value")
+
+    private fun deleteKey(weight: Float = 1.5f): KeySpec =
+        KeySpec(id = "delete", label = LABEL_DELETE, action = KeyAction.DELETE, weight = weight)
+
+    private fun layerKey(label: String): KeySpec =
+        KeySpec(id = "layer", label = label, action = KeyAction.LAYER, weight = 1.5f)
+
+    private fun symbolsPageKey(label: String, id: String): KeySpec =
+        KeySpec(id = id, label = label, action = KeyAction.SYMBOLS_PAGE, weight = 1.45f)
+
+    private fun symbolSpaceKey(label: String): KeySpec = KeySpec(
+        id = KeyboardController.KEY_SPACE,
+        label = " ",
+        action = KeyAction.TEXT,
+        weight = 5.9f,
+        displayLabel = label,
+    )
+
+    private fun enterKey(): KeySpec =
+        KeySpec(id = "enter", label = LABEL_ENTER, action = KeyAction.ENTER, weight = 1.6f)
+
+    // Symbol rows are grouped by use with 6-7 wide keys per row. Closing signs are primary
+    // keys; their opening forms live in the long-press popup and stay reachable on page two.
+    private val symbolsPageOneTopRows: List<List<KeySpec>> = listOf(
+        (1..9).map { digit(it) } + digit(0),
+        listOf("@", "#", "€", "&", "-", "_", "+").map { symbol(it) },
+        listOf(
+            symbolsPageKey(LABEL_SYMBOLS_PAGE, "sym_equals_less"),
+            symbol("/"),
+            symbol("("),
+            symbol(")"),
+            symbol("!", alternatives = listOf("¡")),
+            symbol("?", alternatives = listOf("¿")),
+            deleteKey(1.5f),
+        ),
+    )
+
+    // Second symbol page: opening signs, punctuation and brackets/operators in 6-7 key rows.
+    private val symbolsPageTwoTopRows: List<List<KeySpec>> = listOf(
+        listOf("¿", "¡").map { symbol(it) } + listOf("*", "\"", "'", ":", ";").map { symbol(it) },
+        listOf("[", "]", "{", "}", "|", "~", "^").map { symbol(it) },
+        listOf(symbolsPageKey(LABEL_SYMBOLS_PAGE_BACK, "sym_page_back")) +
+            listOf("<", ">", "=", "\\").map { symbol(it) } +
+            listOf(deleteKey(1.5f)),
+    )
+
+    private fun symbolBottomRow(spaceLabel: String): List<KeySpec> = listOf(
+        layerKey(LABEL_SYMBOLS_TOGGLE),
+        symbol(",", "comma"),
+        symbolSpaceKey(spaceLabel),
+        symbol(".", "period"),
+        enterKey(),
+    )
+
+    private val symbolRowsCache = HashMap<String, List<List<KeySpec>>>()
+
+    fun rows(
+        layer: Layer,
+        symbolsPage: Int = 1,
+        layoutId: String = LayoutRegistry.FALLBACK_ID,
+        showLanguageKey: Boolean = true,
+    ): List<List<KeySpec>> = when (layer) {
+        Layer.LETTERS -> LayoutRegistry.spec(layoutId, showLanguageKey).rows
+        Layer.SYMBOLS -> {
+            val resolvedId = LayoutRegistry.resolveId(layoutId)
+            val page = if (symbolsPage == 2) 2 else 1
+            symbolRowsCache.getOrPut("$resolvedId:$page") {
+                val spaceLabel = LayoutRegistry.spec(resolvedId).spaceLabel
+                val top = if (page == 2) symbolsPageTwoTopRows else symbolsPageOneTopRows
+                top + listOf(symbolBottomRow(spaceLabel))
+            }
+        }
+    }
+
+    /**
+     * Distributes each row across the full width, including horizontal padding and gaps.
+     * Returns an empty list when the available area cannot hold a positive row height.
+     */
+    fun layout(
+        layer: Layer,
+        width: Float,
+        height: Float,
+        metrics: KeyboardMetrics,
+        symbolsPage: Int = 1,
+        layoutId: String = LayoutRegistry.FALLBACK_ID,
+        showLanguageKey: Boolean = true,
+    ): List<PositionedKey> {
+        val rows = rows(layer, symbolsPage, layoutId, showLanguageKey)
+        val rowCount = rows.size
+        if (rowCount == 0) return emptyList()
+        val usableHeight = height - metrics.paddingTop - metrics.paddingBottom -
+            metrics.gapY * (rowCount - 1)
+        if (usableHeight <= 0f) return emptyList()
+        val rowHeight = usableHeight / rowCount
+        val result = ArrayList<PositionedKey>()
+        var y = metrics.paddingTop
+        for (row in rows) {
+            val usableWidth = width - 2f * metrics.paddingX - metrics.gapX * (row.size - 1)
+            if (usableWidth > 0f) {
+                val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat()
+                var x = metrics.paddingX
+                for (key in row) {
+                    val keyWidth = usableWidth * key.weight / totalWeight
+                    result.add(
+                        PositionedKey(
+                            key = key,
+                            rect = KeyRect(x, y, x + keyWidth, y + rowHeight),
+                        )
+                    )
+                    x += keyWidth + metrics.gapX
+                }
+            }
+            y += rowHeight + metrics.gapY
+        }
+        return result
+    }
+
+    fun hitTest(keys: List<PositionedKey>, x: Float, y: Float): PositionedKey? {
+        for (positioned in keys) {
+            if (positioned.rect.contains(x, y)) return positioned
+        }
+        return null
+    }
+
+    /**
+     * Fixed view height: the suggestion strip is always reserved, so showing or hiding
+     * chips never changes the keyboard height or moves the keys.
+     */
+    fun desiredHeight(
+        metrics: KeyboardMetrics,
+        layoutId: String = LayoutRegistry.FALLBACK_ID,
+        showLanguageKey: Boolean = true,
+    ): Int {
+        val rowCount = rows(Layer.LETTERS, 1, layoutId, showLanguageKey).size
+        return (metrics.stripHeight + metrics.paddingTop + rowCount * metrics.rowHeight +
+            (rowCount - 1) * metrics.gapY + metrics.paddingBottom + 0.5f).toInt()
+    }
+
+    /**
+     * Lays out the active layer below the reserved suggestion strip and above the bottom
+     * gesture/navigation inset. Geometry depends only on size and layer, never on chips.
+     */
+    fun keyboardLayout(
+        layer: Layer,
+        width: Float,
+        height: Float,
+        bottomInset: Float,
+        metrics: KeyboardMetrics,
+        symbolsPage: Int = 1,
+        layoutId: String = LayoutRegistry.FALLBACK_ID,
+        showLanguageKey: Boolean = true,
+    ): List<PositionedKey> {
+        val areaHeight = height - metrics.stripHeight - bottomInset
+        if (width <= 0f || areaHeight <= 0f) return emptyList()
+        return layout(
+            layer, width, areaHeight, metrics, symbolsPage, layoutId, showLanguageKey,
+        ).map { positioned ->
+            val r = positioned.rect
+            PositionedKey(
+                key = positioned.key,
+                rect = KeyRect(
+                    r.left,
+                    r.top + metrics.stripHeight,
+                    r.right,
+                    r.bottom + metrics.stripHeight,
+                ),
+            )
+        }
+    }
+}
+
+object PopupGeometry {
+    // Small popup buttons: 28-34dp cells with a compact frame and a gap over the key.
+    const val CELL_DP = 32f
+    // Word labels (Settings) need a wider cell or the text shrinks to the 8sp floor.
+    const val WORD_CELL_DP = 56f
+    const val CELL_GAP_DP = 4f
+    const val PADDING_DP = 4f
+    const val ANCHOR_GAP_DP = 6f
+
+    /** Cell width per label kind: wide for word labels, compact for single characters. */
+    fun cellWidth(labels: List<String>, density: Float): Float =
+        if (labels.any { it.length > 2 }) WORD_CELL_DP * density else CELL_DP * density
+
+    /**
+     * Places a small alternatives popup above the anchor key with 32dp-high cells, clamped
+     * horizontally inside the view. Falls back below the key only when there is no room
+     * above; the keyboard rows leave 52dp+ above the top row so the popup always fits.
+     */
+    fun layout(
+        anchor: KeyRect,
+        count: Int,
+        viewWidth: Float,
+        viewHeight: Float,
+        density: Float,
+        cellWidth: Float = CELL_DP * density,
+    ): PopupLayout {
+        if (count <= 0 || density <= 0f) return PopupLayout(KeyRect(0f, 0f, 0f, 0f), emptyList())
+        val cellHeight = CELL_DP * density
+        val cellGap = CELL_GAP_DP * density
+        val pad = PADDING_DP * density
+        val anchorGap = ANCHOR_GAP_DP * density
+        val totalWidth = count * cellWidth + (count - 1) * cellGap + 2f * pad
+        val height = cellHeight + 2f * pad
+        val maxLeft = (viewWidth - totalWidth).coerceAtLeast(0f)
+        val left = (anchor.centerX - totalWidth / 2f).coerceIn(0f, maxLeft)
+        var top = anchor.top - anchorGap - height
+        if (top < 0f) {
+            top = anchor.bottom + anchorGap
+            if (top + height > viewHeight) {
+                top = (viewHeight - height).coerceAtLeast(0f)
+            }
+        }
+        val cells = (0 until count).map { index ->
+            val cellLeft = left + pad + index * (cellWidth + cellGap)
+            KeyRect(
+                left = cellLeft,
+                top = top + pad,
+                right = cellLeft + cellWidth,
+                bottom = top + pad + cellHeight,
+            )
+        }
+        return PopupLayout(
+            rect = KeyRect(left, top, left + totalWidth, top + height),
+            cells = cells,
+        )
+    }
+
+    fun cellIndexAt(popup: PopupLayout, x: Float, y: Float): Int? {
+        popup.cells.forEachIndexed { index, cell ->
+            if (cell.contains(x, y)) return index
+        }
+        return null
+    }
+
+    /**
+     * Release rule: a cell under the finger chooses that alternative; releasing on the
+     * anchor without sliding chooses the first alternative; anything else cancels (null).
+     */
+    fun selectionAt(
+        popup: PopupLayout,
+        anchor: KeyRect,
+        x: Float,
+        y: Float,
+    ): Int? {
+        cellIndexAt(popup, x, y)?.let { return it }
+        if (anchor.contains(x, y)) return 0
+        return null
+    }
+
+    /**
+     * Release rule while the popup is open: commit the currently highlighted alternative,
+     * including the nearest cell resolved in gaps or near the popup, and cancel when no
+     * cell is highlighted.
+     */
+    fun releaseIndex(highlight: Int?, alternativeCount: Int): Int? {
+        if (highlight == null || highlight < 0 || highlight >= alternativeCount) return null
+        return highlight
+    }
+
+    /** Closest cell to a point, measured against each cell rectangle. */
+    fun nearestCellIndex(popup: PopupLayout, x: Float, y: Float): Int? {
+        if (popup.cells.isEmpty()) return null
+        var bestIndex = 0
+        var bestDistance = Float.MAX_VALUE
+        popup.cells.forEachIndexed { index, cell ->
+            val dx = when {
+                x < cell.left -> cell.left - x
+                x > cell.right -> x - cell.right
+                else -> 0f
+            }
+            val dy = when {
+                y < cell.top -> cell.top - y
+                y > cell.bottom -> y - cell.bottom
+                else -> 0f
+            }
+            val distance = dx * dx + dy * dy
+            if (distance < bestDistance) {
+                bestDistance = distance
+                bestIndex = index
+            }
+        }
+        return bestIndex
+    }
+
+    /**
+     * Drag highlight: the cell under the finger, the first alternative while still on
+     * the key, or the nearest cell while the finger is within half a cell of the popup.
+     * Moving farther away clears the highlight so releasing there cancels.
+     */
+    fun highlightAt(
+        popup: PopupLayout,
+        anchor: KeyRect,
+        x: Float,
+        y: Float,
+    ): Int? {
+        cellIndexAt(popup, x, y)?.let { return it }
+        if (anchor.contains(x, y)) return 0
+        val slop = (popup.cells.firstOrNull()?.height ?: 0f) * 0.5f
+        val r = popup.rect
+        if (x >= r.left - slop && x < r.right + slop &&
+            y >= r.top - slop && y < r.bottom + slop
+        ) {
+            return nearestCellIndex(popup, x, y)
+        }
+        return null
+    }
+}
+
+class KeyboardController {
+    var layer: Layer = Layer.LETTERS
+        private set
+
+    var shift: ShiftState = ShiftState.OFF
+        private set
+
+    /** True while ShiftState.ONCE was armed automatically at a sentence/word start. */
+    var autoShift: Boolean = false
+        private set
+
+    var symbolsPage: Int = 1
+        private set
+
+    val uppercase: Boolean get() = shift != ShiftState.OFF
+
+    fun reset() {
+        layer = Layer.LETTERS
+        shift = ShiftState.OFF
+        autoShift = false
+        symbolsPage = 1
+    }
+
+    /**
+     * Arms an automatic ONCE only from OFF; never overrides a manual ON or manual ONCE.
+     * Clearing the active start drops an automatic ONCE but keeps a manual shift.
+     */
+    fun applyAutoCapitalize(active: Boolean) {
+        if (active) {
+            if (shift == ShiftState.OFF) {
+                shift = ShiftState.ONCE
+                autoShift = true
+            }
+        } else if (autoShift) {
+            if (shift == ShiftState.ONCE) shift = ShiftState.OFF
+            autoShift = false
+        }
+    }
+
+    fun labelFor(key: KeySpec): String = when {
+        key.action == KeyAction.SHIFT -> shiftLabel(shift)
+        key.isLetter && uppercase -> key.upperLabel
+        key.displayLabel != null -> key.displayLabel
+        else -> key.label
+    }
+
+    fun alternativesFor(key: KeySpec): List<String> {
+        if (!key.isLetter) return if (key.action == KeyAction.TEXT) key.alternatives else emptyList()
+        return if (uppercase) key.alternativesUpper else key.alternatives
+    }
+
+    fun alternativeHint(key: KeySpec): String? = alternativesFor(key).firstOrNull()
+
+    fun longPressAction(key: KeySpec): LongPressAction = when {
+        key.id == KEY_SPACE -> LongPressAction.SWITCH_IME
+        key.action == KeyAction.ENTER -> LongPressAction.OPEN_SETTINGS
+        key.action == KeyAction.TEXT && alternativesFor(key).isNotEmpty() ->
+            LongPressAction.ALTERNATIVES
+        else -> LongPressAction.NONE
+    }
+
+    /** Popup cells a held key shows: its alternatives or the single Settings shortcut. */
+    fun longPressLabels(key: KeySpec): List<String> = when (longPressAction(key)) {
+        LongPressAction.ALTERNATIVES -> alternativesFor(key)
+        LongPressAction.OPEN_SETTINGS -> listOf(KeyboardLayout.LABEL_SETTINGS)
+        else -> emptyList()
+    }
+
+    fun tap(key: KeySpec): InputAction? = when (key.action) {
+        KeyAction.SHIFT -> {
+            autoShift = false
+            shift = nextShift(shift)
+            null
+        }
+        KeyAction.LAYER -> {
+            layer = if (layer == Layer.LETTERS) Layer.SYMBOLS else Layer.LETTERS
+            symbolsPage = 1
+            null
+        }
+        KeyAction.SYMBOLS_PAGE -> {
+            if (layer == Layer.SYMBOLS) {
+                symbolsPage = if (symbolsPage == 1) 2 else 1
+            }
+            null
+        }
+        KeyAction.DELETE -> InputAction.Delete
+        KeyAction.ENTER -> InputAction.Enter
+        KeyAction.SWITCH_LANGUAGE -> InputAction.SwitchLanguage
+        KeyAction.TEXT -> {
+            val text = if (key.isLetter && uppercase) key.upperLabel else key.label
+            // ONCE is consumed by a letter; ON persists. Symbols, space and punctuation do not.
+            if (key.isLetter) {
+                if (shift == ShiftState.ONCE) shift = ShiftState.OFF
+                autoShift = false
+            }
+            InputAction.Commit(text)
+        }
+    }
+
+    fun commitAlternative(key: KeySpec, index: Int): InputAction.Commit? {
+        val options = alternativesFor(key)
+        if (options.isEmpty()) return null
+        val chosen = options[index.coerceIn(0, options.lastIndex)]
+        // Shift ONCE is only consumed by letters, matching normal taps on symbols.
+        if (key.isLetter) {
+            if (shift == ShiftState.ONCE) shift = ShiftState.OFF
+            autoShift = false
+        }
+        return InputAction.Commit(chosen)
+    }
+
+    companion object {
+        const val KEY_SPACE = "space"
+        const val LONG_PRESS_MS = 450L
+        const val SPACE_LONG_PRESS_MS = 400L
+        const val DELETE_REPEAT_INITIAL_MS = 400L
+        const val DELETE_REPEAT_INTERVAL_MS = 55L
+
+        fun nextShift(current: ShiftState): ShiftState = when (current) {
+            ShiftState.OFF -> ShiftState.ONCE
+            ShiftState.ONCE -> ShiftState.ON
+            ShiftState.ON -> ShiftState.OFF
+        }
+
+        fun shiftLabel(state: ShiftState): String = when (state) {
+            ShiftState.OFF -> KeyboardLayout.SHIFT_LABEL_OFF
+            ShiftState.ONCE -> KeyboardLayout.LABEL_SHIFT_ONCE
+            ShiftState.ON -> KeyboardLayout.SHIFT_LABEL_ON
+        }
+    }
+}

@@ -1,0 +1,54 @@
+BloodBoard
+Copyright 2026 Primigenum
+SPDX-License-Identifier: MIT-0
+
+This repository's source code and original assets are released under the MIT No
+Attribution license (see LICENSE). MIT-0 does not require attribution; the notices
+below cover third-party material distributed with the app and its dictionary packs.
+
+Tatoeba sentence exports (dictionary data)
+------------------------------------------
+License text: app/src/main/assets/licenses/Tatoeba-CC-BY-2.0-FR.txt
+Also kept in the core repository: teclado_blood_core/licenses/Tatoeba-CC-BY-2.0-FR.txt
+
+The Spanish, English and Russian pack lexicons and n-grams are derived from the
+Tatoeba sentence exports (spa_sentences.tsv.bz2, eng_sentences.tsv.bz2 and
+rus_sentences.tsv.bz2) available at
+https://downloads.tatoeba.org/exports/per_language/
+Source works: Tatoeba contributors, https://tatoeba.org
+License: Creative Commons Attribution 2.0 France (CC BY 2.0 FR),
+https://creativecommons.org/licenses/by/2.0/fr/
+Attribution: Tatoeba contributors, CC BY 2.0 FR, https://tatoeba.org; BloodBoard project
+Modifications: the sentences were tokenized, lowercased/folded with the BloodBoard
+pack rules, frequency-filtered, and the resulting frequencies and n-grams were
+merged with the BloodBoard curated lexicon and n-grams and re-serialized as
+lexicon.txt (word<TAB>frequency) and ngrams.txt (context<TAB>next<TAB>weight).
+
+Fonts
+-----
+Files: app/src/main/res/font/openmono_kinky_regular.ttf,
+app/src/main/res/font/openmono_kinky_medium.ttf,
+app/src/main/res/font/openmono_kinky_bold.ttf,
+app/src/main/res/font/openmono_cond_medium.ttf,
+app/src/main/res/font/anton_regular.ttf
+
+License: SIL Open Font License 1.1 (OFL-1.1).
+OpenMono is Anomaly's typeface, built on Iosevka by Renzhi Li (Belleve Invis);
+copyright 2015-2026 Renzhi Li (Belleve Invis), 2025 Ahmed Hatem, 2026 Anomaly.
+The OpenMono files in the app are subsets made for this project.
+Anton: copyright 2020 The Anton Project Authors
+(https://github.com/googlefonts/AntonFont.git).
+Full OFL texts: app/src/main/assets/licenses/OpenMono-OFL.txt and
+app/src/main/assets/licenses/anton-OFL.txt (also shown in the app's Licencias dialog).
+
+Blood visual style
+------------------
+The Blood theme's colors and typography tokens are inspired by blood-lang.org
+(a project by Anomaly), licensed under MIT. Blood is a separate project; BloodBoard
+uses the Blood language for its prediction engine and is not an official Blood
+project. No affiliation or endorsement is implied.
+
+Data authorship
+---------------
+The curated lexicons, n-grams and rules were authored for BloodBoard; no data was
+copied from Claviatura or other third-party keyboard projects.

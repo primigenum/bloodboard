@@ -1,0 +1,1113 @@
+package primigenum.blood.keyboard
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sqrt
+
+/**
+ * Minimal keyboard surface drawn with Canvas. Geometry and state live in KeyboardModel.kt;
+ * this class maps touch events, timers, the suggestion strip and painting.
+ */
+class BloodKeyboardView(
+    context: Context,
+    private val listener: Listener,
+) : View(context) {
+
+    interface Listener {
+        fun onCommitText(text: String)
+        fun onDeleteBackward()
+        fun onEditorAction()
+        fun onSuggestionSelected(index: Int)
+        fun onRequestNextInputMethod()
+        fun onSettingsRequested()
+        fun onSwitchLanguage()
+
+        /** Horizontal slide over the spacebar; positive moves right, negative left. */
+        fun onCursorMove(steps: Int)
+    }
+
+    private val controller = KeyboardController()
+    private val density = resources.displayMetrics.density
+    private val typefaces = BloodTypefaces(resources)
+
+    private var keyboardTheme: KeyboardTheme = KeyboardTheme.DEFAULT
+    private var palette: KeyboardPalette = KeyboardPalettes.forTheme(keyboardTheme)
+    private var chipCornerRadius = palette.chipRadiusDp * density
+    private var windowCornerRadius = palette.windowRadiusDp * density
+    private var suggestionsEnabled: Boolean = true
+    private var keyShape: KeyShape = KeyShape.DEFAULT
+    private var layoutId: String = LayoutRegistry.FALLBACK_ID
+    private var languageKeyVisible: Boolean = KeyboardSettings.DEFAULT_LANGUAGE_KEY
+
+    private val strokeWidth = 1f * density
+    private val letterTextSize = 21f * density
+    private val labelTextSize = 14f * density
+    private val spaceTextSize = 13f * density
+    private val alternativeHintTextSize = 9f * density
+    private val popupTextSize = 18f * density
+    private val minTextSize = 8f * density
+    private val stripHeight = 48f * density
+    private val bloodMetrics = BloodKeyboardMetrics.toMetrics(density)
+    private val classicMetrics = KeyboardMetrics(
+        rowHeight = 46f * density,
+        stripHeight = stripHeight,
+        paddingX = 6f * density,
+        paddingTop = 8f * density,
+        paddingBottom = 8f * density,
+        gapX = 10f * density,
+        gapY = 16f * density,
+    )
+    private var metrics = bloodMetrics
+
+    private var keys: List<PositionedKey> = emptyList()
+    private var keysLayer: Layer? = null
+    private var keysSymbolsPage: Int = -1
+    private var keysLayout: String = ""
+    private var keysShowLanguageKey: Boolean = true
+    private var keysWidth: Int = -1
+    private var keysHeight: Int = -1
+    private var keysBottomInset: Int = -1
+    private var bottomInset: Int = 0
+
+    private var suggestions: List<SuggestionChip> = emptyList()
+    private var hasDictionary: Boolean = false
+    private val activePointers = ActivePointers()
+
+    private val stripPressedIndex: Int?
+        get() = activePointers.firstOfKind(PointerKind.STRIP)?.stripIndex
+    private val settingsPressed: Boolean
+        get() = activePointers.hasKind(PointerKind.SETTINGS)
+
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val cursorStepPx = CursorSlide.STEP_DP * density
+
+    private var popup: PopupLayout? = null
+    private var popupKey: PositionedKey? = null
+    private var popupAlternatives: List<String> = emptyList()
+    private var popupSelection: Int? = null
+
+    private var pressScale: Float = 1f
+    private var pressScaleFrom: Float = 1f
+    private var pressScaleTarget: Float = 1f
+    private var pressAnimationStart: Long = 0L
+
+    private var pressRevealActive: Boolean = false
+    private var pressRevealProgress: Float = 0f
+    private var pressRevealStart: Long = 0L
+    private var pressRevealTouchX: Float = 0f
+    private var pressRevealTouchY: Float = 0f
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    // Fixed shader created once; normal Blood keys draw a local-height path so the gradient
+    // maps to each key without allocating a shader per key in onDraw.
+    private val bloodKeyFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        shader = LinearGradient(
+            0f,
+            0f,
+            0f,
+            bloodMetrics.rowHeight,
+            intArrayOf(
+                BloodTheme.KEY_FILL_TOP,
+                BloodTheme.KEY_FILL_MID,
+                BloodTheme.KEY_FILL_BASE,
+            ),
+            floatArrayOf(0f, 0.62f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+    }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = this@BloodKeyboardView.strokeWidth
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = typefaces.bodyMedium
+    }
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.RIGHT
+        typeface = typefaces.bodyBold
+        textSize = alternativeHintTextSize
+    }
+    private val rect = RectF()
+    private val localKeyRect = RectF()
+    private val keyPath = Path()
+
+    // Two scheduled ticks (midpoint and completion) keep the press reveal cheap:
+    // progress is derived from uptime, with no allocation and no per-frame loop.
+    private val pressRevealRunnable = object : Runnable {
+        override fun run() {
+            if (!pressRevealActive) return
+            val elapsed = (SystemClock.uptimeMillis() - pressRevealStart).coerceAtLeast(0L)
+            val fraction = (elapsed.toFloat() / BloodTheme.PRESS_REVEAL_MS).coerceIn(0f, 1f)
+            pressRevealProgress = fraction
+            if (fraction >= 1f) pressRevealActive = false
+            invalidate()
+        }
+    }
+
+    private val pressAnimationRunnable = object : Runnable {
+        override fun run() {
+            val elapsed = (SystemClock.uptimeMillis() - pressAnimationStart).toFloat()
+            val duration = BloodTheme.PRESS_FEEDBACK_MS.toFloat()
+            val fraction = if (duration <= 0f) 1f else (elapsed / duration).coerceIn(0f, 1f)
+            pressScale = pressScaleFrom + (pressScaleTarget - pressScaleFrom) * fraction
+            invalidate()
+            if (fraction < 1f) postOnAnimation(this)
+        }
+    }
+
+    /** Applies persisted theme and suggestion visibility without rebuilding the view. */
+    fun setSettings(settings: KeyboardSettings) {
+        var changed = false
+        if (keyboardTheme != settings.theme) {
+            keyboardTheme = settings.theme
+            palette = KeyboardPalettes.forTheme(settings.theme)
+            chipCornerRadius = palette.chipRadiusDp * density
+            windowCornerRadius = palette.windowRadiusDp * density
+            cancelPressReveal()
+            val nextMetrics = if (settings.theme == KeyboardTheme.BLOOD) bloodMetrics else classicMetrics
+            if (nextMetrics != metrics) {
+                metrics = nextMetrics
+                keys = emptyList()
+                keysLayer = null
+                keysSymbolsPage = -1
+                keysLayout = ""
+                keysShowLanguageKey = languageKeyVisible
+                keysWidth = -1
+                keysHeight = -1
+                requestLayout()
+            }
+            changed = true
+        }
+        if (suggestionsEnabled != settings.suggestions) {
+            suggestionsEnabled = settings.suggestions
+            if (!suggestionsEnabled) {
+                val strip = activePointers.firstOfKind(PointerKind.STRIP)
+                if (strip != null) {
+                    removePointer(strip)
+                    updatePressScale()
+                }
+            }
+            changed = true
+        }
+        if (keyShape != settings.keyShape) {
+            keyShape = settings.keyShape
+            changed = true
+        }
+        if (languageKeyVisible != settings.languageKey) {
+            languageKeyVisible = settings.languageKey
+            keys = emptyList()
+            keysLayer = null
+            keysSymbolsPage = -1
+            keysLayout = ""
+            keysShowLanguageKey = languageKeyVisible
+            keysWidth = -1
+            keysHeight = -1
+            keysBottomInset = -1
+            clearGesture()
+            requestLayout()
+            changed = true
+        }
+        if (changed) invalidate()
+    }
+
+    /** Switches the letter rows and spacebar label to the layout declared by the active pack. */
+    fun setLayout(id: String) {
+        val resolved = LayoutRegistry.resolveId(id)
+        if (resolved == layoutId) return
+        layoutId = resolved
+        keys = emptyList()
+        keysLayout = ""
+        requestLayout()
+        invalidate()
+    }
+
+    /** Called on field changes and lifecycle resets: shift off, letters layer, no gesture. */
+    fun resetState() {
+        clearGesture()
+        controller.reset()
+        invalidate()
+    }
+
+    /** Reflects automatic sentence capitalization from the host editor into the shift key. */
+    fun applyAutoCapitalize(active: Boolean) {
+        controller.applyAutoCapitalize(active)
+        invalidate()
+    }
+
+    /** Bottom navigation/gesture inset kept clear below the bottom key row. */
+    fun setBottomInset(inset: Int) {
+        val clamped = inset.coerceAtLeast(0)
+        if (clamped == bottomInset) return
+        bottomInset = clamped
+        requestLayout()
+        invalidate()
+    }
+
+    /**
+     * Chips are supplied by the service on the main thread; empty hides the chips but the
+     * strip area stays reserved so the keyboard height and key positions never change.
+     */
+    fun setSuggestions(chips: List<SuggestionChip>) {
+        val next = if (suggestionsEnabled) chips else emptyList()
+        if (next == suggestions) return
+        suggestions = next
+        val strip = activePointers.firstOfKind(PointerKind.STRIP)
+        if (strip != null) {
+            removePointer(strip)
+            updatePressScale()
+        }
+        invalidate()
+    }
+
+    /** Whether a valid installed pack is loaded; without one the strip shows the empty-pack notice. */
+    fun setHasDictionary(hasDictionary: Boolean) {
+        if (this.hasDictionary == hasDictionary) return
+        this.hasDictionary = hasDictionary
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        // Drop any pending long-press, popup and delete timers so nothing fires detached.
+        clearGesture()
+        removeCallbacks(pressAnimationRunnable)
+        removeCallbacks(pressRevealRunnable)
+        pressScale = 1f
+        pressScaleFrom = 1f
+        pressScaleTarget = 1f
+        super.onDetachedFromWindow()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val desiredHeight =
+            KeyboardLayout.desiredHeight(metrics, layoutId, languageKeyVisible) + bottomInset
+        val minWidth = (320f * density).toInt()
+        val measuredWidth = resolveSize(minWidth, widthMeasureSpec)
+        val measuredHeight = resolveSize(desiredHeight, heightMeasureSpec)
+        setMeasuredDimension(measuredWidth, measuredHeight)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        keys = emptyList()
+        keysLayer = null
+        keysSymbolsPage = -1
+        keysLayout = ""
+        keysShowLanguageKey = languageKeyVisible
+        keysWidth = -1
+        keysHeight = -1
+        keysBottomInset = -1
+    }
+
+    private fun ensureKeys() {
+        val w = width
+        val h = height
+        if (w <= 0 || h <= 0 || h.toFloat() <= stripHeight + bottomInset) {
+            keys = emptyList()
+            return
+        }
+        if (keysWidth == w && keysHeight == h && keysLayer == controller.layer &&
+            keysSymbolsPage == controller.symbolsPage && keysLayout == layoutId &&
+            keysShowLanguageKey == languageKeyVisible &&
+            keysBottomInset == bottomInset && keys.isNotEmpty()
+        ) {
+            return
+        }
+        keys = KeyboardLayout.keyboardLayout(
+            layer = controller.layer,
+            width = w.toFloat(),
+            height = h.toFloat(),
+            bottomInset = bottomInset.toFloat(),
+            metrics = metrics,
+            symbolsPage = controller.symbolsPage,
+            layoutId = layoutId,
+            showLanguageKey = languageKeyVisible,
+        )
+        keysLayer = controller.layer
+        keysSymbolsPage = controller.symbolsPage
+        keysLayout = layoutId
+        keysShowLanguageKey = languageKeyVisible
+        keysWidth = w
+        keysHeight = h
+        keysBottomInset = bottomInset
+    }
+
+    private fun clearGesture() {
+        val removed = activePointers.clearAll()
+        for (gesture in removed) cancelPointerTasks(gesture)
+        clearPopup()
+        cancelPressReveal()
+        animatePressScale(1f)
+    }
+
+    private fun cancelPointerTasks(gesture: PointerGesture) {
+        gesture.longPressTask?.let { removeCallbacks(it) }
+        gesture.spaceLongPressTask?.let { removeCallbacks(it) }
+        gesture.deleteRepeatTask?.let { removeCallbacks(it) }
+        gesture.longPressTask = null
+        gesture.spaceLongPressTask = null
+        gesture.deleteRepeatTask = null
+    }
+
+    private fun clearPopup() {
+        popup = null
+        popupKey = null
+        popupAlternatives = emptyList()
+        popupSelection = null
+    }
+
+    private fun removePointer(gesture: PointerGesture) {
+        if (activePointers.get(gesture.pointerId) === gesture) {
+            activePointers.remove(gesture.pointerId)
+        }
+        cancelPointerTasks(gesture)
+        if (gesture.popupActive) clearPopup()
+    }
+
+    private fun updatePressScale() {
+        animatePressScale(if (activePointers.anyPressFeedback()) BloodTheme.PRESS_SCALE else 1f)
+    }
+
+    private fun cancelPressReveal() {
+        removeCallbacks(pressRevealRunnable)
+        pressRevealActive = false
+        pressRevealProgress = 0f
+    }
+
+    private fun startPressReveal(x: Float, y: Float) {
+        cancelPressReveal()
+        pressRevealTouchX = x
+        pressRevealTouchY = y
+        if (keyboardTheme != KeyboardTheme.BLOOD) return
+        pressRevealStart = SystemClock.uptimeMillis()
+        pressRevealActive = true
+        // Midpoint and completion invalidations; progress comes from uptime.
+        val half = BloodTheme.PRESS_REVEAL_MS / 2
+        postDelayed(pressRevealRunnable, half)
+        postDelayed(pressRevealRunnable, BloodTheme.PRESS_REVEAL_MS)
+    }
+
+    private fun animatePressScale(target: Float) {
+        if (pressScaleTarget == target) return
+        removeCallbacks(pressAnimationRunnable)
+        pressScaleFrom = pressScale
+        pressScaleTarget = target
+        pressAnimationStart = SystemClock.uptimeMillis()
+        invalidate()
+        postOnAnimation(pressAnimationRunnable)
+    }
+
+    private fun scaled(source: KeyRect): KeyRect {
+        if (pressScale >= 0.999f) return source
+        val halfWidth = source.width * pressScale / 2f
+        val halfHeight = source.height * pressScale / 2f
+        return KeyRect(
+            left = source.centerX - halfWidth,
+            top = source.centerY - halfHeight,
+            right = source.centerX + halfWidth,
+            bottom = source.centerY + halfHeight,
+        )
+    }
+
+    private fun stripGeometry(): SuggestionStripGeometry =
+        SuggestionStrip.geometry(width.toFloat(), stripHeight, density)
+
+    private fun suggestionIndexAt(x: Float, y: Float): Int? {
+        if (!suggestionsEnabled || suggestions.isEmpty() || width <= 0) return null
+        return SuggestionStrip.chipIndexAt(stripGeometry(), suggestions.size, x, y)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                // A fresh down starts a new gesture; drop anything left from a stale stream.
+                if (!activePointers.isEmpty) clearGesture()
+                startPointer(event, event.actionIndex)
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                startPointer(event, event.actionIndex)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                var changed = false
+                for (index in 0 until event.pointerCount) {
+                    val gesture = activePointers.get(event.getPointerId(index)) ?: continue
+                    if (movePointer(gesture, event.getX(index), event.getY(index))) changed = true
+                }
+                if (changed) invalidate()
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val index = event.actionIndex
+                finishPointer(event.getPointerId(index), event.getX(index), event.getY(index))
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val index = event.actionIndex
+                finishPointer(event.getPointerId(index), event.getX(index), event.getY(index))
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                clearGesture()
+                invalidate()
+                return true
+            }
+            else -> return super.onTouchEvent(event)
+        }
+    }
+
+    /** Starts a gesture for the pointer at [index]; ignored touches never enter the map. */
+    private fun startPointer(event: MotionEvent, index: Int) {
+        val pointerId = event.getPointerId(index)
+        val x = event.getX(index)
+        val y = event.getY(index)
+        if (y < stripHeight) {
+            val geometry = stripGeometry()
+            if (SuggestionStrip.settingsContains(geometry, x, y)) {
+                if (activePointers.hasKind(PointerKind.SETTINGS)) return
+                activePointers.add(PointerGesture(pointerId, PointerKind.SETTINGS, downX = x, downY = y))
+                updatePressScale()
+                invalidate()
+                return
+            }
+            val hit = suggestionIndexAt(x, y) ?: return
+            if (activePointers.hasKind(PointerKind.STRIP)) return
+            val gesture = PointerGesture(pointerId, PointerKind.STRIP, downX = x, downY = y)
+            gesture.stripIndex = hit
+            activePointers.add(gesture)
+            updatePressScale()
+            invalidate()
+            return
+        }
+        ensureKeys()
+        val hit = KeyboardLayout.hitTest(keys, x, y) ?: return
+        activePointers.get(pointerId)?.let { removePointer(it) }
+        val kind =
+            if (hit.key.id == KeyboardController.KEY_SPACE) PointerKind.SPACE else PointerKind.KEY
+        val gesture = PointerGesture(pointerId, kind, hit, x, y)
+        activePointers.add(gesture)
+        startPressReveal(x, y)
+        updatePressScale()
+        when (hit.key.action) {
+            KeyAction.DELETE -> {
+                listener.onDeleteBackward()
+                val repeat = object : Runnable {
+                    override fun run() {
+                        val current = activePointers.get(pointerId)
+                        if (current !== gesture) return
+                        if (current.key?.key?.action != KeyAction.DELETE) return
+                        listener.onDeleteBackward()
+                        postDelayed(this, KeyboardController.DELETE_REPEAT_INTERVAL_MS)
+                    }
+                }
+                gesture.deleteRepeatTask = repeat
+                postDelayed(repeat, KeyboardController.DELETE_REPEAT_INITIAL_MS)
+            }
+            else -> when (controller.longPressAction(hit.key)) {
+                LongPressAction.ALTERNATIVES, LongPressAction.OPEN_SETTINGS -> {
+                    val task = object : Runnable {
+                        override fun run() {
+                            if (activePointers.get(pointerId) !== gesture) return
+                            if (gesture.popupActive || popup != null) return
+                            val anchor = gesture.key ?: return
+                            val labels = controller.longPressLabels(anchor.key)
+                            if (labels.isEmpty()) return
+                            popup = PopupGeometry.layout(
+                                anchor = anchor.rect,
+                                count = labels.size,
+                                viewWidth = width.toFloat(),
+                                viewHeight = height.toFloat(),
+                                density = density,
+                                cellWidth = PopupGeometry.cellWidth(labels, density),
+                            )
+                            popupKey = anchor
+                            popupAlternatives = labels
+                            popupSelection = 0
+                            gesture.popupActive = true
+                            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            invalidate()
+                        }
+                    }
+                    gesture.longPressTask = task
+                    postDelayed(task, KeyboardController.LONG_PRESS_MS)
+                }
+                LongPressAction.SWITCH_IME -> {
+                    val task = object : Runnable {
+                        override fun run() {
+                            if (activePointers.get(pointerId) !== gesture) return
+                            val anchor = gesture.key ?: return
+                            if (anchor.key.id != KeyboardController.KEY_SPACE) return
+                            gesture.spaceLongPressFired = true
+                            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            listener.onRequestNextInputMethod()
+                            invalidate()
+                        }
+                    }
+                    gesture.spaceLongPressTask = task
+                    postDelayed(task, KeyboardController.SPACE_LONG_PRESS_MS)
+                }
+                LongPressAction.NONE -> Unit
+            }
+        }
+        invalidate()
+    }
+
+    /** Applies one pointer's move; returns whether the frame needs a redraw. */
+    private fun movePointer(gesture: PointerGesture, x: Float, y: Float): Boolean {
+        when (gesture.kind) {
+            PointerKind.SETTINGS -> {
+                if (!SuggestionStrip.settingsContains(stripGeometry(), x, y)) {
+                    removePointer(gesture)
+                    updatePressScale()
+                    return true
+                }
+                return false
+            }
+            PointerKind.STRIP -> {
+                val hit = suggestionIndexAt(x, y)
+                if (hit != gesture.stripIndex) {
+                    gesture.stripIndex = hit
+                    updatePressScale()
+                    return true
+                }
+                return false
+            }
+            else -> Unit
+        }
+        val key = gesture.key ?: return false
+        if (gesture.popupActive) {
+            val currentPopup = popup ?: return false
+            val anchor = popupKey?.rect ?: return false
+            val selection = PopupGeometry.highlightAt(currentPopup, anchor, x, y)
+            if (selection != popupSelection) {
+                popupSelection = selection
+                return true
+            }
+            return false
+        }
+        if (gesture.spaceLongPressFired) {
+            if (!KeyTouchSlop.contains(key.rect, x, y, touchSlop)) {
+                removePointer(gesture)
+                updatePressScale()
+                return true
+            }
+            return false
+        }
+        if (gesture.kind == PointerKind.SPACE && !gesture.cursorMode) {
+            val dx = x - gesture.downX
+            val dy = y - gesture.downY
+            if (CursorSlide.shouldEnterCursorMode(dx, dy, touchSlop)) {
+                gesture.cursorMode = true
+                gesture.spaceLongPressTask?.let { removeCallbacks(it) }
+                gesture.spaceLongPressTask = null
+                gesture.longPressTask?.let { removeCallbacks(it) }
+                gesture.longPressTask = null
+            } else if (CursorSlide.shouldCancelVertical(dx, dy, touchSlop)) {
+                // A vertical slide abandons the space tap and its IME picker timer.
+                removePointer(gesture)
+                updatePressScale()
+                return true
+            } else {
+                return false
+            }
+        }
+        if (gesture.cursorMode) {
+            // Sliding outside the key rect keeps cursor mode alive; only steps matter.
+            val steps = CursorSlide.stepsBetween(x, gesture.cursorAnchorX, cursorStepPx)
+            if (steps != 0) {
+                listener.onCursorMove(steps)
+                gesture.cursorAnchorX += steps * cursorStepPx
+            }
+            return true
+        }
+        if (!KeyTouchSlop.contains(key.rect, x, y, touchSlop)) {
+            // Drifting past the key plus slop cancels tap, long-press and delete repeat.
+            removePointer(gesture)
+            updatePressScale()
+            return true
+        }
+        return false
+    }
+
+    /** Finishes the gesture of the pointer that lifted; other pointers keep their state. */
+    private fun finishPointer(pointerId: Int, x: Float, y: Float) {
+        val gesture = activePointers.get(pointerId) ?: return
+        when (gesture.kind) {
+            PointerKind.SETTINGS -> {
+                val activated = SuggestionStrip.settingsContains(stripGeometry(), x, y)
+                removePointer(gesture)
+                updatePressScale()
+                if (activated) listener.onSettingsRequested()
+                invalidate()
+            }
+            PointerKind.STRIP -> {
+                val hit = suggestionIndexAt(x, y)
+                removePointer(gesture)
+                updatePressScale()
+                if (hit != null) listener.onSuggestionSelected(hit)
+                invalidate()
+            }
+            PointerKind.KEY, PointerKind.SPACE -> finishKeyGesture(gesture, x, y)
+        }
+    }
+
+    private fun finishKeyGesture(gesture: PointerGesture, x: Float, y: Float) {
+        val currentPopup = popup
+        val anchor = popupKey
+        val alternatives = popupAlternatives
+        if (gesture.popupActive && currentPopup != null && anchor != null) {
+            // The highlighted cell wins (including nearest cells in gaps); no highlight cancels.
+            // Enter's single entry opens Settings instead of committing text.
+            val index = PopupGeometry.releaseIndex(popupSelection, alternatives.size)
+            if (index != null) {
+                if (controller.longPressAction(anchor.key) == LongPressAction.OPEN_SETTINGS) {
+                    listener.onSettingsRequested()
+                } else {
+                    val action = controller.commitAlternative(anchor.key, index)
+                    if (action != null) listener.onCommitText(action.text)
+                }
+            }
+        } else {
+            val target = gesture.releaseCommitKey(x, y, touchSlop)
+            if (target != null) performTap(target.key)
+        }
+        removePointer(gesture)
+        updatePressScale()
+        invalidate()
+    }
+
+    private fun performTap(key: KeySpec) {
+        when (val action = controller.tap(key)) {
+            null -> Unit
+            is InputAction.Commit -> listener.onCommitText(action.text)
+            InputAction.Delete -> listener.onDeleteBackward()
+            InputAction.Enter -> listener.onEditorAction()
+            InputAction.SwitchLanguage -> listener.onSwitchLanguage()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawColor(palette.background)
+        drawSuggestionStrip(canvas)
+        ensureKeys()
+        for (positioned in keys) drawKey(canvas, positioned)
+        val currentPopup = popup
+        if (currentPopup != null) drawPopup(canvas, currentPopup)
+    }
+
+    private fun drawSuggestionStrip(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = stripHeight
+        rect.set(0f, 0f, w, h)
+        fillPaint.color = palette.stripBackground
+        canvas.drawRect(rect, fillPaint)
+        rect.set(0f, h - strokeWidth, w, h)
+        fillPaint.color = palette.stripBorder
+        canvas.drawRect(rect, fillPaint)
+        if (w <= 0f) return
+        val geometry = SuggestionStrip.geometry(w, h, density)
+        val settings = geometry.settings
+        if (settings.width > 0f) {
+            val base = KeyRect(
+                settings.left + strokeWidth,
+                settings.top + strokeWidth,
+                settings.right - strokeWidth,
+                settings.bottom - strokeWidth,
+            )
+            val draw = if (settingsPressed) scaled(base) else base
+            rect.set(draw.left, draw.top, draw.right, draw.bottom)
+            fillPaint.color = if (settingsPressed) palette.settingsPressedFill else palette.settingsFill
+            canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
+            strokePaint.strokeWidth = strokeWidth
+            strokePaint.color = if (settingsPressed) palette.settingsPressedBorder else palette.settingsBorder
+            canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, strokePaint)
+            val inner = KeyRect(
+                draw.left + 4f * density,
+                draw.top,
+                draw.right - 4f * density,
+                draw.bottom,
+            )
+            drawCenteredText(
+                canvas,
+                KeyboardLayout.LABEL_SETTINGS,
+                inner,
+                if (settingsPressed) palette.settingsPressedText else palette.settingsText,
+                labelTextSize,
+            )
+        }
+        val content = if (suggestionsEnabled) {
+            SuggestionStrip.content(suggestions.size, hasDictionary)
+        } else {
+            SuggestionStripContent.EMPTY
+        }
+        when (content) {
+            SuggestionStripContent.CHIPS -> {
+                val cells = SuggestionStrip.chipRects(geometry, suggestions.size)
+                suggestions.forEachIndexed { index, chip ->
+                    val cell = cells.getOrNull(index) ?: return@forEachIndexed
+                    val pressedChip = stripPressedIndex == index
+                    val correction = chip.kind == SuggestionKind.CORRECTION
+                    val inner = KeyRect(
+                        cell.left + strokeWidth,
+                        cell.top + strokeWidth,
+                        cell.right - strokeWidth,
+                        cell.bottom - strokeWidth,
+                    )
+                    when {
+                        pressedChip -> {
+                            val draw = scaled(inner)
+                            rect.set(draw.left, draw.top, draw.right, draw.bottom)
+                            fillPaint.color = palette.stripPressedFill
+                            canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
+                        }
+                        correction -> {
+                            rect.set(inner.left, inner.top, inner.right, inner.bottom)
+                            fillPaint.color = palette.stripCorrectionFill
+                            canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
+                        }
+                        index > 0 -> {
+                            rect.set(
+                                cell.left,
+                                cell.top + 7f * density,
+                                cell.left + strokeWidth,
+                                cell.bottom - 7f * density,
+                            )
+                            fillPaint.color = palette.stripDivider
+                            canvas.drawRect(rect, fillPaint)
+                        }
+                    }
+                    val color = when {
+                        pressedChip -> palette.stripPressedText
+                        correction -> palette.stripCorrectionText
+                        else -> palette.stripText
+                    }
+                    drawCenteredText(canvas, chip.text, inner, color, labelTextSize)
+                }
+            }
+            SuggestionStripContent.NO_DICTIONARY -> {
+                drawCenteredText(
+                    canvas,
+                    KeyboardLayout.LABEL_NO_DICTIONARY,
+                    geometry.chips,
+                    palette.stripMutedText,
+                    labelTextSize,
+                )
+            }
+            SuggestionStripContent.EMPTY -> Unit
+        }
+    }
+
+    private fun drawKey(canvas: Canvas, positioned: PositionedKey) {
+        val key = positioned.key
+        val r = positioned.rect
+        var fill = palette.keyFill
+        var border = palette.keyBorder
+        var textColor = palette.keyText
+
+        when (key.action) {
+            KeyAction.ENTER -> {
+                fill = palette.enterFill
+                border = palette.enterBorder
+                textColor = palette.enterText
+            }
+            KeyAction.SHIFT -> when (controller.shift) {
+                ShiftState.OFF -> {
+                    fill = palette.functionFill
+                    border = palette.functionBorder
+                    textColor = palette.functionText
+                }
+                ShiftState.ONCE -> {
+                    fill = palette.shiftOnceFill
+                    border = palette.shiftOnceBorder
+                    textColor = palette.shiftOnceText
+                }
+                ShiftState.ON -> {
+                    fill = palette.shiftOnFill
+                    border = palette.shiftOnBorder
+                    textColor = palette.shiftOnText
+                }
+            }
+            KeyAction.DELETE -> {
+                fill = palette.functionFill
+                border = palette.functionBorder
+                textColor = palette.functionText
+            }
+            KeyAction.LAYER, KeyAction.SYMBOLS_PAGE, KeyAction.SWITCH_LANGUAGE -> {
+                fill = palette.layerFill
+                border = palette.layerBorder
+                textColor = palette.layerText
+            }
+            KeyAction.TEXT -> if (key.id == KeyboardController.KEY_SPACE) {
+                textColor = palette.spaceText
+            }
+        }
+
+        val pressedKey = activePointers.isKeyPressed(key.id)
+        val bloodKeys = keyboardTheme == KeyboardTheme.BLOOD
+        if (pressedKey && !bloodKeys) {
+            // Classic keeps the pre-K5 instant pressed look.
+            fill = palette.pressedFill
+            border = palette.pressedBorder
+            palette.pressedText?.let { textColor = it }
+        }
+
+        if (pressedKey && pressScale < 0.999f) {
+            val halfWidth = r.width * pressScale / 2f
+            val halfHeight = r.height * pressScale / 2f
+            rect.set(
+                r.centerX - halfWidth,
+                r.centerY - halfHeight,
+                r.centerX + halfWidth,
+                r.centerY + halfHeight,
+            )
+        } else {
+            rect.set(r.left, r.top, r.right, r.bottom)
+        }
+
+        var hintColor = palette.hintText
+        if (pressedKey && !bloodKeys) hintColor = palette.pressedText ?: palette.hintText
+        val activeShape = KeyShape.forTheme(keyboardTheme, keyShape)
+        // Local coordinates let the fixed gradient span this key's own height and keep
+        // every shape path origin-based for both themes.
+        localKeyRect.set(0f, 0f, rect.width(), rect.height())
+        buildKeyPath(activeShape, localKeyRect)
+        val keySave = canvas.save()
+        canvas.translate(rect.left, rect.top)
+        if (bloodKeys) {
+            if (key.action == KeyAction.TEXT) {
+                canvas.drawPath(keyPath, bloodKeyFillPaint)
+            } else {
+                fillPaint.color = fill
+                canvas.drawPath(keyPath, fillPaint)
+            }
+            var borderColor = border
+            if (pressedKey) {
+                val progress = pressRevealProgress
+                borderColor = BloodTheme.lerpColor(BloodTheme.ACCENT, BloodTheme.ACCENT_PRESSED, progress)
+                if (progress > 0f) {
+                    val cx = rect.width() / 2f
+                    val cy = rect.height() / 2f
+                    val touchX = cx + (pressRevealTouchX - r.centerX) * pressScale
+                    val touchY = cy + (pressRevealTouchY - r.centerY) * pressScale
+                    val farX = max(abs(touchX), abs(rect.width() - touchX))
+                    val farY = max(abs(touchY), abs(rect.height() - touchY))
+                    val maxDistance = sqrt(farX * farX + farY * farY)
+                    val radius = maxDistance * progress
+                    fillPaint.color = BloodTheme.lerpColor(
+                        BloodTheme.ACCENT,
+                        BloodTheme.ACCENT_PRESSED,
+                        progress,
+                    )
+                    val revealSave = canvas.save()
+                    canvas.clipPath(keyPath)
+                    canvas.drawCircle(touchX, touchY, radius, fillPaint)
+                    canvas.restoreToCount(revealSave)
+                    val dx = touchX - cx
+                    val dy = touchY - cy
+                    if (radius * radius >= dx * dx + dy * dy) {
+                        textColor = palette.pressedText ?: textColor
+                        hintColor = palette.pressedText ?: hintColor
+                    }
+                }
+            }
+            strokePaint.strokeWidth = strokeWidth
+            strokePaint.color = borderColor
+            canvas.drawPath(keyPath, strokePaint)
+        } else {
+            fillPaint.color = fill
+            canvas.drawPath(keyPath, fillPaint)
+            strokePaint.strokeWidth = strokeWidth
+            strokePaint.color = border
+            canvas.drawPath(keyPath, strokePaint)
+        }
+        canvas.restoreToCount(keySave)
+
+        val label = controller.labelFor(key)
+        if (label.isNotBlank()) {
+            val baseSize = when {
+                key.id == KeyboardController.KEY_SPACE -> spaceTextSize
+                key.isLetter -> letterTextSize
+                else -> labelTextSize
+            }
+            drawCenteredTextBounds(
+                canvas,
+                label,
+                rect.left,
+                rect.top,
+                rect.width(),
+                rect.height(),
+                textColor,
+                baseSize,
+            )
+        }
+        val hint = controller.alternativeHint(key)
+        if (hint != null) {
+            hintPaint.color = hintColor
+            if (activeShape == KeyShape.ROUND) {
+                // Rounded keycaps are capsules/circles: keep the hint inside the top cap.
+                val radius = minOf(rect.width(), rect.height()) / 2f
+                val baseline = rect.top + radius * 0.80f
+                canvas.drawText(hint, rect.centerX() + radius * 0.45f, baseline, hintPaint)
+            } else {
+                // Drop tapers at the top and square is flat, so the lower right stays clear.
+                val baseline = rect.bottom - 6f * density
+                canvas.drawText(hint, rect.right - 8f * density, baseline, hintPaint)
+            }
+        }
+    }
+
+    /** Reuses one Path for every keycap shape to keep onDraw allocation-free. */
+    private fun buildKeyPath(shape: KeyShape, r: RectF) {
+        val w = r.width()
+        val h = r.height()
+        if (w <= 0f || h <= 0f) {
+            keyPath.reset()
+            return
+        }
+        when (shape) {
+            KeyShape.DROP -> buildDropPath(r)
+            KeyShape.SQUARE, KeyShape.ROUND -> {
+                val radius = BloodTheme.keyShapeCornerRadius(shape, minOf(w, h), density)
+                keyPath.reset()
+                keyPath.addRoundRect(r, radius, radius, Path.Direction.CW)
+            }
+        }
+    }
+
+    /**
+     * Soft blood drop: a slightly off-center rounded tip leans into full-width shoulders
+     * and a broad bulb with generous rounded bottom corners. Fits the key rect exactly.
+     */
+    private fun buildDropPath(r: RectF) {
+        val w = r.width()
+        val h = r.height()
+        if (w <= 0f || h <= 0f) {
+            keyPath.reset()
+            return
+        }
+        val corner = BloodTheme.dropCornerRadius(minOf(w, h), density)
+        val tipX = r.left + w * 0.54f
+        val shoulderY = r.top + h * 0.52f
+        val bottomStart = r.bottom - corner
+        val k = corner * 0.5523f
+        keyPath.reset()
+        keyPath.moveTo(tipX, r.top)
+        keyPath.cubicTo(
+            r.left + w * 0.66f, r.top + h * 0.05f,
+            r.right, r.top + h * 0.26f,
+            r.right, shoulderY,
+        )
+        keyPath.lineTo(r.right, bottomStart)
+        keyPath.cubicTo(
+            r.right, bottomStart + k,
+            r.right - corner + k, r.bottom,
+            r.right - corner, r.bottom,
+        )
+        keyPath.lineTo(r.left + corner, r.bottom)
+        keyPath.cubicTo(
+            r.left + corner - k, r.bottom,
+            r.left, bottomStart + k,
+            r.left, bottomStart,
+        )
+        keyPath.lineTo(r.left, shoulderY)
+        keyPath.cubicTo(
+            r.left, r.top + h * 0.26f,
+            r.left + w * 0.42f, r.top + h * 0.05f,
+            tipX, r.top,
+        )
+        keyPath.close()
+    }
+
+    private fun drawPopup(canvas: Canvas, layout: PopupLayout) {
+        val r = layout.rect
+        rect.set(r.left, r.top, r.right, r.bottom)
+        fillPaint.color = palette.popupBackground
+        canvas.drawRoundRect(rect, windowCornerRadius, windowCornerRadius, fillPaint)
+        strokePaint.color = palette.popupBorder
+        strokePaint.strokeWidth = 1.5f * density
+        canvas.drawRoundRect(rect, windowCornerRadius, windowCornerRadius, strokePaint)
+        strokePaint.strokeWidth = strokeWidth
+
+        // Hot path: index loop over the precomputed cells with the shared RectF so a frame
+        // allocates neither an iterator nor per-cell KeyRect objects.
+        val cells = layout.cells
+        val selection = popupSelection ?: -1
+        var index = 0
+        while (index < cells.size) {
+            val cell = cells[index]
+            val selected = selection == index
+            rect.set(
+                cell.left + strokeWidth,
+                cell.top + strokeWidth,
+                cell.right - strokeWidth,
+                cell.bottom - strokeWidth,
+            )
+            if (selected) {
+                fillPaint.color = palette.popupSelectedFill
+                canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
+            }
+            if (index < popupAlternatives.size) {
+                val label = popupAlternatives[index]
+                val color = if (selected) palette.popupSelectedText else palette.popupText
+                drawCenteredTextBounds(
+                    canvas,
+                    label,
+                    rect.left,
+                    rect.top,
+                    rect.width(),
+                    rect.height(),
+                    color,
+                    popupTextSize,
+                )
+            }
+            index++
+        }
+    }
+
+    private fun drawCenteredText(
+        canvas: Canvas,
+        text: String,
+        r: KeyRect,
+        color: Int,
+        baseSize: Float,
+    ) = drawCenteredTextBounds(canvas, text, r.left, r.top, r.width, r.height, color, baseSize)
+
+    private fun drawCenteredTextBounds(
+        canvas: Canvas,
+        text: String,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        color: Int,
+        baseSize: Float,
+    ) {
+        var size = baseSize
+        textPaint.textSize = size
+        val available = width - 8f * density
+        val measured = textPaint.measureText(text)
+        if (available > 0f && measured > available) {
+            size = (size * available / measured).coerceAtLeast(minTextSize)
+            textPaint.textSize = size
+        }
+        textPaint.color = color
+        val baseline = top + height / 2f - (textPaint.ascent() + textPaint.descent()) / 2f
+        canvas.drawText(text, left + width / 2f, baseline, textPaint)
+    }
+}

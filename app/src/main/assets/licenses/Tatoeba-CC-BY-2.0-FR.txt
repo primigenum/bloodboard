@@ -1,0 +1,271 @@
+Tatoeba sentences - CC BY 2.0 FR (Paternite 2.0 France)
+
+Source works: Tatoeba Spanish, English and Russian sentence exports
+(spa_sentences.tsv.bz2, eng_sentences.tsv.bz2, rus_sentences.tsv.bz2),
+Tatoeba contributors (https://tatoeba.org).
+Source URLs:
+- https://downloads.tatoeba.org/exports/per_language/spa/spa_sentences.tsv.bz2
+- https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2
+- https://downloads.tatoeba.org/exports/per_language/rus/rus_sentences.tsv.bz2
+License: Creative Commons Attribution 2.0 France (CC BY 2.0 FR)
+License URL: https://creativecommons.org/licenses/by/2.0/fr/
+Attribution: Tatoeba contributors, CC BY 2.0 FR, https://tatoeba.org; BloodBoard project
+
+Modifications: the Spanish, English and Russian sentences were tokenized,
+lowercased and folded with the BloodBoard pack rules for each language, word
+occurrences were counted and frequency-filtered, and the resulting frequencies
+and n-grams were merged with the BloodBoard curated lexicon and n-grams and
+re-serialized as lexicon.txt (word<TAB>frequency) and ngrams.txt
+(context<TAB>next<TAB>weight) for the BloodBoard Spanish pack 0.2.1 and the
+English and Russian packs 0.1.0.
+
+================================================================================
+Code Juridique - Paternite - 2.0 (France)
+Canonical URL: https://creativecommons.org/licenses/by/2.0/fr/
+================================================================================
+
+Creative Commons n'est pas un cabinet d'avocats et ne fournit pas de services de conseil
+juridique. La distribution de la presente version de ce contrat ne cree aucune relation
+juridique entre les parties au contrat presente ci-apres et Creative Commons. Creative
+Commons fournit cette offre de contrat-type en l'etat, a seule fin d'information.
+Creative Commons ne saurait etre tenu responsable des eventuels prejudices resultant du
+contenu ou de l'utilisation de ce contrat.
+
+CONTRAT
+
+L'Oeuvre (telle que definie ci-dessous) est mise a disposition selon les termes du present
+contrat appele Contrat Public Creative Commons (denomme ici "CPCC" ou "Contrat"). L'Oeuvre
+est protegee par le droit de la propriete litteraire et artistique (droit d'auteur, droits
+voisins, droits des producteurs de bases de donnees) ou toute autre loi applicable. Toute
+utilisation de l'Oeuvre autrement qu'explicitement autorisee selon ce Contrat ou le droit
+applicable est interdite.
+
+L'exercice sur l'Oeuvre de tout droit propose par le present contrat vaut acceptation de
+celui-ci. Selon les termes et les obligations du present contrat, la partie Offrante
+propose a la partie Acceptante l'exercice de certains droits presentes ci-apres, et
+l'Acceptant en approuve les termes et conditions d'utilisation.
+
+1. Definitions
+
+   "Oeuvre" : oeuvre de l'esprit protegeable par le droit de la propriete litteraire et
+   artistique ou toute loi applicable et qui est mise a disposition selon les termes du
+   present Contrat.
+
+   "Oeuvre dite Collective" : une oeuvre dans laquelle l'oeuvre, dans sa forme integrale
+   et non modifiee, est assemblee en un ensemble collectif avec d'autres contributions qui
+   constituent en elles-memes des oeuvres separees et independantes. Constituent notamment
+   des Oeuvres dites Collectives les publications periodiques, les anthologies ou les
+   encyclopedies. Aux termes de la presente autorisation, une oeuvre qui constitue une
+   Oeuvre dite Collective ne sera pas consideree comme une Oeuvre dite Derivee (telle que
+   definie ci-apres).
+
+   "Oeuvre dite Derivee" : une oeuvre creee soit a partir de l'Oeuvre seule, soit a
+   partir de l'Oeuvre et d'autres oeuvres preexistantes. Constituent notamment des Oeuvres
+   dites Derivees les traductions, les arrangements musicaux, les adaptations theatrales,
+   litteraires ou cinematographiques, les enregistrements sonores, les reproductions par
+   un art ou un procede quelconque, les resumes, ou toute autre forme sous laquelle
+   l'Oeuvre puisse etre remaniee, modifiee, transformee ou adaptee, a l'exception d'une
+   oeuvre qui constitue une Oeuvre dite Collective. Une Oeuvre dite Collective ne sera pas
+   consideree comme une Oeuvre dite Derivee aux termes du present Contrat. Dans le cas ou
+   l'Oeuvre serait une composition musicale ou un enregistrement sonore, la
+   synchronisation de l'oeuvre avec une image animee sera consideree comme une Oeuvre dite
+   Derivee pour les propos de ce Contrat.
+
+   "Auteur original" : la ou les personnes physiques qui ont cree l'Oeuvre.
+
+   "Offrant" : la ou les personne(s) physique(s) ou morale(s) qui proposent la mise a
+   disposition de l'Oeuvre selon les termes du present Contrat.
+
+   "Acceptant" : la personne physique ou morale qui accepte le present contrat et exerce
+   des droits sans en avoir viole les termes au prealable ou qui a recu l'autorisation
+   expresse de l'Offrant d'exercer des droits dans le cadre du present contrat malgre une
+   precedente violation de ce contrat.
+
+2. Exceptions aux droits exclusifs.
+
+   Aucune disposition de ce contrat n'a pour intention de reduire, limiter ou restreindre
+   les prerogatives issues des exceptions aux droits, de l'epuisement des droits ou
+   d'autres limitations aux droits exclusifs des ayants droit selon le droit de la
+   propriete litteraire et artistique ou les autres lois applicables.
+
+3. Autorisation.
+
+   Soumis aux termes et conditions definis dans cette autorisation, et ceci pendant toute
+   la duree de protection de l'Oeuvre par le droit de la propriete litteraire et
+   artistique ou le droit applicable, l'Offrant accorde a l'Acceptant l'autorisation
+   mondiale d'exercer a titre gratuit et non exclusif les droits suivants :
+
+   - reproduire l'Oeuvre, incorporer l'Oeuvre dans une ou plusieurs Oeuvres dites
+     Collectives et reproduire l'Oeuvre telle qu'incorporee dans lesdites Oeuvres dites
+     Collectives ;
+   - creer et reproduire des Oeuvres dites Derivees ;
+   - distribuer des exemplaires ou enregistrements, presenter, representer ou communiquer
+     l'Oeuvre au public par tout procede technique, y compris incorporee dans des Oeuvres
+     Collectives ;
+   - distribuer des exemplaires ou phonogrammes, presenter, representer ou communiquer au
+     public des Oeuvres dites Derivees par tout procede technique ;
+   - lorsque l'Oeuvre est une base de donnees, extraire et reutiliser des parties
+     substantielles de l'Oeuvre.
+
+   Les droits mentionnes ci-dessus peuvent etre exerces sur tous les supports, medias,
+   procedes techniques et formats. Les droits ci-dessus incluent le droit d'effectuer les
+   modifications necessaires techniquement a l'exercice des droits dans d'autres formats
+   et procedes techniques. L'exercice de tous les droits qui ne sont pas expressement
+   autorises par l'Offrant ou dont il n'aurait pas la gestion demeure reserve, notamment
+   les mecanismes de gestion collective obligatoire applicables decrits a l'article 4(c).
+
+4. Restrictions.
+
+   L'autorisation accordee par l'article 3 est expressement assujettie et limitee par le
+   respect des restrictions suivantes :
+
+   (a) L'Acceptant peut reproduire, distribuer, representer ou communiquer au public
+   l'Oeuvre y compris par voie numerique uniquement selon les termes de ce Contrat.
+   L'Acceptant doit inclure une copie ou l'adresse Internet (Identifiant Uniforme de
+   Ressource) du present Contrat a toute reproduction ou enregistrement de l'Oeuvre que
+   l'Acceptant distribue, represente ou communique au public y compris par voie numerique.
+   L'Acceptant ne peut pas offrir ou imposer de conditions d'utilisation de l'Oeuvre qui
+   alterent ou restreignent les termes du present Contrat ou l'exercice des droits qui y
+   sont accordes au beneficiaire. L'Acceptant ne peut pas ceder de droits sur l'Oeuvre.
+   L'Acceptant doit conserver intactes toutes les informations qui renvoient a ce Contrat
+   et a l'exoneration de responsabilite. L'Acceptant ne peut pas reproduire, distribuer,
+   representer ou communiquer au public l'Oeuvre, y compris par voie numerique, en
+   utilisant une mesure technique de controle d'acces ou de controle d'utilisation qui
+   serait contradictoire avec les termes de cet Accord contractuel. Les mentions ci-dessus
+   s'appliquent a l'Oeuvre telle qu'incorporee dans une Oeuvre dite Collective, mais, en
+   dehors de l'Oeuvre en elle-meme, ne soumettent pas l'Oeuvre dite Collective, aux termes
+   du present Contrat. Si l'Acceptant cree une Oeuvre dite Collective, a la demande de
+   tout Offrant, il devra, dans la mesure du possible, retirer de l'Oeuvre dite Collective
+   toute reference au dit Offrant, comme demande. Si l'Acceptant cree une Oeuvre dite
+   Collective, a la demande de tout Auteur, il devra, dans la mesure du possible, retirer
+   de l'Oeuvre dite Collective toute reference au dit Auteur, comme demande. Si
+   l'Acceptant cree une Oeuvre dite Derivee, a la demande de tout Offrant, il devra, dans
+   la mesure du possible, retirer de l'Oeuvre dite Derivee toute reference au dit Offrant,
+   comme demande. Si l'Acceptant cree une Oeuvre dite Derivee, a la demande de tout Auteur,
+   il devra, dans la mesure du possible, retirer de l'Oeuvre dite Derivee toute reference
+   au dit Auteur, comme demande.
+
+   (b) Si l'Acceptant reproduit, distribue, represente ou communique au public, y compris
+   par voie numerique, l'Oeuvre ou toute Oeuvre dite Derivee ou toute Oeuvre dite
+   Collective, il doit conserver intactes toutes les informations sur le regime des droits
+   et en attribuer la paternite a l'Auteur Original, de maniere raisonnable au regard au
+   medium ou au moyen utilise. Il doit communiquer le nom de l'Auteur Original ou son
+   eventuel pseudonyme s'il est indique ; le titre de l'Oeuvre Originale s'il est indique ;
+   dans la mesure du possible, l'adresse Internet ou Identifiant Uniforme de Ressource
+   (URI), s'il existe, specifie par l'Offrant comme associe a l'Oeuvre, a moins que cette
+   adresse ne renvoie pas aux informations legales (paternite et conditions d'utilisation
+   de l'Oeuvre). Dans le cas d'une Oeuvre dite Derivee, il doit indiquer les elements
+   identifiant l'utilisation l'Oeuvre dans l'Oeuvre dite Derivee par exemple "Traduction
+   anglaise de l'Oeuvre par l'Auteur Original" ou "Scenario base sur l'Oeuvre par l'Auteur
+   Original". Ces obligations d'attribution de paternite doivent etre executees de maniere
+   raisonnable. Cependant, dans le cas d'une Oeuvre dite Derivee ou d'une Oeuvre dite
+   Collective, ces informations doivent, au minimum, apparaitre a la place et de maniere
+   aussi visible que celles a laquelle apparaissent les informations de meme nature.
+
+   (c) Dans le cas ou une utilisation de l'Oeuvre serait soumise a un regime legal de
+   gestion collective obligatoire, l'Offrant se reserve le droit exclusif de collecter ces
+   redevances par l'intermediaire de la societe de perception et de repartition des droits
+   competente. Sont notamment concernes la radiodiffusion et la communication dans un lieu
+   public de phonogrammes publies a des fins de commerce, certains cas de retransmission
+   par cable et satellite, la copie privee d'Oeuvres fixees sur phonogrammes ou
+   videogrammes, la reproduction par reprographie.
+
+5. Garantie et exoneration de responsabilite.
+
+   En mettant l'Oeuvre a la disposition du public selon les termes de ce Contrat,
+   l'Offrant declare de bonne foi qu'a sa connaissance et dans les limites d'une enquete
+   raisonnable :
+
+   (a) L'Offrant a obtenu tous les droits sur l'Oeuvre necessaires pour pouvoir autoriser
+   l'exercice des droits accordes par le present Contrat, et permettre la jouissance
+   paisible et l'exercice licite de ces droits, ceci sans que l'Acceptant n'ait aucune
+   obligation de verser de remuneration ou tout autre paiement ou droits, dans la limite
+   des mecanismes de gestion collective obligatoire applicables decrits a l'article 4(e);
+
+   (b) L'Oeuvre n'est constitutive ni d'une violation des droits de tiers, notamment du
+   droit de la propriete litteraire et artistique, du droit des marques, du droit de
+   l'information, du droit civil ou de tout autre droit, ni de diffamation, de violation
+   de la vie privee ou de tout autre prejudice delictuel a l'egard de toute tierce partie.
+
+   A l'exception des situations expressement mentionnees dans le present Contrat ou dans
+   un autre accord ecrit, ou exigees par la loi applicable, l'Oeuvre est mise a
+   disposition en l'etat sans garantie d'aucune sorte, qu'elle soit expresse ou tacite, y
+   compris a l'egard du contenu ou de l'exactitude de l'Oeuvre.
+
+6. Limitation de responsabilite.
+
+   A l'exception des garanties d'ordre public imposees par la loi applicable et des
+   reparations imposees par le regime de la responsabilite vis-a-vis d'un tiers en raison
+   de la violation des garanties prevues par l'article 5 du present contrat, l'Offrant ne
+   sera en aucun cas tenu responsable vis-a-vis de l'Acceptant, sur la base d'aucune
+   theorie legale ni en raison d'aucun prejudice direct, indirect, materiel ou moral,
+   resultant de l'execution du present Contrat ou de l'utilisation de l'Oeuvre, y compris
+   dans l'hypothese ou l'Offrant avait connaissance de la possible existence d'un tel
+   prejudice.
+
+7. Resiliation.
+
+   Tout manquement aux termes du contrat par l'Acceptant entraine la resiliation
+   automatique du Contrat et la fin des droits qui en decoulent. Cependant, le contrat
+   conserve ses effets envers les personnes physiques ou morales qui ont recu de la part
+   de l'Acceptant, en execution du present contrat, la mise a disposition d'Oeuvres dites
+   Derivees, ou d'Oeuvres dites Collectives, ceci tant qu'elles respectent pleinement
+   leurs obligations. Les sections 1, 2, 5, 6 et 7 du contrat continuent a s'appliquer
+   apres la resiliation de celui-ci.
+
+   Dans les limites indiquees ci-dessus, le present Contrat s'applique pendant toute la
+   duree de protection de l'Oeuvre selon le droit applicable. Neanmoins, l'Offrant se
+   reserve a tout moment le droit d'exploiter l'Oeuvre sous des conditions contractuelles
+   differentes, ou d'en cesser la diffusion; cependant, le recours a cette option ne doit
+   pas conduire a retirer les effets du present Contrat (ou de tout contrat qui a ete ou
+   doit etre accorde selon les termes de ce Contrat), et ce Contrat continuera a
+   s'appliquer dans tous ses effets jusqu'a ce que sa resiliation intervienne dans les
+   conditions decrites ci-dessus.
+
+8. Divers.
+
+   (a) A chaque reproduction ou communication au public par voie numerique de l'Oeuvre ou
+   d'une Oeuvre dite Collective par l'Acceptant, l'Offrant propose au beneficiaire une
+   offre de mise a disposition de l'Oeuvre dans des termes et conditions identiques a ceux
+   accordes a la partie Acceptante dans le present Contrat.
+
+   (b) A chaque reproduction ou communication au public par voie numerique d'une Oeuvre
+   dite Derivee par l'Acceptant, l'Offrant propose au beneficiaire une offre de mise a
+   disposition du beneficiaire de l'Oeuvre originale dans des termes et conditions
+   identiques a ceux accordes a la partie Acceptante dans le present Contrat.
+
+   (c) La nullite ou l'inapplicabilite d'une quelconque disposition de ce Contrat au
+   regard de la loi applicable n'affecte pas celle des autres dispositions qui resteront
+   pleinement valides et applicables. Sans action additionnelle par les parties a cet
+   accord, lesdites dispositions devront etre interpretees dans la mesure minimum
+   necessaire a leur validite et leur applicabilite.
+
+   (d) Aucune limite, renonciation ou modification des termes ou dispositions du present
+   Contrat ne pourra etre acceptee sans le consentement ecrit et signe de la partie
+   competente.
+
+   (e) Ce Contrat constitue le seul accord entre les parties a propos de l'Oeuvre mise ici
+   a disposition. Il n'existe aucun element annexe, accord supplementaire ou mandat
+   portant sur cette Oeuvre en dehors des elements mentionnes ici. L'Offrant ne sera tenu
+   par aucune disposition supplementaire qui pourrait apparaitre dans une quelconque
+   communication en provenance de l'Acceptant. Ce Contrat ne peut etre modifie sans
+   l'accord mutuel ecrit de l'Offrant et de l'Acceptant.
+
+   Le droit applicable est le droit francais.
+
+Creative Commons n'est pas partie a ce Contrat et n'offre aucune forme de garantie relative
+a l'Oeuvre. Creative Commons decline toute responsabilite a l'egard de l'Acceptant ou de
+toute autre partie, quel que soit le fondement legal de cette responsabilite et quel que
+soit le prejudice subi, direct, indirect, materiel ou moral, qui surviendrait en rapport
+avec le present Contrat. Cependant, si Creative Commons s'est expressement identifie comme
+Offrant pour mettre une Oeuvre a disposition selon les termes de ce Contrat, Creative
+Commons jouira de tous les droits et obligations d'un Offrant.
+
+A l'exception des fins limitees a informer le public que l'Oeuvre est mise a disposition
+sous CPCC, aucune des parties n'utilisera la marque "Creative Commons" ou toute autre
+indication ou logo afferent sans le consentement prealable ecrit de Creative Commons.
+Toute utilisation autorisee devra etre effectuee en conformite avec les lignes directrices
+de Creative Commons a jour au moment de l'utilisation, telles qu'elles sont disponibles
+sur son site Internet ou sur simple demande.
+
+Creative Commons peut etre contacte a https://creativecommons.org/.

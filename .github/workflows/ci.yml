@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
+
+      - name: Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --console=plain
+
+      - name: Check manifest permissions and metadata
+        run: |
+          apk=app/build/outputs/apk/debug/bloodboard-0.1.10-blood-debug.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt2" dump badging "$apk" | grep -E "^(package:|minSdkVersion|targetSdkVersion|native-code)"
+          permissions="$("$tools/aapt2" dump permissions "$apk")"
+          if [ "$permissions" != "package: primigenum.blood.keyboard" ]; then
+            echo "Unexpected permissions: $permissions" >&2
+            exit 1
+          fi
+
+      # Release builds read the maintainer's signing properties from outside the repository
+      # and fail on purpose when they are missing, so CI only builds and tests debug.

@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "packs": [
+    {
+      "id": "es",
+      "name": "Español",
+      "version": "0.2.1",
+      "layout": "qwerty_es",
+      "url": "https://github.com/primigenum/bloodboard/releases/download/v0.2.1/es-0.2.1.zip",
+      "page": "https://github.com/primigenum/bloodboard",
+      "size": 252922,
+      "sha256": "2af24ba4ce62ae0274edc86e7dfb4589617a7202f399bf0597a23591c907c849",
+      "license": "CC-BY-2.0-FR",
+      "source": "Tatoeba spa_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
+      "attribution": "Tatoeba contributors, CC BY 2.0 FR, https://tatoeba.org; BloodBoard project"
+    },
+    {
+      "id": "en",
+      "name": "Inglés",
+      "version": "0.1.0",
+      "layout": "qwerty_en",
+      "url": "https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip",
+      "page": "https://github.com/primigenum/bloodboard",
+      "size": 273436,
+      "sha256": "725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb",
+      "license": "CC-BY-2.0-FR",
+      "source": "Tatoeba eng_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
+      "attribution": "Tatoeba contributors, CC BY 2.0 FR, https://tatoeba.org; BloodBoard project"
+    },
+    {
+      "id": "ru",
+      "name": "Ruso",
+      "version": "0.1.0",
+      "layout": "jcyuken",
+      "url": "https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip",
+      "page": "https://github.com/primigenum/bloodboard",
+      "size": 307024,
+      "sha256": "ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746",
+      "license": "CC-BY-2.0-FR",
+      "source": "Tatoeba rus_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
+      "attribution": "Tatoeba contributors, CC BY 2.0 FR, https://tatoeba.org; BloodBoard project"
+    }
+  ]
+}
