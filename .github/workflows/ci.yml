@@ -5,55 +5,89 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   test-debug:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: workspace/teclado_blood_app
     steps:
       - name: Checkout BloodBoard app
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           path: workspace/teclado_blood_app
+          fetch-depth: 1
+          persist-credentials: false
 
+      # Stacked app PRs (k7g-k10b) expect core's ES 0.2.2 catalog and packs until
+      # core PR #1 lands on main; main is used for main runs and PRs targeting main.
       - name: Checkout BloodBoard core (catalog and pack fixtures)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: primigenum/bloodboard-core
+          ref: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && 'k10a-suggest-ex' || 'main' }}
           path: workspace/teclado_blood_core
+          fetch-depth: 1
+          persist-credentials: false
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      # ubuntu-latest ships the Android SDK; android-actions/setup-android@v3 fails on
-      # cmdline-tools 20 because it tries to install the removed "tools" package.
-      - name: Install Android SDK packages
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          # Open-source cache provider backed only by GitHub's actions/cache.
+          cache-provider: basic
+          # Save on PR branches too so repeated runs on the same PR reuse the cache.
+          cache-read-only: false
+
+      # ubuntu-latest already ships android-35 and build-tools 35.0.0.
+      - name: Install Android SDK packages if missing
         run: |
-          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          "$sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          if [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
 
       # Tests resolve teclado_blood_core/catalog.json, packs/*/rules.json and
-      # build/packs/*.zip from the sibling repository layout; the zips are release
-      # assets, so fetch them into build/packs (gitignored).
-      - name: Fetch published pack zips for tests
+      # build/packs/*.zip from the sibling repository layout. The zips are not
+      # committed and the release assets are not published, so rebuild them from
+      # the core pack files. The catalog SHA-256 covers the DOS timestamps, so the
+      # mtimes are pinned to the recorded build values and zip runs with TZ=UTC.
+      - name: Build pack zips for tests
+        working-directory: workspace/teclado_blood_core
+        env:
+          TZ: UTC
         run: |
-          mkdir -p ../teclado_blood_core/build/packs
-          curl -fsSL -o ../teclado_blood_core/build/packs/es-0.2.1.zip https://github.com/primigenum/bloodboard/releases/download/v0.2.1/es-0.2.1.zip
-          curl -fsSL -o ../teclado_blood_core/build/packs/en-0.1.0.zip https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip
-          curl -fsSL -o ../teclado_blood_core/build/packs/ru-0.1.0.zip https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip
+          mkdir -p build/packs
+          touch -d '2026-12-25T01:48:51Z' packs/es/rules.json
+          touch -d '2026-12-25T01:48:59Z' packs/es/lexicon.txt packs/es/ngrams.txt
+          touch -d '2026-12-25T01:49:02Z' packs/es/manifest.json
+          touch -d '2026-12-24T18:08:36Z' packs/en/rules.json
+          touch -d '2026-12-24T18:10:51Z' packs/en/lexicon.txt packs/en/ngrams.txt
+          touch -d '2026-12-24T18:11:00Z' packs/en/manifest.json
+          touch -d '2026-12-24T18:08:36Z' packs/ru/rules.json
+          touch -d '2026-12-24T18:10:51Z' packs/ru/lexicon.txt packs/ru/ngrams.txt
+          touch -d '2026-12-24T18:11:00Z' packs/ru/manifest.json
+          (cd packs/es && zip -X -q ../../build/packs/es-0.2.2.zip manifest.json rules.json lexicon.txt ngrams.txt)
+          (cd packs/en && zip -X -q ../../build/packs/en-0.1.0.zip manifest.json rules.json lexicon.txt ngrams.txt)
+          (cd packs/ru && zip -X -q ../../build/packs/ru-0.1.0.zip manifest.json rules.json lexicon.txt ngrams.txt)
 
-      - name: Unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
-
-      - name: Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --console=plain
+      - name: Unit tests and debug APK
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
 
       - name: Check manifest permissions and metadata
         run: |
-          apk=app/build/outputs/apk/debug/bloodboard-0.1.10-blood-debug.apk
+          apk=$(ls app/build/outputs/apk/debug/bloodboard-*-debug.apk)
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt2" dump badging "$apk" | grep -E "^(package:|minSdkVersion|targetSdkVersion|native-code)"
           permissions="$("$tools/aapt2" dump permissions "$apk")"
