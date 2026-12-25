@@ -616,12 +616,11 @@ class BloodKeyboardView(
             }
         }
         if (gesture.cursorMode) {
-            // Sliding outside the key rect keeps cursor mode alive; only steps matter.
+            // Sliding outside the key rect keeps cursor mode alive; only real steps redraw.
             val steps = CursorSlide.stepsBetween(x, gesture.cursorAnchorX, cursorStepPx)
-            if (steps != 0) {
-                listener.onCursorMove(steps)
-                gesture.cursorAnchorX += steps * cursorStepPx
-            }
+            if (steps == 0) return false
+            listener.onCursorMove(steps)
+            gesture.cursorAnchorX += steps * cursorStepPx
             return true
         }
         if (!KeyTouchSlop.contains(key.rect, x, y, touchSlop)) {

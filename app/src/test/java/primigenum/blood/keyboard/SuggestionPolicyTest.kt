@@ -84,6 +84,45 @@ class SuggestionPolicyTest {
     }
 
     @Test
+    fun editorFlagsCombineImeOptionsAndInputType() {
+        val classText = 0x00000001
+        val flagNoSuggestions = 0x00080000
+        assertFalse(EditorFlags.from(0, 0).noSuggestions)
+        assertFalse(EditorFlags.from(0, classText).noSuggestions)
+        assertTrue(EditorFlags.from(EditorFlags.FLAG_NO_SUGGESTIONS, classText).noSuggestions)
+        assertTrue(EditorFlags.from(0, flagNoSuggestions).noSuggestions)
+        assertTrue(EditorFlags.from(0, classText or flagNoSuggestions).noSuggestions)
+        // Restricted text variations (password, email and URI) hide suggestions too.
+        val restricted = listOf(
+            0x00000010, // URI
+            0x00000020, // email address
+            0x00000030, // email subject
+            0x00000080, // password
+            0x00000090, // visible password
+            0x000000d0, // web email address
+            0x000000e0, // web password
+        )
+        for (variation in restricted) {
+            val flags = EditorFlags.from(0, classText or variation)
+            assertTrue("variation 0x${variation.toString(16)}", flags.noSuggestions)
+        }
+        // The restriction belongs to the text class; other classes keep their flags.
+        assertFalse(EditorFlags.from(0, 0x00000002 or 0x00000080).noSuggestions)
+        // noPersonalizedLearning still comes from imeOptions only.
+        assertTrue(
+            EditorFlags.from(EditorFlags.FLAG_NO_PERSONALIZED_LEARNING, classText)
+                .noPersonalizedLearning,
+        )
+        assertFalse(EditorFlags.from(0, flagNoSuggestions).noPersonalizedLearning)
+        // A normal text field still plans suggestions and autocorrection.
+        val normal = EditorFlags.from(0, classText)
+        assertEquals(
+            SuggestionRequest.ForWord("perrro", true),
+            SuggestionPolicy.plan(TextContext("perrro", "", ""), normal, true, false),
+        )
+    }
+
+    @Test
     fun noSuggestionsFlagDisablesAllPlans() {
         val flags = EditorFlags(noSuggestions = true)
         assertEquals(

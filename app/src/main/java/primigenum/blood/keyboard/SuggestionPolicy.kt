@@ -17,10 +17,49 @@ data class EditorFlags(
         const val FLAG_NO_SUGGESTIONS = 0x00080000
         const val FLAG_NO_PERSONALIZED_LEARNING = 0x01000000
 
-        fun fromImeOptions(imeOptions: Int): EditorFlags = EditorFlags(
-            noSuggestions = (imeOptions and FLAG_NO_SUGGESTIONS) != 0,
+        // InputType bit values mirrored locally so this file stays Android-free.
+        private const val TYPE_MASK_CLASS = 0x0000000f
+        private const val TYPE_CLASS_TEXT = 0x00000001
+        private const val TYPE_MASK_VARIATION = 0x00000ff0
+        private const val TYPE_TEXT_VARIATION_URI = 0x00000010
+        private const val TYPE_TEXT_VARIATION_EMAIL_ADDRESS = 0x00000020
+        private const val TYPE_TEXT_VARIATION_EMAIL_SUBJECT = 0x00000030
+        private const val TYPE_TEXT_VARIATION_PASSWORD = 0x00000080
+        private const val TYPE_TEXT_VARIATION_VISIBLE_PASSWORD = 0x00000090
+        private const val TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS = 0x000000d0
+        private const val TYPE_TEXT_VARIATION_WEB_PASSWORD = 0x000000e0
+        private const val TYPE_TEXT_FLAG_NO_SUGGESTIONS = 0x00080000
+
+        /**
+         * An editor can disable suggestions through either source: imeOptions carries the
+         * IME no-suggestions flag, while inputType carries TYPE_TEXT_FLAG_NO_SUGGESTIONS
+         * and marks password, email and URI fields through its text variation. Both must
+         * hide suggestions so restricted fields never receive corrections.
+         */
+        fun from(imeOptions: Int, inputType: Int): EditorFlags = EditorFlags(
+            noSuggestions = (imeOptions and FLAG_NO_SUGGESTIONS) != 0 ||
+                (inputType and TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0 ||
+                isRestrictedText(inputType),
             noPersonalizedLearning = (imeOptions and FLAG_NO_PERSONALIZED_LEARNING) != 0,
         )
+
+        /** Keeps callers that only have imeOptions (or none) on the same flag decoding path. */
+        fun fromImeOptions(imeOptions: Int): EditorFlags = from(imeOptions, 0)
+
+        private fun isRestrictedText(inputType: Int): Boolean {
+            if ((inputType and TYPE_MASK_CLASS) != TYPE_CLASS_TEXT) return false
+            return when (inputType and TYPE_MASK_VARIATION) {
+                TYPE_TEXT_VARIATION_PASSWORD,
+                TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+                TYPE_TEXT_VARIATION_WEB_PASSWORD,
+                TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+                TYPE_TEXT_VARIATION_EMAIL_SUBJECT,
+                TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+                TYPE_TEXT_VARIATION_URI,
+                -> true
+                else -> false
+            }
+        }
     }
 }
 

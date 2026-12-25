@@ -183,7 +183,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         selStart = -1
         selEnd = -1
         capsTraits = CapsTraits.from(info?.imeOptions ?: 0, info?.inputType ?: 0)
-        session.resetField(EditorFlags.fromImeOptions(info?.imeOptions ?: 0))
+        session.resetField(EditorFlags.from(info?.imeOptions ?: 0, info?.inputType ?: 0))
         session.autocorrectEnabled = settings.autocorrect
         session.suggestionsEnabled = settings.suggestions
         engine?.clearCache()
