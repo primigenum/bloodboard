@@ -28,6 +28,7 @@ extern int64_t teclado_blood_init(const uint8_t *dir_ptr, size_t dir_len, uint64
 extern int64_t teclado_blood_next_words(uint64_t handle, const uint8_t *prev_ptr, size_t prev_len, const uint8_t *current_ptr, size_t current_len, uint8_t *out_ptr, size_t out_len);
 extern int64_t teclado_blood_predict(uint64_t handle, const uint8_t *prefix_ptr, size_t prefix_len, uint8_t *out_ptr, size_t out_len);
 extern int64_t teclado_blood_suggest(uint64_t handle, const uint8_t *text_ptr, size_t text_len, uint32_t max_edits, int32_t want_autocorrect, uint8_t *out_ptr, size_t out_len);
+extern int64_t teclado_blood_suggest_ex(uint64_t handle, const uint8_t *word_ptr, size_t word_len, const uint8_t *prev_ptr, size_t prev_len, uint32_t max_edits, int32_t want_autocorrect, uint8_t *out_ptr, size_t out_len);
 
 /* Embedding runtime: a foreign thread registers its exit hook (its arena is adopted
    by its first allocation), and every refused call leaves a zero sentinel plus this

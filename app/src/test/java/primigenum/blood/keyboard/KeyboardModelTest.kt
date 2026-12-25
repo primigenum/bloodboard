@@ -39,7 +39,7 @@ class KeyboardModelTest {
         assertEquals(KeyAction.SHIFT, rows[2].first().action)
         assertEquals("zxcvbnm", rows[2].subList(1, 8).joinToString("") { it.label })
         assertEquals(KeyAction.DELETE, rows[2].last().action)
-        assertEquals(listOf("?123", "ES", ",", " ", ".", "Enter"), rows[3].map { it.label })
+        assertEquals(listOf("?123", "ES", ",", " ", ".", "Intro"), rows[3].map { it.label })
         assertEquals(KeyAction.LAYER, rows[3][0].action)
         assertEquals(KeyAction.SWITCH_LANGUAGE, rows[3][1].action)
         assertEquals(KeyAction.TEXT, rows[3][2].action)
@@ -119,7 +119,7 @@ class KeyboardModelTest {
 
         val pageTwoRows = KeyboardLayout.rows(Layer.SYMBOLS, 2)
         assertEquals(4, pageTwoRows.size)
-        assertEquals(listOf("ABC", ",", " ", ".", "Enter"), pageTwoRows[3].map { it.label })
+        assertEquals(listOf("ABC", ",", " ", ".", "Intro"), pageTwoRows[3].map { it.label })
         assertEquals(listOf(1.5f, 1f, 5.9f, 1f, 1.6f), pageTwoRows[3].map { it.weight })
         val symbols = pageTwoRows.dropLast(1).flatten().filter { it.action == KeyAction.TEXT }
         val expected = listOf(
@@ -364,10 +364,9 @@ class KeyboardModelTest {
                 val fullHeight = KeyboardLayout.desiredHeight(blood).toFloat() + bottomInset
                 for (widthDp in listOf(320f, 360f, 400f, 440f, 480f)) {
                     val width = widthDp * density
-                    val strip = SuggestionStrip.geometry(width, blood.stripHeight, density)
+                    val strip = SuggestionStrip.geometry(width, blood.stripHeight)
                     assertEquals(blood.stripHeight, strip.total.height, 0.001f)
-                    assertEquals(64f * density, strip.settings.width, 0.001f)
-                    assertTrue(strip.settings.right <= width + 0.001f)
+                    assertEquals(width, strip.total.width, 0.001f)
                     for ((layer, page) in pages) {
                         val keys = KeyboardLayout.keyboardLayout(
                             layer = layer,
@@ -1182,52 +1181,45 @@ class KeyboardModelTest {
     }
 
     @Test
-    fun suggestionStripReserves64dpSettingsButtonOfFullStripHeight() {
-        val density = 2.625f
+    fun suggestionStripUsesFullWidthWithoutSettingsButton() {
         val width = 1280f
-        val height = 48f * density
-        val geometry = SuggestionStrip.geometry(width, height, density)
+        val height = 48f * 2.625f
+        val geometry = SuggestionStrip.geometry(width, height)
         assertEquals(0f, geometry.total.left, 0.001f)
         assertEquals(0f, geometry.total.top, 0.001f)
         assertEquals(width, geometry.total.right, 0.001f)
         assertEquals(height, geometry.total.bottom, 0.001f)
-        val settingsWidth = 64f * density
-        assertEquals(width - settingsWidth, geometry.settings.left, 0.01f)
-        assertEquals(width, geometry.settings.right, 0.01f)
-        assertEquals(height, geometry.settings.height, 0.001f)
-        assertEquals(width - settingsWidth, geometry.chips.right, 0.01f)
-        assertEquals(0f, geometry.chips.left, 0.001f)
-        assertEquals(height, geometry.chips.height, 0.001f)
-        assertEquals(SuggestionStrip.SETTINGS_WIDTH_DP, 64f, 0.001f)
-        assertTrue(SuggestionStrip.settingsContains(geometry, geometry.settings.centerX, geometry.settings.centerY))
-        assertFalse(SuggestionStrip.settingsContains(geometry, geometry.chips.centerX, geometry.chips.centerY))
+        assertEquals(SuggestionStripGeometry(KeyRect(0f, 0f, width, height)), geometry)
     }
 
     @Test
-    fun suggestionStripChipRectsAndHitsStayLeftOfSettings() {
-        val density = 2.625f
-        val geometry = SuggestionStrip.geometry(1000f, 126f, density)
+    fun suggestionStripChipRectsAndHitsCoverFullStrip() {
+        val geometry = SuggestionStrip.geometry(1000f, 126f)
         val cells = SuggestionStrip.chipRects(geometry, 4)
         assertEquals(4, cells.size)
-        assertEquals(geometry.chips.left, cells.first().left, 0.001f)
-        assertEquals(geometry.chips.right, cells.last().right, 0.001f)
-        val cellWidth = geometry.chips.width / 4f
+        assertEquals(geometry.total.left, cells.first().left, 0.001f)
+        assertEquals(geometry.total.right, cells.last().right, 0.001f)
+        val cellWidth = geometry.total.width / 4f
         cells.forEachIndexed { index, cell ->
             assertEquals(cellWidth, cell.width, 0.001f)
-            assertEquals(geometry.chips.height, cell.height, 0.001f)
+            assertEquals(geometry.total.height, cell.height, 0.001f)
             if (index > 0) assertEquals(cells[index - 1].right, cell.left, 0.001f)
         }
-        assertEquals(0, SuggestionStrip.chipIndexAt(geometry, 4, geometry.chips.left, 10f))
-        assertEquals(0, SuggestionStrip.chipIndexAt(geometry, 4, geometry.chips.left + cellWidth - 0.01f, 10f))
-        assertEquals(1, SuggestionStrip.chipIndexAt(geometry, 4, geometry.chips.left + cellWidth, 10f))
-        assertEquals(3, SuggestionStrip.chipIndexAt(geometry, 4, geometry.chips.right - 0.01f, 10f))
-        assertNull(SuggestionStrip.chipIndexAt(geometry, 4, geometry.chips.right, 10f))
-        assertNull(SuggestionStrip.chipIndexAt(geometry, 4, geometry.settings.centerX, 10f))
-        assertNull(SuggestionStrip.chipIndexAt(geometry, 0, geometry.chips.left + 1f, 10f))
-        assertTrue(SuggestionStrip.settingsContains(geometry, geometry.settings.left, 10f))
-        assertTrue(SuggestionStrip.settingsContains(geometry, geometry.settings.right - 0.01f, 10f))
-        assertFalse(SuggestionStrip.settingsContains(geometry, geometry.settings.right, 10f))
-        assertFalse(SuggestionStrip.settingsContains(geometry, geometry.settings.centerX, -1f))
+        assertEquals(0, SuggestionStrip.chipIndexAt(geometry, 4, geometry.total.left, 10f))
+        assertEquals(0, SuggestionStrip.chipIndexAt(geometry, 4, geometry.total.left + cellWidth - 0.01f, 10f))
+        assertEquals(1, SuggestionStrip.chipIndexAt(geometry, 4, geometry.total.left + cellWidth, 10f))
+        assertEquals(3, SuggestionStrip.chipIndexAt(geometry, 4, geometry.total.right - 0.01f, 10f))
+        assertNull(SuggestionStrip.chipIndexAt(geometry, 4, geometry.total.right, 10f))
+        assertNull(SuggestionStrip.chipIndexAt(geometry, 4, geometry.total.left + 1f, -1f))
+        assertNull(SuggestionStrip.chipIndexAt(geometry, 0, geometry.total.left + 1f, 10f))
+        for (count in 1..3) {
+            val rects = SuggestionStrip.chipRects(geometry, count)
+            assertEquals(count, rects.size)
+            assertEquals(geometry.total.right, rects.last().right, 0.01f)
+            assertEquals(0, SuggestionStrip.chipIndexAt(geometry, count, geometry.total.left, 10f))
+            assertEquals(count - 1, SuggestionStrip.chipIndexAt(geometry, count, geometry.total.right - 0.01f, 10f))
+            assertNull(SuggestionStrip.chipIndexAt(geometry, count, geometry.total.right, 10f))
+        }
     }
 
     @Test
@@ -1237,6 +1229,7 @@ class KeyboardModelTest {
         assertEquals(SuggestionStripContent.CHIPS, SuggestionStrip.content(2, hasDictionary = true))
         assertEquals(SuggestionStripContent.CHIPS, SuggestionStrip.content(2, hasDictionary = false))
         assertEquals("Ajustes", KeyboardLayout.LABEL_SETTINGS)
+        assertEquals("Intro", KeyboardLayout.LABEL_ENTER)
         assertEquals("Sin diccionario", KeyboardLayout.LABEL_NO_DICTIONARY)
     }
 
@@ -1245,29 +1238,33 @@ class KeyboardModelTest {
         val metrics = testMetrics
         assertEquals(48f, metrics.stripHeight, 0.001f)
         assertEquals(296, KeyboardLayout.desiredHeight(metrics))
-        val geometry = SuggestionStrip.geometry(1080f, metrics.stripHeight, 1f)
+        val geometry = SuggestionStrip.geometry(1080f, metrics.stripHeight)
         assertEquals(metrics.stripHeight, geometry.total.height, 0.001f)
-        assertEquals(64f, geometry.settings.width, 0.001f)
-        assertEquals(1080f - 64f, geometry.chips.width, 0.001f)
-        // Chips and settings never overlap for any count.
+        assertEquals(1080f, geometry.total.width, 0.001f)
         for (count in 1..8) {
             val cells = SuggestionStrip.chipRects(geometry, count)
             assertEquals(count, cells.size)
-            assertTrue(cells.all { it.right <= geometry.settings.left })
+            assertTrue(cells.all { it.left >= geometry.total.left && it.right <= geometry.total.right + 0.001f })
+            assertEquals(geometry.total.right, cells.last().right, 0.01f)
         }
     }
 
     @Test
-    fun suggestionStripGeometryClampsSettingsOnNarrowWidth() {
-        val density = 2.625f
-        val geometry = SuggestionStrip.geometry(100f, 126f, density)
-        assertEquals(100f, geometry.settings.width, 0.001f)
-        assertEquals(0f, geometry.chips.width, 0.001f)
-        assertTrue(SuggestionStrip.chipRects(geometry, 3).isEmpty())
-        assertNull(SuggestionStrip.chipIndexAt(geometry, 3, 1f, 10f))
-        assertTrue(SuggestionStrip.settingsContains(geometry, 50f, 10f))
-        val zeroWidth = SuggestionStrip.geometry(0f, 126f, density)
+    fun suggestionStripGeometryHandlesNarrowAndZeroWidth() {
+        val geometry = SuggestionStrip.geometry(100f, 126f)
+        assertEquals(100f, geometry.total.width, 0.001f)
+        val cells = SuggestionStrip.chipRects(geometry, 3)
+        assertEquals(3, cells.size)
+        assertEquals(0f, cells.first().left, 0.001f)
+        assertEquals(100f, cells.last().right, 0.01f)
+        assertEquals(0, SuggestionStrip.chipIndexAt(geometry, 3, 1f, 10f))
+        assertEquals(2, SuggestionStrip.chipIndexAt(geometry, 3, 99f, 10f))
+        val zeroWidth = SuggestionStrip.geometry(0f, 126f)
         assertEquals(0f, zeroWidth.total.width, 0.001f)
-        assertFalse(SuggestionStrip.settingsContains(zeroWidth, 0f, 0f))
+        assertTrue(SuggestionStrip.chipRects(zeroWidth, 3).isEmpty())
+        assertNull(SuggestionStrip.chipIndexAt(zeroWidth, 3, 0f, 0f))
+        val negative = SuggestionStrip.geometry(-10f, -5f)
+        assertEquals(0f, negative.total.width, 0.001f)
+        assertEquals(0f, negative.total.height, 0.001f)
     }
 }

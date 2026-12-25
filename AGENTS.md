@@ -10,8 +10,8 @@ descargan con el navegador y se importan por SAF con verificacion de tamano y
 SHA-256 contra el catalogo embebido.
 
 Identidad: `primigenum.blood.keyboard`, servicio
-`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.10-blood`,
-`versionCode 11`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
+`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.12-blood`,
+`versionCode 13`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
 
 ## Estructura
 
@@ -24,7 +24,7 @@ Identidad: `primigenum.blood.keyboard`, servicio
 - `app/src/main/jniLibs/`: binarios prebuilt (`libteclado_blood.so`, `libblood_jni.so`).
 - `app/src/main/assets/`: `catalog.json` y `licenses/`.
 - `app/src/debug/`: `DebugActivity` y stub x86_64 del motor (solo debug).
-- `app/src/test/`: tests JVM (JUnit 4); 16 suites, 229 tests por variante.
+- `app/src/test/`: tests JVM (JUnit 4); 17 suites, 250 tests por variante.
 - `jni/`: `blood_jni.c`, `teclado_blood.h` y `Android.mk` para reconstruir
   `libblood_jni.so` a mano con el NDK (Gradle no compila codigo nativo).
 - Documentacion: `README.md` (instalacion, uso, licencias), `NOTICE`, `LICENSE`.
@@ -51,7 +51,7 @@ Desde la raiz del repo (el wrapper de Gradle 8.9 esta incluido):
 - SDK Android: `ANDROID_HOME`/`ANDROID_SDK_ROOT` o `local.properties` (ignorado por
   git). El CI usa JDK 17, `platforms;android-35` y `build-tools;35.0.0`.
 - Emulador/debug: instala
-  `app/build/outputs/apk/debug/bloodboard-0.1.10-blood-debug.apk`, activa
+  `app/build/outputs/apk/debug/bloodboard-0.1.12-blood-debug.apk`, activa
   `primigenum.blood.keyboard/.TecladoBloodService` con `ime enable`/`ime set` y abre
   `DebugActivity` (`am start -n primigenum.blood.keyboard/.DebugActivity`). El
   stub x86_64 no ejecuta prediccion real.

@@ -12,8 +12,11 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -87,8 +90,6 @@ class BloodKeyboardView(
 
     private val stripPressedIndex: Int?
         get() = activePointers.firstOfKind(PointerKind.STRIP)?.stripIndex
-    private val settingsPressed: Boolean
-        get() = activePointers.hasKind(PointerKind.SETTINGS)
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val cursorStepPx = CursorSlide.STEP_DP * density
@@ -146,6 +147,9 @@ class BloodKeyboardView(
     private val rect = RectF()
     private val localKeyRect = RectF()
     private val keyPath = Path()
+    // Unit gear built once; drawGear scales it into the Enter key with no per-frame Path.
+    private val gearPath = buildGearPath()
+    private val enterLabelLayout = EnterKeyLabelLayout()
 
     // Two scheduled ticks (midpoint and completion) keep the press reveal cheap:
     // progress is derived from uptime, with no allocation and no per-frame loop.
@@ -425,7 +429,7 @@ class BloodKeyboardView(
     }
 
     private fun stripGeometry(): SuggestionStripGeometry =
-        SuggestionStrip.geometry(width.toFloat(), stripHeight, density)
+        SuggestionStrip.geometry(width.toFloat(), stripHeight)
 
     private fun suggestionIndexAt(x: Float, y: Float): Int? {
         if (!suggestionsEnabled || suggestions.isEmpty() || width <= 0) return null
@@ -478,14 +482,6 @@ class BloodKeyboardView(
         val x = event.getX(index)
         val y = event.getY(index)
         if (y < stripHeight) {
-            val geometry = stripGeometry()
-            if (SuggestionStrip.settingsContains(geometry, x, y)) {
-                if (activePointers.hasKind(PointerKind.SETTINGS)) return
-                activePointers.add(PointerGesture(pointerId, PointerKind.SETTINGS, downX = x, downY = y))
-                updatePressScale()
-                invalidate()
-                return
-            }
             val hit = suggestionIndexAt(x, y) ?: return
             if (activePointers.hasKind(PointerKind.STRIP)) return
             val gesture = PointerGesture(pointerId, PointerKind.STRIP, downX = x, downY = y)
@@ -571,14 +567,6 @@ class BloodKeyboardView(
     /** Applies one pointer's move; returns whether the frame needs a redraw. */
     private fun movePointer(gesture: PointerGesture, x: Float, y: Float): Boolean {
         when (gesture.kind) {
-            PointerKind.SETTINGS -> {
-                if (!SuggestionStrip.settingsContains(stripGeometry(), x, y)) {
-                    removePointer(gesture)
-                    updatePressScale()
-                    return true
-                }
-                return false
-            }
             PointerKind.STRIP -> {
                 val hit = suggestionIndexAt(x, y)
                 if (hit != gesture.stripIndex) {
@@ -649,13 +637,6 @@ class BloodKeyboardView(
     private fun finishPointer(pointerId: Int, x: Float, y: Float) {
         val gesture = activePointers.get(pointerId) ?: return
         when (gesture.kind) {
-            PointerKind.SETTINGS -> {
-                val activated = SuggestionStrip.settingsContains(stripGeometry(), x, y)
-                removePointer(gesture)
-                updatePressScale()
-                if (activated) listener.onSettingsRequested()
-                invalidate()
-            }
             PointerKind.STRIP -> {
                 val hit = suggestionIndexAt(x, y)
                 removePointer(gesture)
@@ -721,36 +702,6 @@ class BloodKeyboardView(
         fillPaint.color = palette.stripBorder
         canvas.drawRect(rect, fillPaint)
         if (w <= 0f) return
-        val geometry = SuggestionStrip.geometry(w, h, density)
-        val settings = geometry.settings
-        if (settings.width > 0f) {
-            val base = KeyRect(
-                settings.left + strokeWidth,
-                settings.top + strokeWidth,
-                settings.right - strokeWidth,
-                settings.bottom - strokeWidth,
-            )
-            val draw = if (settingsPressed) scaled(base) else base
-            rect.set(draw.left, draw.top, draw.right, draw.bottom)
-            fillPaint.color = if (settingsPressed) palette.settingsPressedFill else palette.settingsFill
-            canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
-            strokePaint.strokeWidth = strokeWidth
-            strokePaint.color = if (settingsPressed) palette.settingsPressedBorder else palette.settingsBorder
-            canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, strokePaint)
-            val inner = KeyRect(
-                draw.left + 4f * density,
-                draw.top,
-                draw.right - 4f * density,
-                draw.bottom,
-            )
-            drawCenteredText(
-                canvas,
-                KeyboardLayout.LABEL_SETTINGS,
-                inner,
-                if (settingsPressed) palette.settingsPressedText else palette.settingsText,
-                labelTextSize,
-            )
-        }
         val content = if (suggestionsEnabled) {
             SuggestionStrip.content(suggestions.size, hasDictionary)
         } else {
@@ -758,35 +709,45 @@ class BloodKeyboardView(
         }
         when (content) {
             SuggestionStripContent.CHIPS -> {
-                val cells = SuggestionStrip.chipRects(geometry, suggestions.size)
-                suggestions.forEachIndexed { index, chip ->
-                    val cell = cells.getOrNull(index) ?: return@forEachIndexed
+                val count = suggestions.size
+                val cellWidth = w / count
+                var index = 0
+                while (index < count) {
+                    val chip = suggestions[index]
+                    val cellLeft = index * cellWidth
+                    val cellRight = cellLeft + cellWidth
+                    val innerLeft = cellLeft + strokeWidth
+                    val innerRight = cellRight - strokeWidth
+                    val innerTop = strokeWidth
+                    val innerBottom = h - strokeWidth
                     val pressedChip = stripPressedIndex == index
                     val correction = chip.kind == SuggestionKind.CORRECTION
-                    val inner = KeyRect(
-                        cell.left + strokeWidth,
-                        cell.top + strokeWidth,
-                        cell.right - strokeWidth,
-                        cell.bottom - strokeWidth,
-                    )
                     when {
                         pressedChip -> {
-                            val draw = scaled(inner)
-                            rect.set(draw.left, draw.top, draw.right, draw.bottom)
+                            val centerX = (innerLeft + innerRight) / 2f
+                            val centerY = (innerTop + innerBottom) / 2f
+                            val halfWidth = (innerRight - innerLeft) * pressScale / 2f
+                            val halfHeight = (innerBottom - innerTop) * pressScale / 2f
+                            rect.set(
+                                centerX - halfWidth,
+                                centerY - halfHeight,
+                                centerX + halfWidth,
+                                centerY + halfHeight,
+                            )
                             fillPaint.color = palette.stripPressedFill
                             canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
                         }
                         correction -> {
-                            rect.set(inner.left, inner.top, inner.right, inner.bottom)
+                            rect.set(innerLeft, innerTop, innerRight, innerBottom)
                             fillPaint.color = palette.stripCorrectionFill
                             canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
                         }
                         index > 0 -> {
                             rect.set(
-                                cell.left,
-                                cell.top + 7f * density,
-                                cell.left + strokeWidth,
-                                cell.bottom - 7f * density,
+                                cellLeft,
+                                7f * density,
+                                cellLeft + strokeWidth,
+                                h - 7f * density,
                             )
                             fillPaint.color = palette.stripDivider
                             canvas.drawRect(rect, fillPaint)
@@ -797,14 +758,27 @@ class BloodKeyboardView(
                         correction -> palette.stripCorrectionText
                         else -> palette.stripText
                     }
-                    drawCenteredText(canvas, chip.text, inner, color, labelTextSize)
+                    drawCenteredTextBounds(
+                        canvas,
+                        chip.text,
+                        innerLeft,
+                        innerTop,
+                        innerRight - innerLeft,
+                        innerBottom - innerTop,
+                        color,
+                        labelTextSize,
+                    )
+                    index++
                 }
             }
             SuggestionStripContent.NO_DICTIONARY -> {
-                drawCenteredText(
+                drawCenteredTextBounds(
                     canvas,
                     KeyboardLayout.LABEL_NO_DICTIONARY,
-                    geometry.chips,
+                    0f,
+                    0f,
+                    w,
+                    h,
                     palette.stripMutedText,
                     labelTextSize,
                 )
@@ -945,16 +919,20 @@ class BloodKeyboardView(
                 key.isLetter -> letterTextSize
                 else -> labelTextSize
             }
-            drawCenteredTextBounds(
-                canvas,
-                label,
-                rect.left,
-                rect.top,
-                rect.width(),
-                rect.height(),
-                textColor,
-                baseSize,
-            )
+            if (key.action == KeyAction.ENTER) {
+                drawEnterKeyLabel(canvas, label, rect, textColor, baseSize)
+            } else {
+                drawCenteredTextBounds(
+                    canvas,
+                    label,
+                    rect.left,
+                    rect.top,
+                    rect.width(),
+                    rect.height(),
+                    textColor,
+                    baseSize,
+                )
+            }
         }
         val hint = controller.alternativeHint(key)
         if (hint != null) {
@@ -970,6 +948,79 @@ class BloodKeyboardView(
                 canvas.drawText(hint, rect.right - 8f * density, baseline, hintPaint)
             }
         }
+    }
+
+    /** Draws the Enter key's gear icon plus its label as one centered group. */
+    private fun drawEnterKeyLabel(
+        canvas: Canvas,
+        label: String,
+        r: RectF,
+        color: Int,
+        baseSize: Float,
+    ) {
+        textPaint.textSize = baseSize
+        val measured = textPaint.measureText(label)
+        EnterKeyLabel.layoutInto(
+            enterLabelLayout,
+            r.left,
+            r.top,
+            r.width(),
+            r.height(),
+            measured,
+            baseSize,
+            density,
+        )
+        textPaint.textSize = enterLabelLayout.textSize
+        textPaint.color = color
+        val baseline = enterLabelLayout.textCenterY -
+            (textPaint.ascent() + textPaint.descent()) / 2f
+        canvas.drawText(label, enterLabelLayout.textCenterX, baseline, textPaint)
+        drawGear(canvas, enterLabelLayout.iconLeft, enterLabelLayout.iconTop, enterLabelLayout.iconSize, color)
+    }
+
+    /** Scale-transforms the unit gear into the icon box; fillPaint is reused. */
+    private fun drawGear(canvas: Canvas, left: Float, top: Float, size: Float, color: Int) {
+        if (size <= 0f) return
+        val save = canvas.save()
+        canvas.translate(left, top)
+        canvas.scale(size, size)
+        fillPaint.color = color
+        canvas.drawPath(gearPath, fillPaint)
+        canvas.restoreToCount(save)
+    }
+
+    /** Builds an 8-tooth gear with a hollow center in a 0..1 box once per view. */
+    private fun buildGearPath(): Path {
+        val path = Path()
+        path.fillType = Path.FillType.EVEN_ODD
+        val center = 0.5f
+        val teeth = 8
+        val step = (2.0 * PI / teeth).toFloat()
+        val outerRadius = 0.47f
+        val rootRadius = 0.32f
+        val outerHalf = step * 0.19f
+        val rootHalf = step * 0.31f
+        var started = false
+        fun point(angle: Float, radius: Float) {
+            val x = center + cos(angle) * radius
+            val y = center + sin(angle) * radius
+            if (started) {
+                path.lineTo(x, y)
+            } else {
+                path.moveTo(x, y)
+                started = true
+            }
+        }
+        for (tooth in 0 until teeth) {
+            val base = tooth * step - (PI / 2.0).toFloat()
+            point(base - rootHalf, rootRadius)
+            point(base - outerHalf, outerRadius)
+            point(base + outerHalf, outerRadius)
+            point(base + rootHalf, rootRadius)
+        }
+        path.close()
+        path.addCircle(center, center, 0.15f, Path.Direction.CCW)
+        return path
     }
 
     /** Reuses one Path for every keycap shape to keep onDraw allocation-free. */

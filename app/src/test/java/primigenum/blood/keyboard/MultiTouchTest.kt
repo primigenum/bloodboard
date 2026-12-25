@@ -176,8 +176,8 @@ class MultiTouchTest {
         pointers.add(PointerGesture(1, PointerKind.KEY, key("j"), 150f, 250f))
         assertTrue(pointers.hasKind(PointerKind.STRIP))
         assertSame(strip, pointers.firstOfKind(PointerKind.STRIP))
-        assertFalse(pointers.hasKind(PointerKind.SETTINGS))
-        assertNull(pointers.firstOfKind(PointerKind.SETTINGS))
+        assertTrue(pointers.hasKind(PointerKind.KEY))
+        assertNull(pointers.firstOfKind(PointerKind.SPACE))
         assertTrue(pointers.anyPressFeedback())
         strip.stripIndex = null
         pointers.remove(1)

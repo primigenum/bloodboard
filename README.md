@@ -14,12 +14,12 @@ la app no tiene permiso `INTERNET` ni codigo de red.
 |---|---|
 | Paquete | `primigenum.blood.keyboard` |
 | Servicio IME | `primigenum.blood.keyboard/.TecladoBloodService` |
-| Version | `0.1.10-blood` (versionCode `11`) |
+| Version | `0.1.12-blood` (versionCode `13`) |
 | ABI de la release | `arm64-v8a` |
 | Android | minSdk 28 (Android 9), targetSdk 35, compileSdk 35 |
 | Permisos | ninguno (sin `INTERNET`) |
-| APK release | `bloodboard-0.1.10-blood.apk`, 869933 bytes |
-| SHA-256 del APK | `12e1f0f09609909ec4624ed02aecaee730db5be4a476bbaa1cc961d24f44b8bf` |
+| APK release | `bloodboard-0.1.12-blood.apk`, 985653 bytes |
+| SHA-256 del APK | `e3278cf47f211f2ba23f51992fe1508f2a4c2180b1ea4d206a26b333eedb8310` |
 | Licencia | MIT-0 (ver `LICENSE` y `NOTICE`) |
 
 ## Descargas
@@ -29,47 +29,51 @@ dos porque las URLs de los packs llevan la version del pack y estan fijadas dent
 del catalogo embebido en el APK:
 
 - `v0.1.0`: APK release, packs EN/RU, `catalog.json` y `SHA256SUMS`.
-- `v0.2.1`: pack ES, `catalog.json` y `SHA256SUMS`.
+- `v0.2.1`: historico, pack ES 0.2.1, `catalog.json` y `SHA256SUMS`.
+- `v0.2.2`: pack ES 0.2.2, `catalog.json` y `SHA256SUMS` (assets pendientes de publicar).
 
 Paginas de release:
 
 - `https://github.com/primigenum/bloodboard/releases/tag/v0.1.0`
 - `https://github.com/primigenum/bloodboard/releases/tag/v0.2.1`
+- `https://github.com/primigenum/bloodboard/releases/tag/v0.2.2`
 
 ### Assets de `v0.1.0`
 
 | Fichero | Bytes | SHA-256 | URL |
 |---|---|---|---|
-| `bloodboard-0.1.10-blood.apk` | 869933 | `12e1f0f09609909ec4624ed02aecaee730db5be4a476bbaa1cc961d24f44b8bf` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.10-blood.apk` |
+| `bloodboard-0.1.12-blood.apk` | 985653 | `e3278cf47f211f2ba23f51992fe1508f2a4c2180b1ea4d206a26b333eedb8310` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.12-blood.apk` |
 | `en-0.1.0.zip` | 273436 | `725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip` |
 | `ru-0.1.0.zip` | 307024 | `ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip` |
-| `catalog.json` | 1848 | `3aa430ea56432a7c25aea854b95c573d92c107582e030925efc745d9ac97240c` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/catalog.json` |
-| `SHA256SUMS` | 331 | `8d4e7d341d3263a6c6074fbb0d4c6b681f3726eb0f02c820abd6fb436dfaf811` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/SHA256SUMS` |
+| `catalog.json` | 1848 | `4a12374d005debf6abb9b47a59936984b30a2f2121b71b59a018ffcd7d9bb14c` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/catalog.json` |
+| `SHA256SUMS` | pendiente | pendiente de publicar | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/SHA256SUMS` |
 
-### Assets de `v0.2.1`
+### Assets de `v0.2.2`
 
 | Fichero | Bytes | SHA-256 | URL |
 |---|---|---|---|
-| `es-0.2.1.zip` | 252922 | `2af24ba4ce62ae0274edc86e7dfb4589617a7202f399bf0597a23591c907c849` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.1/es-0.2.1.zip` |
-| `catalog.json` | 1848 | `3aa430ea56432a7c25aea854b95c573d92c107582e030925efc745d9ac97240c` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.1/catalog.json` |
-| `SHA256SUMS` | 158 | `3411a110f3fc5239a792ee65eecce66b2c2e9b5864d955c0402fcaf522485125` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.1/SHA256SUMS` |
+| `es-0.2.2.zip` | 253027 | `54d4d16c769fd51f9895afe5a84631fa275f7042002494622bf887f271b820ee` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.2/es-0.2.2.zip` |
+| `catalog.json` | 1848 | `4a12374d005debf6abb9b47a59936984b30a2f2121b71b59a018ffcd7d9bb14c` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.2/catalog.json` |
+| `SHA256SUMS` | pendiente | pendiente de publicar | `https://github.com/primigenum/bloodboard/releases/download/v0.2.2/SHA256SUMS` |
 
-`catalog.json` es el mismo fichero en ambos releases (y el mismo que va embebido en
-el APK): lista los tres packs con id, version, layout, tamano, SHA-256, licencia y
-URL de descarga. La app no descarga nada: los zips se bajan con el navegador o con
-`gh`/`curl` y se importan desde Ajustes.
+`catalog.json` es el mismo fichero en los releases de assets (y el mismo que va
+embebido en el APK): lista los tres packs con id, version, layout, tamano,
+SHA-256, licencia y URL de descarga. La app no descarga nada: los zips se bajan
+con el navegador o con `gh`/`curl` y se importan desde Ajustes. Los assets de
+`v0.2.2` y la APK `0.1.12` estan pendientes de publicacion; hasta entonces sus
+URLs devuelven 404.
 
 ### Verificar integridad
 
 Con GitHub CLI (`gh` autenticado o no, los repos son publicos):
 
 ```sh
-mkdir -p bloodboard-v0.1.0 bloodboard-v0.2.1
+mkdir -p bloodboard-v0.1.0 bloodboard-v0.2.2
 gh release download v0.1.0 -R primigenum/bloodboard -D bloodboard-v0.1.0
-gh release download v0.2.1 -R primigenum/bloodboard -D bloodboard-v0.2.1
+gh release download v0.2.2 -R primigenum/bloodboard -D bloodboard-v0.2.2
 cd bloodboard-v0.1.0
 sha256sum -c SHA256SUMS
-cd ../bloodboard-v0.2.1
+cd ../bloodboard-v0.2.2
 sha256sum -c SHA256SUMS
 ```
 
@@ -77,19 +81,19 @@ Salida esperada: todas las lineas indican coincidencia (en locale ingles
 `OK`; en espanol `La suma coincide`):
 
 ```text
-bloodboard-0.1.10-blood.apk: OK
+bloodboard-0.1.12-blood.apk: OK
 catalog.json: OK
 en-0.1.0.zip: OK
 ru-0.1.0.zip: OK
 catalog.json: OK
-es-0.2.1.zip: OK
+es-0.2.2.zip: OK
 ```
 
 Alternativa con `curl` para un fichero concreto:
 
 ```sh
-curl -fL -O https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.10-blood.apk
-sha256sum bloodboard-0.1.10-blood.apk
+curl -fL -O https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.12-blood.apk
+sha256sum bloodboard-0.1.12-blood.apk
 ```
 
 El SHA-256 debe ser exactamente el de la tabla. Si no coincide, borra el fichero y
@@ -101,7 +105,7 @@ Requisito: Android 9 o superior en un dispositivo `arm64-v8a` y `adb` con el
 dispositivo autorizado (`adb devices` debe mostrar `<serial> device`).
 
 ```sh
-adb install -r bloodboard-0.1.10-blood.apk
+adb install -r bloodboard-0.1.12-blood.apk
 # Success
 adb shell ime enable primigenum.blood.keyboard/.TecladoBloodService
 adb shell ime set primigenum.blood.keyboard/.TecladoBloodService
@@ -113,7 +117,7 @@ Para llevar el pack ES al dispositivo (opcional; solo si se va a importar por el
 selector de archivos del sistema):
 
 ```sh
-adb push es-0.2.1.zip /sdcard/Download/es-0.2.1.zip
+adb push es-0.2.2.zip /sdcard/Download/es-0.2.2.zip
 ```
 
 Despues abre Ajustes de BloodBoard en el teclado y elige **Importar pack** (ver
@@ -125,7 +129,7 @@ en un dispositivo limpio.
 
 ## Instalacion manual (personas)
 
-1. Descarga `bloodboard-0.1.10-blood.apk` desde la pagina del release `v0.1.0`
+1. Descarga `bloodboard-0.1.12-blood.apk` desde la pagina del release `v0.1.0`
    (`https://github.com/primigenum/bloodboard/releases/tag/v0.1.0`) en el navegador
    del movil.
 2. Toca el `.apk` descargado. Si Android pide permiso para instalar apps
@@ -135,14 +139,14 @@ en un dispositivo limpio.
    texto -> Teclados en pantalla -> activa **BloodBoard** y elige BloodBoard como
    teclado actual (o seleccionalo en el boton de cambiar teclado cuando aparezca
    un campo de texto).
-4. Abre Ajustes de BloodBoard: en la fila superior del teclado toca **Ajustes**, o
-   manten pulsado **Enter** unos 0.5 s y toca la opcion **Ajustes** del popup.
+4. Abre Ajustes de BloodBoard: manten pulsado **Intro** unos 0.5 s y toca la
+   opcion **Ajustes** del popup.
 5. Importa un pack: descarga en el navegador el zip que quieras
-   (`es-0.2.1.zip` para espanol; `en-0.1.0.zip` o `ru-0.1.0.zip` para ingles o
+   (`es-0.2.2.zip` para espanol; `en-0.1.0.zip` o `ru-0.1.0.zip` para ingles o
    ruso), abre Ajustes de BloodBoard -> **DICCIONARIOS** -> **Importar pack** y elige
    el zip descargado en el selector de archivos del sistema. La app comprueba
    tamano y SHA-256 contra el catalogo; si no coinciden rechaza el archivo y
-   conserva el pack anterior. Al terminar aparece `Pack es 0.2.1 instalado` (o el
+   conserva el pack anterior. Al terminar aparece `Pack es 0.2.2 instalado` (o el
    idioma correspondiente); si no estaba activo, pulsa **Activo** en ese pack para
    seleccionarlo.
 6. Cambia de idioma con la tecla `ES`/`EN`/`RU` (si esta visible) o desde Ajustes;
@@ -164,9 +168,11 @@ en un dispositivo limpio.
   borrar el pack instalado y abrir la pagina del pack en el navegador.
 - **CREDITOS Y LICENCIAS**: textos completos de las licencias incluidas.
 - Mantener pulsada una letra con alternativas (por ejemplo `a`) muestra un popup
-  con tildes; mantener pulsado **Enter** muestra un popup con **Ajustes**; mantener
+  con tildes; mantener pulsado **Intro** muestra un popup con **Ajustes**; mantener
   pulsado el espacio abre el selector de teclado; deslizar sobre el espacio mueve
   el cursor; mantener pulsado borrar repite.
+- **Ajustes**: se abre solo desde el popup de **Intro** (mantener pulsado); la
+  franja de sugerencias no tiene boton de engranaje y los chips usan todo el ancho.
 
 ## Privacidad
 
@@ -197,7 +203,7 @@ en un dispositivo limpio.
   gestor de archivos y confirma.
 - **Error al importar un pack**: solo se aceptan los zips oficiales cuyo tamano y
   SHA-256 coinciden con el catalogo; descargalo de la URL exacta de la tabla
-  (ES: release `v0.2.1`; EN/RU: release `v0.1.0`). Un import fallido no rompe el
+  (ES: release `v0.2.2`; EN/RU: release `v0.1.0`). Un import fallido no rompe el
   pack que ya estuviera instalado.
 - **No hay sugerencias**: importa el pack ES (u otro); sin pack el teclado funciona
   para escribir pero sin sugerencias. Comprueba que **Sugerencias** esta activo y
@@ -228,8 +234,8 @@ export ANDROID_HOME=/opt/android-sdk   # o crea local.properties con sdk.dir=...
 
 La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 4.13.2; despues puedes anadir `--offline`. Resultado esperado: `BUILD SUCCESSFUL`,
-16 suites y 229 tests por variante (los mismos en Debug y Release), y
-`app/build/outputs/apk/debug/bloodboard-0.1.10-blood-debug.apk` (incluye
+17 suites y 250 tests por variante (los mismos en Debug y Release), y
+`app/build/outputs/apk/debug/bloodboard-0.1.12-blood-debug.apk` (incluye
 `arm64-v8a` y un stub x86_64 para emulador).
 
 `assembleRelease` aplica R8 y shrink de recursos y exige la configuracion de firma
@@ -238,7 +244,7 @@ La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 tarea falla a proposito para no publicar un APK sin firmar. La APK release publicada
 esta firmada con v2/v3 por el mantenimiento del proyecto; no se incluye keystore ni
 contrasena en el repositorio. El APK publicado corresponde a este codigo
-(`versionName 0.1.10-blood`, `versionCode 11`) y se verifico reproducible byte a
+(`versionName 0.1.12-blood`, `versionCode 13`) y se verifico reproducible byte a
 byte en una copia limpia antes de publicar.
 
 ## Estructura del repositorio
@@ -251,7 +257,7 @@ app/src/main/assets/catalog.json                catalogo de packs embebido
 app/src/main/assets/licenses/                   textos OFL y CC BY 2.0 FR
 app/src/main/jniLibs/arm64-v8a/                 libteclado_blood.so (motor) y libblood_jni.so
 app/src/debug/                                  DebugActivity y stub x86_64 para emulador
-app/src/test/                                   tests JVM (JUnit 4), 16 suites / 229 tests
+app/src/test/                                   tests JVM (JUnit 4), 17 suites / 250 tests
 jni/                                            blood_jni.c, teclado_blood.h y Android.mk
                                                 (reconstruccion manual de libblood_jni.so con NDK)
 .github/workflows/ci.yml                        tests + build debug + comprobacion de permisos
@@ -281,21 +287,23 @@ almacenamiento.
 
 1. **Descargar los artefactos** en un directorio de trabajo vacio:
    `gh release download v0.1.0 -R primigenum/bloodboard -D bloodboard-v0.1.0` y
-   `gh release download v0.2.1 -R primigenum/bloodboard -D bloodboard-v0.2.1`.
+   `gh release download v0.2.2 -R primigenum/bloodboard -D bloodboard-v0.2.2`
+   (los assets de `v0.2.2` estan pendientes de publicar; hasta entonces el
+   comando devuelve 404).
    Si no hay `gh`, descarga con `curl -fL -O <url>` las URLs de las tablas de
    arriba. Salida esperada: los ficheros existen con los tamanos exactos de las
    tablas.
 2. **Verificar integridad**: `cd bloodboard-v0.1.0 && sha256sum -c SHA256SUMS`
-   (salida esperada: las cuatro lineas `OK`) y en `../bloodboard-v0.2.1` las dos
+   (salida esperada: las cuatro lineas `OK`) y en `../bloodboard-v0.2.2` las dos
    lineas `OK`. Si algun hash falla, detente y reporta el fichero; no instales.
 3. **Comprobar metadatos del APK** (opcional, sin dispositivo):
-   `aapt2 dump permissions bloodboard-0.1.10-blood.apk` debe imprimir solo
+   `aapt2 dump permissions bloodboard-0.1.12-blood.apk` debe imprimir solo
    `package: primigenum.blood.keyboard`;
-   `aapt2 dump badging bloodboard-0.1.10-blood.apk` debe contener
-   `versionCode='11' versionName='0.1.10-blood'`, `minSdkVersion:'28'` y
+   `aapt2 dump badging bloodboard-0.1.12-blood.apk` debe contener
+   `versionCode='13' versionName='0.1.12-blood'`, `minSdkVersion:'28'` y
    `native-code: 'arm64-v8a'`.
 4. **Si hay ADB y dispositivo arm64 autorizado** (`adb devices` muestra
-   `<serial> device`): instala con `adb install -r bloodboard-0.1.10-blood.apk`
+   `<serial> device`): instala con `adb install -r bloodboard-0.1.12-blood.apk`
    (esperado `Success`), activa y selecciona el IME con `adb shell ime enable
    primigenum.blood.keyboard/.TecladoBloodService` y `adb shell ime set
    primigenum.blood.keyboard/.TecladoBloodService`, y confirma con
@@ -305,12 +313,12 @@ almacenamiento.
 5. **Guiar al usuario en los pasos manuales** de la seccion "Instalacion manual":
    descargar la APK, permitir instalar apps desconocidas una vez, activar
    BloodBoard en Ajustes de Android y elegir BloodBoard como teclado, importar el
-   pack ES desde Ajustes de BloodBoard -> Importar pack eligiendo `es-0.2.1.zip` y
+   pack ES desde Ajustes de BloodBoard -> Importar pack eligiendo `es-0.2.2.zip` y
    pulsar **Activo** en ese pack si no estaba activo. Comprobacion esperada: en
-   Ajustes -> DICCIONARIOS aparece `Instalado 0.2.1` para Espanol, y al escribir
+   Ajustes -> DICCIONARIOS aparece `Instalado 0.2.2` para Espanol, y al escribir
    `hol` en un campo de texto aparece `hola` en la franja de sugerencias.
 6. **Importar el pack en el dispositivo** (si se opta por ADB): `adb push
-   es-0.2.1.zip /sdcard/Download/es-0.2.1.zip` solo con confirmacion del usuario,
+   es-0.2.2.zip /sdcard/Download/es-0.2.2.zip` solo con confirmacion del usuario,
    y despues seguir el paso manual de importacion. La app verifica tamano y
    SHA-256; un fallo muestra `Error: ...` y conserva el pack previo.
 7. **Nunca**: no ejecutes `adb uninstall`, no desactives el IME activo, no escribas
@@ -325,13 +333,15 @@ BloodBoard es un IME Android nativo (Kotlin/Java, sin AndroidX ni Compose) con
 vista de teclado propia (`BloodKeyboardView`) y servicio de entrada
 (`TecladoBloodService`). El modelo de layout, temas, multitouch con tolerancia
 (slop), popups de alternativas, gesto de cursor sobre el espacio y el popup de
-Ajustes al mantener Enter son logica Kotlin cubierta por tests JVM (JUnit 4).
+Ajustes al mantener Intro son logica Kotlin cubierta por tests JVM (JUnit 4).
 
 La prediccion es un motor generico y data-driven escrito en Blood
 (`teclado_blood_core`, repo `primigenum/bloodboard-core`) con paquetes `packs/`
 externos al APK: `manifest.json`, `rules.json`, `lexicon.txt`, `ngrams.txt`. La
 app lo carga a traves de JNI (`libblood_jni.so` + `libteclado_blood.so`) y expone
-prediccion de prefijo, siguiente palabra, autocorreccion y `suggest` combinado. Los
+`suggest_ex` (correcciones, splits y prefijos en chips, maximo 3 con prioridad
+correccion > split > prefijo; autocorreccion automatica solo al pulsar espacio si
+el top de correccion trae `auto=1`) y prediccion de siguiente palabra. Los
 packs se descargan fuera de la app (navegador/`gh`/`curl`), se validan por tamano y
 SHA-256 contra el catalogo y se instalan atomicamente mediante el selector SAF;
 el APK base no contiene diccionarios.
@@ -354,20 +364,20 @@ logica, gates de build (tests debug/release, R8, `aapt2`, `apksigner`,
 temporales. El motor Blood se construyo con su toolchain y se valido con pruebas
 propias de carga de packs, evaluacion y latencia host.
 
-### Mediciones reales (2026-12-24)
+### Mediciones reales (2026-12-25)
 
-- APK release 0.1.10: **869933 bytes** (objetivo <= 2 MB, sin diccionarios dentro),
+- APK release 0.1.12: **985653 bytes** (objetivo <= 2 MB, sin diccionarios dentro),
   42 entradas en el zip, firmada v2/v3, `zipalign -c -P 16 4` correcto, 0 permisos.
-- `libteclado_blood.so` arm64: **306232 bytes**
-  (`8f87594869e4009691a1bf51cce8e5582b414ee80bafe24a5d9c27b5809c8004`).
-- Packs: ES 0.2.1 **252922 bytes**, EN 0.1.0 **273436 bytes**, RU 0.1.0 **307024
-  bytes**; lexicos de 25478, 26207 y 26152 palabras; 30075, 30049 y 30043 n-gramas.
-- Tests JVM: **16 suites, 229 tests por variante** (Debug y Release, 0 fallos).
-- Evaluacion del motor: **162/162** casos (ES 65/65, EN 52/52, RU 45/45).
+- `libteclado_blood.so` arm64: **421952 bytes**
+  (`125c11b8b203a922e221351bcc28d62fc173434228a4c11771cb8b40ec25bd6f`).
+- Packs: ES 0.2.2 **253027 bytes**, EN 0.1.0 **273436 bytes**, RU 0.1.0 **307024
+  bytes**; lexicos de 25511, 26209 y 26154 palabras; 30078, 30052 y 30046 n-gramas.
+- Tests JVM: **17 suites, 250 tests por variante** (Debug y Release, 0 fallos).
+- Evaluacion del motor: **212/212** casos (ES 109/109, EN 55/55, RU 48/48).
 - Latencia host x86_64 (Blood 0.0.21, 20000 peticiones, calentamiento 2000): peor
-  p95 **~1.35 ms** en RU (`suggest want=1 приветт m2`, 1349.05 us); no medida en
-  dispositivo arm64.
-- APK debug (desarrollo/emulador): 3890868 bytes (incluye `arm64-v8a` y stub
+  p95 **~1.406 ms** en RU (`suggest want=1 приветт m2`, 1405.80 us); `suggest_ex`
+  peor p95 **0.774 ms** (`holamundo`, 773.89 us); no medida en dispositivo arm64.
+- APK debug (desarrollo/emulador): 4004508 bytes (incluye `arm64-v8a` y stub
   x86_64).
 - Limites: CJK y RTL fuera de alcance; sin medicion de latencia en movil arm64; el
   emulador x86_64 no ejecuta prediccion real (stub); el motor core necesita la

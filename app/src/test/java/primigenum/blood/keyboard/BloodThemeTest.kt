@@ -203,8 +203,6 @@ class BloodThemeTest {
         assertEquals(BloodTheme.ACCENT_PRESSED, p.stripCorrectionText)
         assertEquals(BloodTheme.ACCENT_PRESSED, p.stripPressedFill)
         assertEquals(BloodTheme.ON_ACCENT, p.stripPressedText)
-        assertEquals(BloodTheme.ACCENT, p.settingsFill)
-        assertEquals(BloodTheme.ON_ACCENT, p.settingsText)
 
         assertEquals(BloodTheme.KEY_FILL_TOP, p.keyFill)
         assertEquals(BloodTheme.ACCENT, p.keyBorder)

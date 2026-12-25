@@ -35,7 +35,7 @@ class LayoutRegistryTest {
         assertEquals("zxcvbnm", rows[2].subList(1, 8).joinToString("") { it.label })
         assertEquals(KeyAction.DELETE, rows[2].last().action)
         val bottom = rows[3]
-        assertEquals(listOf("?123", "EN", ",", " ", ".", "Enter"), bottom.map { it.label })
+        assertEquals(listOf("?123", "EN", ",", " ", ".", "Intro"), bottom.map { it.label })
         assertEquals(
             listOf(
                 KeyAction.LAYER,
@@ -83,7 +83,7 @@ class LayoutRegistryTest {
         assertEquals("ячсмитьбю", rows[2].subList(1, 10).joinToString("") { it.label })
         assertEquals(KeyAction.DELETE, rows[2].last().action)
         val bottom = rows[3]
-        assertEquals(listOf("?123", "RU", ",", " ", ".", "Enter"), bottom.map { it.label })
+        assertEquals(listOf("?123", "RU", ",", " ", ".", "Intro"), bottom.map { it.label })
         assertTrue(rows.take(3).flatten().filter { it.isLetter }.none { it.id == "letter_ё" })
         assertTrue(rows.take(3).flatten().filter { it.isLetter }.all { it.label.length == 1 })
 
@@ -198,7 +198,7 @@ class LayoutRegistryTest {
             assertTrue(keys.none { it.id == "switch_language" })
             val bottom = rows[3]
             assertEquals(listOf("layer", "comma", "space", "period", "enter"), bottom.map { it.id })
-            assertEquals(listOf("?123", ",", " ", ".", "Enter"), bottom.map { it.label })
+            assertEquals(listOf("?123", ",", " ", ".", "Intro"), bottom.map { it.label })
             assertEquals(
                 listOf(
                     KeyAction.LAYER,

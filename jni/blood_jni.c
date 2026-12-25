@@ -113,6 +113,24 @@ static int64_t suggest_call(void *raw, uint8_t *out, size_t cap) {
     return teclado_blood_suggest(c->handle, c->text, c->text_len, c->max_edits, c->want_autocorrect, out, cap);
 }
 
+struct suggest_ex_ctx {
+    uint64_t handle;
+    const uint8_t *word;
+    size_t word_len;
+    const uint8_t *prev;
+    size_t prev_len;
+    uint32_t max_edits;
+    int32_t want_autocorrect;
+};
+
+static int64_t suggest_ex_call(void *raw, uint8_t *out, size_t cap) {
+    const struct suggest_ex_ctx *c = (const struct suggest_ex_ctx *)raw;
+    return teclado_blood_suggest_ex(
+        c->handle, c->word, c->word_len, c->prev, c->prev_len,
+        c->max_edits, c->want_autocorrect, out, cap
+    );
+}
+
 JNIEXPORT jlong JNICALL
 Java_primigenum_blood_keyboard_BloodNative_init(JNIEnv *env, jobject thiz, jbyteArray dir) {
     (void)thiz;
@@ -185,6 +203,31 @@ Java_primigenum_blood_keyboard_BloodNative_suggest(JNIEnv *env, jobject thiz, jl
     struct suggest_ctx ctx = { (uint64_t)handle, buf, len, edits, want };
     jbyteArray result = call_output(env, suggest_call, &ctx);
     release_byte_array(buf, g_input_a);
+    return result;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_primigenum_blood_keyboard_BloodNative_suggestEx(JNIEnv *env, jobject thiz, jlong handle,
+                                                     jbyteArray word, jbyteArray prev,
+                                                     jint max_edits, jboolean want_autocorrect) {
+    (void)thiz;
+    uint8_t *word_buf = NULL;
+    uint8_t *prev_buf = NULL;
+    size_t word_len = 0;
+    size_t prev_len = 0;
+    if (read_byte_array(env, word, g_input_a, sizeof(g_input_a), &word_buf, &word_len) != 1) return NULL;
+    if (read_byte_array(env, prev, g_input_b, sizeof(g_input_b), &prev_buf, &prev_len) != 1) {
+        release_byte_array(word_buf, g_input_a);
+        return NULL;
+    }
+    uint32_t edits = max_edits < 0 ? 0u : (uint32_t)max_edits;
+    int32_t want = want_autocorrect != JNI_FALSE ? 1 : 0;
+    struct suggest_ex_ctx ctx = {
+        (uint64_t)handle, word_buf, word_len, prev_buf, prev_len, edits, want
+    };
+    jbyteArray result = call_output(env, suggest_ex_call, &ctx);
+    release_byte_array(word_buf, g_input_a);
+    release_byte_array(prev_buf, g_input_b);
     return result;
 }
 

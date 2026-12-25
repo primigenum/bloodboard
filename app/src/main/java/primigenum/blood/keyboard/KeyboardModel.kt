@@ -44,7 +44,7 @@ data class KeyboardMetrics(
 
 /**
  * Blood key metrics: tall rows (62dp) with narrow but visible gaps and 4dp padding so keys
- * use more of the surface without overlapping or losing the 48dp strip and 64dp settings seal.
+ * use more of the surface without overlapping or losing the 48dp strip.
  */
 object BloodKeyboardMetrics {
     const val ROW_HEIGHT_DP = 62f
@@ -91,32 +91,19 @@ sealed class InputAction {
     object SwitchLanguage : InputAction()
 }
 
-data class SuggestionStripGeometry(
-    val total: KeyRect,
-    val chips: KeyRect,
-    val settings: KeyRect,
-)
+data class SuggestionStripGeometry(val total: KeyRect)
 
 enum class SuggestionStripContent { CHIPS, NO_DICTIONARY, EMPTY }
 
 object SuggestionStrip {
-    const val SETTINGS_WIDTH_DP = 64f
-
     /**
-     * The 48dp strip always keeps a right-aligned settings button (64dp) so it stays
-     * reachable with or without chips; suggestion chips share only the remaining width.
+     * The 48dp strip is always reserved so the keyboard height and key positions never
+     * depend on chips; suggestion chips share its full width.
      */
-    fun geometry(width: Float, height: Float, density: Float): SuggestionStripGeometry {
-        val safeWidth = width.coerceAtLeast(0f)
-        val safeHeight = height.coerceAtLeast(0f)
-        val settingsWidth = (SETTINGS_WIDTH_DP * density).coerceIn(0f, safeWidth)
-        val chipsWidth = (safeWidth - settingsWidth).coerceAtLeast(0f)
-        return SuggestionStripGeometry(
-            total = KeyRect(0f, 0f, safeWidth, safeHeight),
-            chips = KeyRect(0f, 0f, chipsWidth, safeHeight),
-            settings = KeyRect(chipsWidth, 0f, safeWidth, safeHeight),
+    fun geometry(width: Float, height: Float): SuggestionStripGeometry =
+        SuggestionStripGeometry(
+            total = KeyRect(0f, 0f, width.coerceAtLeast(0f), height.coerceAtLeast(0f)),
         )
-    }
 
     fun content(chipsCount: Int, hasDictionary: Boolean): SuggestionStripContent = when {
         chipsCount > 0 -> SuggestionStripContent.CHIPS
@@ -125,7 +112,7 @@ object SuggestionStrip {
     }
 
     fun chipRects(geometry: SuggestionStripGeometry, chipCount: Int): List<KeyRect> {
-        val area = geometry.chips
+        val area = geometry.total
         if (chipCount <= 0 || area.width <= 0f || area.height <= 0f) return emptyList()
         val cellWidth = area.width / chipCount
         return (0 until chipCount).map { index ->
@@ -144,14 +131,179 @@ object SuggestionStrip {
         x: Float,
         y: Float,
     ): Int? {
-        val area = geometry.chips
+        val area = geometry.total
         if (chipCount <= 0 || area.width <= 0f || !area.contains(x, y)) return null
         val index = ((x - area.left) / area.width * chipCount).toInt()
         return index.coerceIn(0, chipCount - 1)
     }
+}
 
-    fun settingsContains(geometry: SuggestionStripGeometry, x: Float, y: Float): Boolean =
-        geometry.settings.contains(x, y)
+/** Reusable placement result; the view keeps one instance so onDraw allocates nothing. */
+class EnterKeyLabelLayout {
+    var iconLeft: Float = 0f
+        private set
+    var iconTop: Float = 0f
+        private set
+    var iconSize: Float = 0f
+        private set
+    var textLeft: Float = 0f
+        private set
+    var textTop: Float = 0f
+        private set
+    var textWidth: Float = 0f
+        private set
+    var textHeight: Float = 0f
+        private set
+    var textSize: Float = 0f
+        private set
+    var stacked: Boolean = false
+        private set
+
+    val icon: KeyRect
+        get() = KeyRect(iconLeft, iconTop, iconLeft + iconSize, iconTop + iconSize)
+    val text: KeyRect
+        get() = KeyRect(textLeft, textTop, textLeft + textWidth, textTop + textHeight)
+    val textCenterX: Float get() = textLeft + textWidth / 2f
+    val textCenterY: Float get() = textTop + textHeight / 2f
+
+    internal fun set(
+        iconLeft: Float,
+        iconTop: Float,
+        iconSize: Float,
+        textLeft: Float,
+        textTop: Float,
+        textWidth: Float,
+        textSize: Float,
+        stacked: Boolean,
+    ) {
+        this.iconLeft = iconLeft
+        this.iconTop = iconTop
+        this.iconSize = iconSize
+        this.textLeft = textLeft
+        this.textTop = textTop
+        this.textWidth = textWidth
+        this.textHeight = textSize
+        this.textSize = textSize
+        this.stacked = stacked
+    }
+}
+
+/**
+ * Places the gear icon and label on the Enter key. Side by side is preferred; when the
+ * label would shrink below a readable size the gear moves above the text. Pure geometry
+ * so every layout, density and key shape can be checked on the JVM.
+ */
+object EnterKeyLabel {
+    const val ICON_DP = 15f
+    const val ICON_TEXT_GAP_DP = 4f
+    const val STACK_GAP_DP = 2f
+    const val PADDING_X_DP = 3f
+    const val PADDING_Y_DP = 3f
+    const val MIN_READABLE_DP = 11f
+    const val MIN_TEXT_DP = 8f
+
+    fun layout(
+        keyRect: KeyRect,
+        measuredTextWidth: Float,
+        baseTextSize: Float,
+        density: Float,
+    ): EnterKeyLabelLayout {
+        val out = EnterKeyLabelLayout()
+        layoutInto(
+            out,
+            keyRect.left,
+            keyRect.top,
+            keyRect.width,
+            keyRect.height,
+            measuredTextWidth,
+            baseTextSize,
+            density,
+        )
+        return out
+    }
+
+    /** Writes the placement into [out] without allocating so onDraw can reuse one holder. */
+    fun layoutInto(
+        out: EnterKeyLabelLayout,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        measuredTextWidth: Float,
+        baseTextSize: Float,
+        density: Float,
+    ) {
+        val centerX = left + width / 2f
+        val centerY = top + height / 2f
+        if (width <= 0f || height <= 0f || density <= 0f ||
+            measuredTextWidth <= 0f || baseTextSize <= 0f
+        ) {
+            out.set(centerX, centerY, 0f, centerX, centerY, 0f, baseTextSize, stacked = false)
+            return
+        }
+        val padX = PADDING_X_DP * density
+        val padY = PADDING_Y_DP * density
+        val minSide = minOf(width, height)
+        val iconSize = (ICON_DP * density).coerceAtMost(minSide * 0.5f)
+        val gap = ICON_TEXT_GAP_DP * density
+        val minTextSize = (MIN_TEXT_DP * density).coerceAtMost(baseTextSize)
+        val readableSize = (MIN_READABLE_DP * density).coerceAtMost(baseTextSize)
+            .coerceAtLeast(minTextSize)
+        val sideMaxText = (width - 2f * padX - iconSize - gap).coerceAtLeast(0f)
+        val readableWidth = measuredTextWidth * readableSize / baseTextSize
+        if (sideMaxText >= readableWidth) {
+            val textSize = if (measuredTextWidth > sideMaxText) {
+                baseTextSize * sideMaxText / measuredTextWidth
+            } else {
+                baseTextSize
+            }.coerceAtLeast(readableSize)
+            val textWidth = measuredTextWidth * textSize / baseTextSize
+            val total = iconSize + gap + textWidth
+            val startX = centerX - total / 2f
+            out.set(
+                iconLeft = startX,
+                iconTop = centerY - iconSize / 2f,
+                iconSize = iconSize,
+                textLeft = startX + iconSize + gap,
+                textTop = centerY - textSize / 2f,
+                textWidth = textWidth,
+                textSize = textSize,
+                stacked = false,
+            )
+            return
+        }
+        // Stacked fallback: gear on top, label underneath, both centered.
+        val stackGap = STACK_GAP_DP * density
+        val maxIconByHeight = (height - 2f * padY - stackGap - minTextSize)
+            .coerceAtLeast(0f)
+        val stackedIcon = iconSize.coerceAtMost(maxIconByHeight)
+        val stackMaxText = (width - 2f * padX).coerceAtLeast(0f)
+        val maxTextByHeight = (height - 2f * padY - stackedIcon - stackGap)
+            .coerceAtLeast(0f)
+        val fitWidthSize = if (stackMaxText > 0f) {
+            baseTextSize * stackMaxText / measuredTextWidth
+        } else {
+            minTextSize
+        }
+        var textSize = minOf(baseTextSize, fitWidthSize)
+        if (maxTextByHeight > 0f && textSize > maxTextByHeight) {
+            textSize = maxTextByHeight
+        }
+        textSize = textSize.coerceIn(minTextSize, baseTextSize)
+        val textWidth = measuredTextWidth * textSize / baseTextSize
+        val totalHeight = stackedIcon + stackGap + textSize
+        val contentTop = centerY - totalHeight / 2f
+        out.set(
+            iconLeft = centerX - stackedIcon / 2f,
+            iconTop = contentTop,
+            iconSize = stackedIcon,
+            textLeft = centerX - textWidth / 2f,
+            textTop = contentTop + stackedIcon + stackGap,
+            textWidth = textWidth,
+            textSize = textSize,
+            stacked = true,
+        )
+    }
 }
 
 data class PopupLayout(val rect: KeyRect, val cells: List<KeyRect>)
@@ -310,7 +462,7 @@ object KeyboardLayout {
     const val SHIFT_LABEL_ON = "MAYÚS"
     const val LABEL_SHIFT_ONCE = "Mayús"
     const val LABEL_DELETE = "Borrar"
-    const val LABEL_ENTER = "Enter"
+    const val LABEL_ENTER = "Intro"
     const val LABEL_LETTERS_TOGGLE = "?123"
     const val LABEL_SYMBOLS_TOGGLE = "ABC"
     const val LABEL_SYMBOLS_PAGE = "=\\<"
