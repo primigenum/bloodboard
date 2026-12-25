@@ -24,9 +24,22 @@ data class EditorFlags(
     }
 }
 
-enum class SuggestionKind { CORRECTION, PREFIX, NEXT_WORD }
+enum class SuggestionKind { CORRECTION, SPLIT, PREFIX, NEXT_WORD }
 
-data class SuggestionChip(val text: String, val kind: SuggestionKind)
+data class SuggestionChip(
+    val text: String,
+    val kind: SuggestionKind,
+    val score: Long = 0L,
+    val auto: Boolean = false,
+)
+
+/** One parsed line of the extended `suggest_ex` wire (kind, text, score, auto). */
+data class SuggestExItem(
+    val kind: SuggestionKind,
+    val text: String,
+    val score: Long = 0L,
+    val auto: Boolean = false,
+)
 
 data class TextContext(
     val currentWord: String,
@@ -83,19 +96,19 @@ object TextContextParser {
 
 sealed class SuggestionRequest {
     object None : SuggestionRequest()
-    data class ForWord(val word: String, val autocorrect: Boolean) : SuggestionRequest()
+    data class ForWord(
+        val word: String,
+        val autocorrect: Boolean,
+        val prev: String = "",
+    ) : SuggestionRequest()
     data class ForNextWord(val prev: String, val current: String) : SuggestionRequest()
 }
 
 data class EngineResult(
-    val prefixSuggestions: List<String> = emptyList(),
-    val correction: String? = null,
+    val corrections: List<SuggestExItem> = emptyList(),
+    val splits: List<SuggestExItem> = emptyList(),
+    val prefixes: List<SuggestExItem> = emptyList(),
     val nextWords: List<String> = emptyList(),
-)
-
-data class SuggestResult(
-    val prefixSuggestions: List<String> = emptyList(),
-    val correction: String? = null,
 )
 
 object SuggestionPolicy {
@@ -115,7 +128,7 @@ object SuggestionPolicy {
             val wantCorrection = autocorrectEnabled &&
                 !autocorrectSuppressed &&
                 context.currentWord.length >= MIN_AUTOCORRECT_LENGTH
-            return SuggestionRequest.ForWord(context.currentWord, wantCorrection)
+            return SuggestionRequest.ForWord(context.currentWord, wantCorrection, context.lastWord)
         }
         if (context.lastWord.isNotEmpty()) {
             return SuggestionRequest.ForNextWord(context.prevWord, context.lastWord)
@@ -130,16 +143,28 @@ object SuggestionPolicy {
     fun hasValidCompletion(word: String, prefixSuggestions: List<String>): Boolean =
         prefixSuggestions.any { it.length > word.length && it.startsWith(word) }
 
+    private fun prefixTexts(result: EngineResult): List<String> = result.prefixes.map { it.text }
+
+    private fun isAllowedCorrection(
+        word: String,
+        item: SuggestExItem,
+        prefixes: List<String>,
+    ): Boolean {
+        if (item.text.isEmpty() || item.text == word) return false
+        if (!hasValidCompletion(word, prefixes)) return true
+        return item.text in prefixes
+    }
+
     /**
-     * Engine correction that should be cached, shown as the red chip and applied on a word
-     * boundary: none when an unrelated correction competes with a valid completion extending
-     * the typed word, but a completion also proposed as the correction (for example a typo
-     * `transcripcione` -> `transcripciones`) stays a correction so a boundary applies it.
+     * Top engine correction that should be cached, shown as the red chip and applied on a
+     * word boundary: none when an unrelated correction competes with a valid completion
+     * extending the typed word, but a completion also proposed as the correction (for
+     * example a typo `transcripcione` -> `transcripciones`) stays a correction. Only the
+     * top `C` item is considered, so its `auto` flag is the only autocorrection gate.
      */
-    fun effectiveCorrection(word: String, result: EngineResult): String? {
-        val candidate = result.correction?.takeIf { it.isNotEmpty() && it != word } ?: return null
-        if (!hasValidCompletion(word, result.prefixSuggestions)) return candidate
-        return candidate.takeIf { it in result.prefixSuggestions }
+    fun effectiveCorrection(word: String, result: EngineResult): SuggestExItem? {
+        val top = result.corrections.firstOrNull() ?: return null
+        return top.takeIf { isAllowedCorrection(word, it, prefixTexts(result)) }
     }
 
     fun buildChips(request: SuggestionRequest, result: EngineResult): List<SuggestionChip> =
@@ -147,27 +172,34 @@ object SuggestionPolicy {
             SuggestionRequest.None -> emptyList()
             is SuggestionRequest.ForWord -> {
                 val chips = ArrayList<SuggestionChip>()
-                // Without autocorrect there is no correction chip, so a candidate that also
-                // completes the prefix must stay visible as a prefix chip.
+                val seen = HashSet<String>()
+                fun add(item: SuggestExItem, kind: SuggestionKind, auto: Boolean = item.auto) {
+                    if (chips.size >= MAX_SUGGESTIONS) return
+                    if (item.text.isEmpty() || !seen.add(item.text)) return
+                    chips.add(SuggestionChip(item.text, kind, item.score, auto))
+                }
+                // Priority correction > split > prefix, capped to MAX_SUGGESTIONS total
+                // and deduplicated by visible text (first kind wins).
+                val prefixes = prefixTexts(result)
                 val effective = if (request.autocorrect) {
                     effectiveCorrection(request.word, result)
                 } else {
                     null
                 }
-                if (effective != null) {
-                    chips.add(SuggestionChip(effective, SuggestionKind.CORRECTION))
+                if (request.autocorrect) {
+                    val topCorrection = result.corrections.firstOrNull()
+                    result.corrections
+                        .filter { isAllowedCorrection(request.word, it, prefixes) }
+                        .forEach { add(it, SuggestionKind.CORRECTION, it.auto && it == topCorrection) }
                 }
-                val excluded = HashSet<String>()
-                if (effective != null) {
+                result.splits.forEach { add(it, SuggestionKind.SPLIT, false) }
+                for (item in result.prefixes) {
                     // Typo case: the typed word and the shown correction are not prefix chips.
-                    excluded.add(request.word)
-                    excluded.add(effective)
+                    if (effective != null && (item.text == request.word || item.text == effective.text)) {
+                        continue
+                    }
+                    add(item, SuggestionKind.PREFIX, false)
                 }
-                result.prefixSuggestions.asSequence()
-                    .filter { it.isNotEmpty() && it !in excluded }
-                    .distinct()
-                    .take(MAX_SUGGESTIONS)
-                    .forEach { chips.add(SuggestionChip(it, SuggestionKind.PREFIX)) }
                 chips
             }
             is SuggestionRequest.ForNextWord -> result.nextWords.asSequence()
@@ -181,17 +213,20 @@ object SuggestionPolicy {
     fun shouldApplyCorrection(
         word: String,
         correction: String?,
+        auto: Boolean,
         autocorrectEnabled: Boolean,
         autocorrectSuppressed: Boolean,
         flags: EditorFlags,
     ): Boolean {
         if (flags.noSuggestions) return false
         if (!autocorrectEnabled || autocorrectSuppressed) return false
+        if (!auto) return false
         if (word.length < MIN_AUTOCORRECT_LENGTH) return false
         return correction != null && correction.isNotEmpty() && correction != word
     }
 
-    fun commitTextForChip(chip: SuggestionChip): String = chip.text + " "
+    fun commitTextForChip(chip: SuggestionChip): String =
+        if (chip.text.endsWith(" ")) chip.text else chip.text + " "
 }
 
 /**
@@ -263,24 +298,43 @@ object WireDecoder {
     }
 
     /**
-     * Decodes the fused `suggest` wire: a `=`/`=<correction>` header line followed by
-     * candidate lines. Missing or malformed UTF-8, and a header not starting with `=`,
-     * yield an empty result.
+     * Decodes the extended `suggest_ex` wire: `kind\ttext\tscore\tauto\n` lines with
+     * kind `C`/`S`/`P`, non-negative decimal integer score fitting in `Long` and auto
+     * `0`/`1`. Malformed lines are discarded individually; invalid UTF-8, empty input
+     * or a trailing fragment without its newline (truncated) yields no records from
+     * that fragment.
      */
-    fun parseSuggest(bytes: ByteArray?): SuggestResult {
-        if (bytes == null || bytes.isEmpty()) return SuggestResult()
-        val text = decodeStrictUtf8(bytes) ?: return SuggestResult()
+    fun parseSuggestEx(bytes: ByteArray?): List<SuggestExItem> {
+        if (bytes == null || bytes.isEmpty()) return emptyList()
+        val text = decodeStrictUtf8(bytes) ?: return emptyList()
         val lines = text.split('\n')
-        val header = lines[0]
-        if (!header.startsWith("=")) return SuggestResult()
-        val headerValue = header.substring(1)
-        val correction = if (headerValue.isEmpty()) null else headerValue
-        val candidates = ArrayList<String>()
-        for (i in 1 until lines.size) {
+        val items = ArrayList<SuggestExItem>()
+        // The wire is made of complete newline-terminated records: the final split
+        // element is either empty or a truncated fragment, so it is never parsed.
+        for (i in 0 until lines.size - 1) {
             val line = lines[i]
-            if (line.isNotEmpty() && line !in candidates) candidates.add(line)
+            if (line.isEmpty()) continue
+            val fields = line.split('\t')
+            if (fields.size != 4) continue
+            val kind = when (fields[0]) {
+                "C" -> SuggestionKind.CORRECTION
+                "S" -> SuggestionKind.SPLIT
+                "P" -> SuggestionKind.PREFIX
+                else -> continue
+            }
+            val itemText = fields[1]
+            if (itemText.isEmpty()) continue
+            val scoreText = fields[2]
+            if (scoreText.isEmpty() || !scoreText.all { it in '0'..'9' }) continue
+            val score = scoreText.toLongOrNull() ?: continue
+            val auto = when (fields[3]) {
+                "0" -> false
+                "1" -> true
+                else -> continue
+            }
+            items.add(SuggestExItem(kind, itemText, score, auto))
         }
-        return SuggestResult(prefixSuggestions = candidates, correction = correction)
+        return items
     }
 }
 
@@ -310,6 +364,7 @@ class WordSession {
     private var nextToken: Long = 0L
     private var cachedWord: String? = null
     private var cachedCorrection: String? = null
+    private var cachedAuto: Boolean = false
 
     fun resetField(newFlags: EditorFlags) {
         flags = newFlags
@@ -327,6 +382,7 @@ class WordSession {
         composition += letter
         cachedWord = null
         cachedCorrection = null
+        cachedAuto = false
         return composition
     }
 
@@ -337,6 +393,7 @@ class WordSession {
         autocorrectSuppressed = true
         cachedWord = null
         cachedCorrection = null
+        cachedAuto = false
         return hadComposition
     }
 
@@ -369,7 +426,8 @@ class WordSession {
         ) {
             val candidate = SuggestionPolicy.effectiveCorrection(composition, result)
             cachedWord = if (candidate != null) composition else null
-            cachedCorrection = candidate
+            cachedCorrection = candidate?.text
+            cachedAuto = candidate?.auto == true
         }
         chips = SuggestionPolicy.buildChips(request, result)
         return chips
@@ -378,9 +436,11 @@ class WordSession {
     fun boundaryCommit(boundary: String): String {
         val word = composition
         val correction = if (cachedWord == word) cachedCorrection else null
+        val auto = cachedWord == word && cachedAuto
         val apply = SuggestionPolicy.shouldApplyCorrection(
             word = word,
             correction = correction,
+            auto = auto,
             autocorrectEnabled = autocorrectEnabled && suggestionsEnabled,
             autocorrectSuppressed = autocorrectSuppressed,
             flags = flags,
@@ -421,6 +481,7 @@ class WordSession {
         autocorrectSuppressed = false
         cachedWord = null
         cachedCorrection = null
+        cachedAuto = false
         chips = emptyList()
         currentRequest = SuggestionRequest.None
         currentToken = ++nextToken

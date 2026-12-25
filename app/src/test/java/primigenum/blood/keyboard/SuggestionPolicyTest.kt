@@ -9,6 +9,24 @@ import java.nio.charset.StandardCharsets
 
 class SuggestionPolicyTest {
 
+    private fun item(
+        kind: SuggestionKind,
+        text: String,
+        score: Long = 0L,
+        auto: Boolean = false,
+    ) = SuggestExItem(kind, text, score, auto)
+
+    private fun prefixes(vararg texts: String) =
+        texts.map { SuggestExItem(SuggestionKind.PREFIX, it) }
+
+    private fun corrections(vararg entries: SuggestExItem) = entries.toList()
+
+    private fun correction(text: String, score: Long = 0L, auto: Boolean = false) =
+        SuggestExItem(SuggestionKind.CORRECTION, text, score, auto)
+
+    private fun split(text: String, score: Long = 0L, auto: Boolean = false) =
+        SuggestExItem(SuggestionKind.SPLIT, text, score, auto)
+
     @Test
     fun textContextParsesCurrentWordAndAccents() {
         val ctx = TextContextParser.parse("hol")
@@ -90,6 +108,7 @@ class SuggestionPolicyTest {
             SuggestionPolicy.shouldApplyCorrection(
                 word = "perrro",
                 correction = "perro",
+                auto = true,
                 autocorrectEnabled = true,
                 autocorrectSuppressed = false,
                 flags = flags,
@@ -145,29 +164,42 @@ class SuggestionPolicyTest {
     }
 
     @Test
-    fun buildChipsHighlightsCorrectionThenUpToThreePrefixes() {
+    fun planPassesPreviousCommittedWordForContext() {
+        assertEquals(
+            SuggestionRequest.ForWord("vion", true, "un"),
+            SuggestionPolicy.plan(TextContext("vion", "", "un"), EditorFlags(), true, false),
+        )
+        assertEquals(
+            SuggestionRequest.ForWord("vion", true, ""),
+            SuggestionPolicy.plan(TextContext("vion", "", ""), EditorFlags(), true, false),
+        )
+    }
+
+    @Test
+    fun buildChipsHighlightsCorrectionThenCapsAtThreeTotal() {
         val request = SuggestionRequest.ForWord("perrro", true)
         val result = EngineResult(
-            prefixSuggestions = listOf("perrro", "perro", "perros", "perrito", "perrera", "perro"),
-            correction = "perro",
+            corrections = corrections(correction("perro", 900, auto = true)),
+            prefixes = prefixes("perrro", "perro", "perros", "perrito", "perrera", "perro"),
         )
         val chips = SuggestionPolicy.buildChips(request, result)
         assertEquals(SuggestionKind.CORRECTION, chips[0].kind)
         assertEquals("perro", chips[0].text)
-        val prefix = chips.drop(1)
-        assertEquals(3, prefix.size)
-        assertTrue(prefix.all { it.kind == SuggestionKind.PREFIX })
-        assertEquals(listOf("perros", "perrito", "perrera"), prefix.map { it.text })
+        assertEquals(SuggestionChip("perro", SuggestionKind.CORRECTION, 900, true), chips[0])
+        val rest = chips.drop(1)
+        assertEquals(2, rest.size)
+        assertTrue(rest.all { it.kind == SuggestionKind.PREFIX })
+        assertEquals(listOf("perros", "perrito"), rest.map { it.text })
     }
 
     @Test
     fun buildChipsWithoutCorrectionOnlyPrefixesAndNextWords() {
-        val prefixes = SuggestionPolicy.buildChips(
+        val prefixChips = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("hol", true),
-            EngineResult(prefixSuggestions = listOf("hola", "holanda", "hola", "hollar", "holgón")),
+            EngineResult(prefixes = prefixes("hola", "holanda", "hola", "hollar", "holgón")),
         )
-        assertEquals(listOf("hola", "holanda", "hollar"), prefixes.map { it.text })
-        assertTrue(prefixes.all { it.kind == SuggestionKind.PREFIX })
+        assertEquals(listOf("hola", "holanda", "hollar"), prefixChips.map { it.text })
+        assertTrue(prefixChips.all { it.kind == SuggestionKind.PREFIX })
 
         val next = SuggestionPolicy.buildChips(
             SuggestionRequest.ForNextWord("son", "recomendaciones"),
@@ -179,14 +211,105 @@ class SuggestionPolicyTest {
     }
 
     @Test
-    fun shouldApplyCorrectionRequiresValidWordAndNoSuppression() {
+    fun buildChipsOrdersCorrectionSplitPrefixWithMaxThree() {
+        val request = SuggestionRequest.ForWord("vion", true)
+        val result = EngineResult(
+            corrections = corrections(correction("avión", 100, auto = true)),
+            splits = listOf(split("vi on", 90)),
+            prefixes = prefixes("viento", "vino", "viaje"),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("avión", SuggestionKind.CORRECTION, 100, true),
+                SuggestionChip("vi on", SuggestionKind.SPLIT, 90, false),
+                SuggestionChip("viento", SuggestionKind.PREFIX, 0, false),
+            ),
+            SuggestionPolicy.buildChips(request, result),
+        )
+    }
+
+    @Test
+    fun buildChipsOnlySplitOrOnlyPrefixOrNoCorrection() {
+        val splitOnly = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("holamundo", true),
+            EngineResult(splits = listOf(split("hola mundo", 500))),
+        )
+        assertEquals(
+            listOf(SuggestionChip("hola mundo", SuggestionKind.SPLIT, 500, false)),
+            splitOnly,
+        )
+
+        val prefixOnly = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("hol", true),
+            EngineResult(prefixes = prefixes("hola", "holanda", "hollar", "holgón")),
+        )
+        assertEquals(
+            listOf("hola", "holanda", "hollar"),
+            prefixOnly.map { it.text },
+        )
+
+        val noCorrection = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("holamundo", true),
+            EngineResult(
+                splits = listOf(split("hola mundo", 500)),
+                prefixes = prefixes("hola", "holanda"),
+            ),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("hola mundo", SuggestionKind.SPLIT, 500, false),
+                SuggestionChip("hola", SuggestionKind.PREFIX, 0, false),
+                SuggestionChip("holanda", SuggestionKind.PREFIX, 0, false),
+            ),
+            noCorrection,
+        )
+    }
+
+    @Test
+    fun buildChipsDedupesByVisibleTextAcrossKinds() {
+        val request = SuggestionRequest.ForWord("palabra", true)
+        val result = EngineResult(
+            corrections = corrections(correction("avión", 10)),
+            splits = listOf(split("hola mundo", 20), split("hola mundo", 15)),
+            prefixes = prefixes("avión", "aviso", "avión", "aviso"),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("avión", SuggestionKind.CORRECTION, 10, false),
+                SuggestionChip("hola mundo", SuggestionKind.SPLIT, 20, false),
+                SuggestionChip("aviso", SuggestionKind.PREFIX, 0, false),
+            ),
+            SuggestionPolicy.buildChips(request, result),
+        )
+    }
+
+    @Test
+    fun buildChipsWithoutAutocorrectDropsCorrectionsAndKeepsSplitsAndPrefixes() {
+        val request = SuggestionRequest.ForWord("vion", false)
+        val result = EngineResult(
+            corrections = corrections(correction("avión", 100, auto = true)),
+            splits = listOf(split("vi on", 10)),
+            prefixes = prefixes("viento"),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("vi on", SuggestionKind.SPLIT, 10, false),
+                SuggestionChip("viento", SuggestionKind.PREFIX, 0, false),
+            ),
+            SuggestionPolicy.buildChips(request, result),
+        )
+    }
+
+    @Test
+    fun shouldApplyCorrectionRequiresValidWordAutoFlagAndNoSuppression() {
         val flags = EditorFlags()
-        assertTrue(SuggestionPolicy.shouldApplyCorrection("perrro", "perro", true, false, flags))
-        assertFalse(SuggestionPolicy.shouldApplyCorrection("perrro", null, true, false, flags))
-        assertFalse(SuggestionPolicy.shouldApplyCorrection("perrro", "perrro", true, false, flags))
-        assertFalse(SuggestionPolicy.shouldApplyCorrection("pe", "perro", true, false, flags))
-        assertFalse(SuggestionPolicy.shouldApplyCorrection("perrro", "perro", false, false, flags))
-        assertFalse(SuggestionPolicy.shouldApplyCorrection("perrro", "perro", true, true, flags))
+        assertTrue(SuggestionPolicy.shouldApplyCorrection("perrro", "perro", true, true, false, flags))
+        assertFalse(SuggestionPolicy.shouldApplyCorrection("perrro", "perro", false, true, false, flags))
+        assertFalse(SuggestionPolicy.shouldApplyCorrection("perrro", null, true, true, false, flags))
+        assertFalse(SuggestionPolicy.shouldApplyCorrection("perrro", "perrro", true, true, false, flags))
+        assertFalse(SuggestionPolicy.shouldApplyCorrection("pe", "perro", true, true, false, flags))
+        assertFalse(SuggestionPolicy.shouldApplyCorrection("perrro", "perro", true, false, false, flags))
+        assertFalse(SuggestionPolicy.shouldApplyCorrection("perrro", "perro", true, true, true, flags))
     }
 
     @Test
@@ -209,66 +332,122 @@ class SuggestionPolicyTest {
     }
 
     @Test
-    fun wireDecoderParsesSuggestHeaderWithoutCorrection() {
+    fun wireDecoderParsesSuggestExFourFieldRecords() {
+        val wire = "C\tavión\t950\t1\nS\thola mundo\t800\t0\nP\thola\t700\t0\nP\tholanda\t650\t0\n"
         assertEquals(
-            SuggestResult(prefixSuggestions = listOf("hola"), correction = null),
-            WireDecoder.parseSuggest("=\nhola".toByteArray(StandardCharsets.UTF_8)),
+            listOf(
+                SuggestExItem(SuggestionKind.CORRECTION, "avión", 950, true),
+                SuggestExItem(SuggestionKind.SPLIT, "hola mundo", 800, false),
+                SuggestExItem(SuggestionKind.PREFIX, "hola", 700, false),
+                SuggestExItem(SuggestionKind.PREFIX, "holanda", 650, false),
+            ),
+            WireDecoder.parseSuggestEx(wire.toByteArray(StandardCharsets.UTF_8)),
+        )
+        // Scores are not required to be sorted; auto 0/1 is preserved per item.
+        assertEquals(
+            listOf(
+                SuggestExItem(SuggestionKind.CORRECTION, "avión", 10, false),
+                SuggestExItem(SuggestionKind.CORRECTION, "vino", 90, false),
+                SuggestExItem(SuggestionKind.PREFIX, "hola", 5, true),
+            ),
+            WireDecoder.parseSuggestEx(
+                "C\tavión\t10\t0\nC\tvino\t90\t0\nP\thola\t5\t1\n".toByteArray(StandardCharsets.UTF_8),
+            ),
         )
         assertEquals(
-            SuggestResult(prefixSuggestions = listOf("hola", "hoy"), correction = null),
-            WireDecoder.parseSuggest("=\nhola\nhoy".toByteArray(StandardCharsets.UTF_8)),
-        )
-        assertEquals(
-            SuggestResult(prefixSuggestions = listOf("hola"), correction = null),
-            WireDecoder.parseSuggest("=\nhola\n\nhola".toByteArray(StandardCharsets.UTF_8)),
-        )
-        assertEquals(
-            SuggestResult(prefixSuggestions = emptyList(), correction = null),
-            WireDecoder.parseSuggest("=\n".toByteArray(StandardCharsets.UTF_8)),
-        )
-        assertEquals(
-            SuggestResult(prefixSuggestions = emptyList(), correction = null),
-            WireDecoder.parseSuggest("=".toByteArray(StandardCharsets.UTF_8)),
-        )
-    }
-
-    @Test
-    fun wireDecoderParsesSuggestCorrectionHeaderAndEmptyCandidates() {
-        assertEquals(
-            SuggestResult(prefixSuggestions = emptyList(), correction = "perro"),
-            WireDecoder.parseSuggest("=perro\n".toByteArray(StandardCharsets.UTF_8)),
-        )
-        assertEquals(
-            SuggestResult(prefixSuggestions = emptyList(), correction = "perro"),
-            WireDecoder.parseSuggest("=perro".toByteArray(StandardCharsets.UTF_8)),
-        )
-        assertEquals(
-            SuggestResult(prefixSuggestions = listOf("hola"), correction = "hoy"),
-            WireDecoder.parseSuggest("=hoy\nhola".toByteArray(StandardCharsets.UTF_8)),
-        )
-        assertEquals(
-            SuggestResult(prefixSuggestions = listOf("canción", "cancion"), correction = "canción"),
-            WireDecoder.parseSuggest("=canción\ncanción\ncancion".toByteArray(StandardCharsets.UTF_8)),
+            listOf(SuggestExItem(SuggestionKind.SPLIT, "por ejemplo", 1, false)),
+            WireDecoder.parseSuggestEx("S\tpor ejemplo\t1\t0\n".toByteArray(StandardCharsets.UTF_8)),
         )
     }
 
     @Test
-    fun wireDecoderRejectsMalformedSuggestWire() {
-        assertEquals(SuggestResult(), WireDecoder.parseSuggest(null))
-        assertEquals(SuggestResult(), WireDecoder.parseSuggest(ByteArray(0)))
-        assertEquals(SuggestResult(), WireDecoder.parseSuggest("hola\nhola".toByteArray(StandardCharsets.UTF_8)))
-        assertEquals(SuggestResult(), WireDecoder.parseSuggest(byteArrayOf(0xFF.toByte())))
+    fun wireDecoderAcceptsRealEngineScoresAboveIntRange() {
+        val wire = listOf(
+            "C\tavión\t99000004505071\t1",
+            "C\tvino\t99000004199000\t0",
+            "C\tvio\t99000000688000\t0",
+            "C\tcanción\t100000003563000\t1",
+            "P\thola\t2147483648\t0",
+            "S\thola mundo\t2147483647\t0",
+            "C\tmax\t9223372036854775807\t0",
+        ).joinToString("\n") + "\n"
         assertEquals(
-            SuggestResult(),
-            WireDecoder.parseSuggest("=hola\n".toByteArray(StandardCharsets.UTF_8) + byteArrayOf(0xC0.toByte())),
+            listOf(
+                SuggestExItem(SuggestionKind.CORRECTION, "avión", 99000004505071L, true),
+                SuggestExItem(SuggestionKind.CORRECTION, "vino", 99000004199000L, false),
+                SuggestExItem(SuggestionKind.CORRECTION, "vio", 99000000688000L, false),
+                SuggestExItem(SuggestionKind.CORRECTION, "canción", 100000003563000L, true),
+                SuggestExItem(SuggestionKind.PREFIX, "hola", 2147483648L, false),
+                SuggestExItem(SuggestionKind.SPLIT, "hola mundo", 2147483647L, false),
+                SuggestExItem(SuggestionKind.CORRECTION, "max", Long.MAX_VALUE, false),
+            ),
+            WireDecoder.parseSuggestEx(wire.toByteArray(StandardCharsets.UTF_8)),
+        )
+        // Overflow, signed/plus forms and whitespace are rejected.
+        val invalid = "C\tplus\t+5\t0\nC\tover\t9223372036854775808\t0\nC\tspace\t 5\t0\n"
+        assertEquals(
+            emptyList<SuggestExItem>(),
+            WireDecoder.parseSuggestEx(invalid.toByteArray(StandardCharsets.UTF_8)),
         )
     }
 
     @Test
-    fun chipCommitTextAppendsSpace() {
+    fun wireDecoderSkipsMalformedSuggestExLinesAndTruncatedTail() {
+        val wire = listOf(
+            "C\tavion\t10\t0",
+            "X\tbad\t1\t0",
+            "C\tonly\tthree",
+            "C\t\t10\t0",
+            "C\tneg\t-1\t0",
+            "C\tnan\tabc\t0",
+            "C\tauto\t5\t2",
+            "S\thola mundo\t20\t0",
+            "",
+            "P\thola\t30\t0",
+            "C\ttrunc",
+        ).joinToString("\n")
+        assertEquals(
+            listOf(
+                SuggestExItem(SuggestionKind.CORRECTION, "avion", 10, false),
+                SuggestExItem(SuggestionKind.SPLIT, "hola mundo", 20, false),
+                SuggestExItem(SuggestionKind.PREFIX, "hola", 30, false),
+            ),
+            WireDecoder.parseSuggestEx(wire.toByteArray(StandardCharsets.UTF_8)),
+        )
+        // A record without its terminating newline is truncated and dropped.
+        assertEquals(
+            emptyList<SuggestExItem>(),
+            WireDecoder.parseSuggestEx("C\tavion\t10\t0".toByteArray(StandardCharsets.UTF_8)),
+        )
+        assertEquals(
+            listOf(SuggestExItem(SuggestionKind.PREFIX, "hola", 30, false)),
+            WireDecoder.parseSuggestEx("P\thola\t30\t0\nC\tavi".toByteArray(StandardCharsets.UTF_8)),
+        )
+        assertEquals(emptyList<SuggestExItem>(), WireDecoder.parseSuggestEx(null))
+        assertEquals(emptyList<SuggestExItem>(), WireDecoder.parseSuggestEx(ByteArray(0)))
+        assertEquals(emptyList<SuggestExItem>(), WireDecoder.parseSuggestEx("\n".toByteArray(StandardCharsets.UTF_8)))
+        assertEquals(emptyList<SuggestExItem>(), WireDecoder.parseSuggestEx(byteArrayOf(0xFF.toByte())))
+        assertEquals(
+            emptyList<SuggestExItem>(),
+            WireDecoder.parseSuggestEx(
+                "C\tavion\t10\t0\n".toByteArray(StandardCharsets.UTF_8) + byteArrayOf(0xC0.toByte()),
+            ),
+        )
+    }
+
+    @Test
+    fun chipCommitTextAppendsSingleTrailingSpace() {
         assertEquals("hola ", SuggestionPolicy.commitTextForChip(SuggestionChip("hola", SuggestionKind.PREFIX)))
         assertEquals("perro ", SuggestionPolicy.commitTextForChip(SuggestionChip("perro", SuggestionKind.CORRECTION)))
         assertEquals("muy ", SuggestionPolicy.commitTextForChip(SuggestionChip("muy", SuggestionKind.NEXT_WORD)))
+        assertEquals(
+            "hola mundo ",
+            SuggestionPolicy.commitTextForChip(SuggestionChip("hola mundo", SuggestionKind.SPLIT)),
+        )
+        assertEquals(
+            "hola mundo ",
+            SuggestionPolicy.commitTextForChip(SuggestionChip("hola mundo ", SuggestionKind.SPLIT)),
+        )
     }
 
     @Test
@@ -283,50 +462,75 @@ class SuggestionPolicyTest {
         assertNull(
             SuggestionPolicy.effectiveCorrection(
                 "hol",
-                EngineResult(prefixSuggestions = listOf("hola"), correction = "hoy"),
+                EngineResult(prefixes = prefixes("hola"), corrections = corrections(correction("hoy"))),
             ),
         )
         assertNull(
             SuggestionPolicy.effectiveCorrection(
                 "est",
-                EngineResult(prefixSuggestions = listOf("este", "esta", "estas"), correction = "es"),
+                EngineResult(prefixes = prefixes("este", "esta", "estas"), corrections = corrections(correction("es"))),
             ),
         )
         assertNull(
             SuggestionPolicy.effectiveCorrection(
                 "rar",
-                EngineResult(prefixSuggestions = listOf("raras"), correction = "dar"),
+                EngineResult(prefixes = prefixes("raras"), corrections = corrections(correction("dar"))),
             ),
         )
-        assertEquals(
-            "perro",
+        // Only the top C correction is eligible; a lower correction does not replace it.
+        assertNull(
             SuggestionPolicy.effectiveCorrection(
-                "perrro",
-                EngineResult(prefixSuggestions = listOf("perro"), correction = "perro"),
-            ),
-        )
-        assertEquals(
-            "perro",
-            SuggestionPolicy.effectiveCorrection("perrro", EngineResult(correction = "perro")),
-        )
-        assertEquals(
-            "transcripciones",
-            SuggestionPolicy.effectiveCorrection(
-                "transcripcione",
+                "hol",
                 EngineResult(
-                    prefixSuggestions = listOf("transcripciones"),
-                    correction = "transcripciones",
+                    prefixes = prefixes("hola"),
+                    corrections = corrections(correction("hoy"), correction("hola")),
                 ),
             ),
         )
         assertEquals(
-            "hola",
+            correction("perro"),
             SuggestionPolicy.effectiveCorrection(
-                "hol",
-                EngineResult(prefixSuggestions = listOf("hola"), correction = "hola"),
+                "perrro",
+                EngineResult(prefixes = prefixes("perro"), corrections = corrections(correction("perro"))),
             ),
         )
-        assertNull(SuggestionPolicy.effectiveCorrection("perrro", EngineResult(correction = "perrro")))
+        assertEquals(
+            correction("perro"),
+            SuggestionPolicy.effectiveCorrection(
+                "perrro",
+                EngineResult(corrections = corrections(correction("perro"))),
+            ),
+        )
+        assertEquals(
+            correction("perro", 77, auto = true),
+            SuggestionPolicy.effectiveCorrection(
+                "perrro",
+                EngineResult(corrections = corrections(correction("perro", 77, auto = true))),
+            ),
+        )
+        assertEquals(
+            correction("transcripciones"),
+            SuggestionPolicy.effectiveCorrection(
+                "transcripcione",
+                EngineResult(
+                    prefixes = prefixes("transcripciones"),
+                    corrections = corrections(correction("transcripciones")),
+                ),
+            ),
+        )
+        assertEquals(
+            correction("hola"),
+            SuggestionPolicy.effectiveCorrection(
+                "hol",
+                EngineResult(prefixes = prefixes("hola"), corrections = corrections(correction("hola"))),
+            ),
+        )
+        assertNull(
+            SuggestionPolicy.effectiveCorrection(
+                "perrro",
+                EngineResult(corrections = corrections(correction("perrro"))),
+            ),
+        )
         assertNull(SuggestionPolicy.effectiveCorrection("perrro", EngineResult()))
     }
 
@@ -334,40 +538,49 @@ class SuggestionPolicyTest {
     fun buildChipsKeepsCompletionCorrectionAndSuppressesUnrelatedOnes() {
         val hol = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("hol", true),
-            EngineResult(prefixSuggestions = listOf("hola"), correction = "hoy"),
+            EngineResult(prefixes = prefixes("hola"), corrections = corrections(correction("hoy"))),
         )
         assertEquals(listOf(SuggestionChip("hola", SuggestionKind.PREFIX)), hol)
 
         val est = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("est", true),
-            EngineResult(prefixSuggestions = listOf("este", "esta", "estas"), correction = "es"),
+            EngineResult(
+                prefixes = prefixes("este", "esta", "estas"),
+                corrections = corrections(correction("es")),
+            ),
         )
         assertEquals(listOf("este", "esta", "estas"), est.map { it.text })
         assertTrue(est.all { it.kind == SuggestionKind.PREFIX })
 
         val rar = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("rar", true),
-            EngineResult(prefixSuggestions = listOf("raras"), correction = "dar"),
+            EngineResult(prefixes = prefixes("raras"), corrections = corrections(correction("dar"))),
         )
         assertEquals(listOf(SuggestionChip("raras", SuggestionKind.PREFIX)), rar)
 
         // A correction that is also the prefix completion stays a correction chip.
         val exact = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("hol", true),
-            EngineResult(prefixSuggestions = listOf("hola"), correction = "hola"),
+            EngineResult(prefixes = prefixes("hola"), corrections = corrections(correction("hola"))),
         )
         assertEquals(listOf(SuggestionChip("hola", SuggestionKind.CORRECTION)), exact)
 
         val completion = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("transcripcione", true),
-            EngineResult(prefixSuggestions = listOf("transcripciones"), correction = "transcripciones"),
+            EngineResult(
+                prefixes = prefixes("transcripciones"),
+                corrections = corrections(correction("transcripciones")),
+            ),
         )
-        assertEquals(listOf(SuggestionChip("transcripciones", SuggestionKind.CORRECTION)), completion)
+        assertEquals(
+            listOf(SuggestionChip("transcripciones", SuggestionKind.CORRECTION)),
+            completion,
+        )
 
         // Real typos keep the red correction chip.
         val typo = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("perrro", true),
-            EngineResult(prefixSuggestions = listOf("perro"), correction = "perro"),
+            EngineResult(prefixes = prefixes("perro"), corrections = corrections(correction("perro"))),
         )
         assertEquals(SuggestionChip("perro", SuggestionKind.CORRECTION), typo.first())
     }
@@ -381,11 +594,11 @@ class SuggestionPolicyTest {
             Triple("ah", listOf("ah", "ahí", "ahora"), listOf("ah", "ahí", "ahora")),
             Triple("rap", listOf("rápido", "rápida", "rápidamente", "rapidez"), listOf("rápido", "rápida", "rápidamente")),
         )
-        for ((word, prefixes, expected) in cases) {
+        for ((word, prefixTexts, expected) in cases) {
             val request = SuggestionRequest.ForWord(word, word.length >= SuggestionPolicy.MIN_AUTOCORRECT_LENGTH)
             val chips = SuggestionPolicy.buildChips(
                 request,
-                EngineResult(prefixSuggestions = prefixes, correction = null),
+                EngineResult(prefixes = prefixes(*prefixTexts.toTypedArray())),
             )
             assertEquals(expected, chips.map { it.text })
             assertTrue(chips.all { it.kind == SuggestionKind.PREFIX })
@@ -394,7 +607,7 @@ class SuggestionPolicyTest {
         // Duplicates and request.word are not removed when there is no effective correction.
         val duplicates = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("van", true),
-            EngineResult(prefixSuggestions = listOf("van", "van", "vano", "vanidad", "vanidoso")),
+            EngineResult(prefixes = prefixes("van", "van", "vano", "vanidad", "vanidoso")),
         )
         assertEquals(listOf("van", "vano", "vanidad"), duplicates.map { it.text })
     }

@@ -64,6 +64,21 @@ int64_t teclado_blood_suggest(uint64_t handle, const uint8_t *text_ptr, size_t t
     return -1;
 }
 
+int64_t teclado_blood_suggest_ex(uint64_t handle, const uint8_t *word_ptr, size_t word_len,
+                                 const uint8_t *prev_ptr, size_t prev_len, uint32_t max_edits,
+                                 int32_t want_autocorrect, uint8_t *out_ptr, size_t out_len) {
+    (void)handle;
+    (void)word_ptr;
+    (void)word_len;
+    (void)prev_ptr;
+    (void)prev_len;
+    (void)max_edits;
+    (void)want_autocorrect;
+    (void)out_ptr;
+    (void)out_len;
+    return -1;
+}
+
 void teclado_blood_close(uint64_t handle) {
     (void)handle;
 }

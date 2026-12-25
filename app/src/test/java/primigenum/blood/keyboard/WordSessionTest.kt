@@ -8,6 +8,19 @@ import org.junit.Test
 
 class WordSessionTest {
 
+    private fun prefixes(vararg texts: String) =
+        texts.map { SuggestExItem(SuggestionKind.PREFIX, it) }
+
+    private fun correction(text: String, score: Long = 0L, auto: Boolean = false) =
+        SuggestExItem(SuggestionKind.CORRECTION, text, score, auto)
+
+    private fun split(text: String, score: Long = 0L) =
+        SuggestExItem(SuggestionKind.SPLIT, text, score, false)
+
+    private fun typeWord(session: WordSession, word: String) {
+        for (c in word) session.appendLetter(c.toString())
+    }
+
     @Test
     fun appendLetterBuildsCompositionAndNewRequestsGetNewTokens() {
         val session = WordSession()
@@ -17,7 +30,7 @@ class WordSessionTest {
         assertEquals("hol", session.appendLetter("l"))
         val (token, request) = session.requestFor(TextContext("hol", "", ""))
         assertEquals(SuggestionRequest.ForWord("hol", true), request)
-        val chips = session.onResult(token, request, EngineResult(prefixSuggestions = listOf("hola")))
+        val chips = session.onResult(token, request, EngineResult(prefixes = prefixes("hola")))
         assertEquals(listOf("hola"), chips.map { it.text })
         // Typing another letter changes the word and asks again under a newer token.
         assertEquals("hola", session.appendLetter("a"))
@@ -27,15 +40,27 @@ class WordSessionTest {
     }
 
     @Test
+    fun requestPassesPreviousCommittedWordFromContext() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        typeWord(session, "vion")
+        val (_, request) = session.requestFor(TextContext("vion", "", "un"))
+        assertEquals(SuggestionRequest.ForWord("vion", true, "un"), request)
+    }
+
+    @Test
     fun boundaryAppliesCachedCorrectionAndResetsState() {
         val session = WordSession()
         session.resetField(EditorFlags())
-        for (c in "perrro") session.appendLetter(c.toString())
+        typeWord(session, "perrro")
         val (token, request) = session.requestFor(TextContext("perrro", "", ""))
         val chips = session.onResult(
             token,
             request,
-            EngineResult(prefixSuggestions = listOf("perro"), correction = "perro"),
+            EngineResult(
+                prefixes = prefixes("perro"),
+                corrections = listOf(correction("perro", auto = true)),
+            ),
         )
         assertEquals(SuggestionKind.CORRECTION, chips[0].kind)
         assertEquals("perro ", session.boundaryCommit(" "))
@@ -50,41 +75,197 @@ class WordSessionTest {
         val disabled = WordSession()
         disabled.resetField(EditorFlags())
         disabled.autocorrectEnabled = false
-        for (c in "perrro") disabled.appendLetter(c.toString())
+        typeWord(disabled, "perrro")
         val (token, request) = disabled.requestFor(TextContext("perrro", "", ""))
         assertFalse((request as SuggestionRequest.ForWord).autocorrect)
-        disabled.onResult(token, request, EngineResult(correction = "perro"))
+        disabled.onResult(token, request, EngineResult(corrections = listOf(correction("perro", auto = true))))
         assertEquals("perrro.", disabled.boundaryCommit("."))
 
         val short = WordSession()
         short.resetField(EditorFlags())
-        for (c in "pe") short.appendLetter(c.toString())
+        typeWord(short, "pe")
         val (token2, request2) = short.requestFor(TextContext("pe", "", ""))
         assertEquals(SuggestionRequest.ForWord("pe", false), request2)
-        short.onResult(token2, request2, EngineResult(correction = "perro"))
+        short.onResult(token2, request2, EngineResult(corrections = listOf(correction("perro", auto = true))))
         assertEquals("pe ", short.boundaryCommit(" "))
+    }
+
+    @Test
+    fun autoZeroKeepsWordOnSpaceButShowsCorrectionChip() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        typeWord(session, "vion")
+        val (token, request) = session.requestFor(TextContext("vion", "", ""))
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(corrections = listOf(correction("avión", score = 950, auto = false))),
+        )
+        assertEquals(
+            listOf(SuggestionChip("avión", SuggestionKind.CORRECTION, 950, false)),
+            chips,
+        )
+        assertEquals("vion ", session.boundaryCommit(" "))
+        assertTrue(session.chips.isEmpty())
+    }
+
+    @Test
+    fun autoOneTopCorrectionAppliesOnSpace() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        typeWord(session, "cancion")
+        val (token, request) = session.requestFor(TextContext("cancion", "", ""))
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(corrections = listOf(correction("canción", score = 950, auto = true))),
+        )
+        assertEquals(SuggestionKind.CORRECTION, chips.first().kind)
+        assertTrue(chips.first().auto)
+        assertEquals("canción ", session.boundaryCommit(" "))
+        assertEquals("", session.composition)
+    }
+
+    @Test
+    fun realVionWireWithPrevContextShowsChipAndAutocorrectsOnSpace() {
+        val wire = "C\tavión\t99000004505071\t1\nC\tvino\t99000004199000\t0\n" +
+            "C\tvio\t99000000688000\t0\nP\tviento\t500\t0\n"
+        val result = WireDecoder.parseSuggestEx(wire.toByteArray(Charsets.UTF_8))
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        typeWord(session, "vion")
+        val (token, request) = session.requestFor(TextContext("vion", "", "un"))
+        assertEquals(SuggestionRequest.ForWord("vion", true, "un"), request)
+        val chips = session.onResult(token, request, EngineResult(corrections = result))
+        assertEquals(
+            SuggestionChip("avión", SuggestionKind.CORRECTION, 99000004505071L, true),
+            chips.first(),
+        )
+        assertEquals("avión ", session.boundaryCommit(" "))
+        assertEquals("", session.composition)
+
+        // Without prev context the real wire carries auto=0: chip stays, space keeps vion.
+        val noContext = WireDecoder.parseSuggestEx(
+            "C\tavión\t99000004505071\t0\nC\tvino\t99000004199000\t0\n".toByteArray(Charsets.UTF_8),
+        )
+        val session2 = WordSession()
+        session2.resetField(EditorFlags())
+        typeWord(session2, "vion")
+        val (token2, request2) = session2.requestFor(TextContext("vion", "", ""))
+        assertEquals(SuggestionRequest.ForWord("vion", true, ""), request2)
+        val chips2 = session2.onResult(token2, request2, EngineResult(corrections = noContext))
+        assertEquals(
+            SuggestionChip("avión", SuggestionKind.CORRECTION, 99000004505071L, false),
+            chips2.first(),
+        )
+        assertEquals("vion ", session2.boundaryCommit(" "))
+    }
+
+    @Test
+    fun onlyTopCorrectionAutoFlagCanApply() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        typeWord(session, "vion")
+        val (token, request) = session.requestFor(TextContext("vion", "", ""))
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(
+                corrections = listOf(
+                    correction("avión", auto = false),
+                    // A lower correction never carries auto in the wire; even if it did it must not apply.
+                    correction("vino", auto = true),
+                ),
+            ),
+        )
+        assertEquals("avión", chips.first().text)
+        assertFalse(chips.first().auto)
+        assertTrue(chips.drop(1).none { it.auto })
+        assertEquals("vion ", session.boundaryCommit(" "))
+    }
+
+    @Test
+    fun splitChipNeverAppliesAutomaticallyOnSpace() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        typeWord(session, "holamundo")
+        val (token, request) = session.requestFor(TextContext("holamundo", "", ""))
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(splits = listOf(split("hola mundo", 500))),
+        )
+        assertEquals(listOf(SuggestionChip("hola mundo", SuggestionKind.SPLIT, 500, false)), chips)
+        assertEquals("holamundo ", session.boundaryCommit(" "))
+    }
+
+    @Test
+    fun splitChipInsertsWordsWithSingleTrailingSpace() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        typeWord(session, "holamundo")
+        val (token, request) = session.requestFor(TextContext("holamundo", "", ""))
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(splits = listOf(split("hola mundo", 500))),
+        )
+        assertEquals("hola mundo ", session.applyChip(chips[0]))
+        assertEquals("", session.composition)
+        assertTrue(session.chips.isEmpty())
+        // A text already ending with a space does not gain a second one.
+        assertEquals(
+            "hola mundo ",
+            SuggestionPolicy.commitTextForChip(SuggestionChip("hola mundo ", SuggestionKind.SPLIT)),
+        )
+    }
+
+    @Test
+    fun tappingCorrectionChipReplacesWordAndAddsSpace() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        typeWord(session, "vion")
+        val (token, request) = session.requestFor(TextContext("vion", "", "un"))
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(corrections = listOf(correction("avión", score = 950, auto = true))),
+        )
+        assertEquals("avión ", session.applyChip(chips[0]))
+        assertEquals("", session.composition)
+    }
+
+    @Test
+    fun validWordWithoutItemsKeepsTextAndHasNoChips() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        typeWord(session, "hola")
+        val (token, request) = session.requestFor(TextContext("hola", "", ""))
+        val chips = session.onResult(token, request, EngineResult())
+        assertTrue(chips.isEmpty())
+        assertEquals("hola ", session.boundaryCommit(" "))
     }
 
     @Test
     fun deletionSuppressesAutocorrectionUntilBoundary() {
         val session = WordSession()
         session.resetField(EditorFlags())
-        for (c in "perrro") session.appendLetter(c.toString())
+        typeWord(session, "perrro")
         assertTrue(session.deleteBackward())
         assertEquals("perrr", session.composition)
         assertTrue(session.autocorrectSuppressed)
         session.appendLetter("o")
         val (token, request) = session.requestFor(TextContext("perrro", "", ""))
         assertEquals(SuggestionRequest.ForWord("perrro", false), request)
-        session.onResult(token, request, EngineResult(correction = "perro"))
+        session.onResult(token, request, EngineResult(corrections = listOf(correction("perro", auto = true))))
         assertEquals("perrro ", session.boundaryCommit(" "))
         assertFalse(session.autocorrectSuppressed)
 
         // After the boundary the next word can be corrected again.
-        for (c in "perrro") session.appendLetter(c.toString())
+        typeWord(session, "perrro")
         val (t2, r2) = session.requestFor(TextContext("perrro", "", ""))
         assertTrue((r2 as SuggestionRequest.ForWord).autocorrect)
-        session.onResult(t2, r2, EngineResult(correction = "perro"))
+        session.onResult(t2, r2, EngineResult(corrections = listOf(correction("perro", auto = true))))
         assertEquals("perro ", session.boundaryCommit(" "))
     }
 
@@ -103,7 +284,7 @@ class WordSessionTest {
         session.appendLetter("l")
         val (token, request) = session.requestFor(TextContext("hol", "", ""))
         assertEquals(SuggestionRequest.ForWord("hol", true), request)
-        session.onResult(token, request, EngineResult(prefixSuggestions = listOf("hola")))
+        session.onResult(token, request, EngineResult(prefixes = prefixes("hola")))
         assertEquals("hol ", session.boundaryCommit(" "))
     }
 
@@ -111,18 +292,30 @@ class WordSessionTest {
     fun correctionCacheOnlyAppliesToExactWordAndLatestToken() {
         val session = WordSession()
         session.resetField(EditorFlags())
-        for (c in "perrro") session.appendLetter(c.toString())
+        typeWord(session, "perrro")
         val (token, request) = session.requestFor(TextContext("perrro", "", ""))
         // A stale token is ignored and leaves chips untouched.
-        val stale = session.onResult(token - 1, request, EngineResult(correction = "perro"))
+        val stale = session.onResult(
+            token - 1,
+            request,
+            EngineResult(corrections = listOf(correction("perro", auto = true))),
+        )
         assertTrue(stale.isEmpty())
-        val chips = session.onResult(token, request, EngineResult(correction = "perro"))
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(corrections = listOf(correction("perro", auto = true))),
+        )
         assertEquals("perro", chips[0].text)
         // A newer request bumps the token; an old response cannot overwrite chips.
         val (token2, request2) = session.requestFor(TextContext("perrro", "", ""))
-        val ignored = session.onResult(token, request, EngineResult(correction = "perro"))
+        val ignored = session.onResult(
+            token,
+            request,
+            EngineResult(corrections = listOf(correction("perro", auto = true))),
+        )
         assertEquals(listOf("perro"), ignored.map { it.text })
-        session.onResult(token2, request2, EngineResult(prefixSuggestions = listOf("perro")))
+        session.onResult(token2, request2, EngineResult(prefixes = prefixes("perro")))
         assertEquals(listOf("perro"), session.chips.map { it.text })
 
         // Editing the word clears the cached correction for the old word.
@@ -136,9 +329,13 @@ class WordSessionTest {
     fun selectingChipCommitsCandidateWithSpaceAndResetsWord() {
         val session = WordSession()
         session.resetField(EditorFlags())
-        for (c in "hol") session.appendLetter(c.toString())
+        typeWord(session, "hol")
         val (token, request) = session.requestFor(TextContext("hol", "", ""))
-        val chips = session.onResult(token, request, EngineResult(prefixSuggestions = listOf("hola", "holanda")))
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(prefixes = prefixes("hola", "holanda")),
+        )
         assertEquals("hola ", session.applyChip(chips[0]))
         assertEquals("", session.composition)
         assertTrue(session.chips.isEmpty())
@@ -149,9 +346,9 @@ class WordSessionTest {
     fun nextWordPlanUsesCommittedContextAndChips() {
         val session = WordSession()
         session.resetField(EditorFlags())
-        for (c in "son") session.appendLetter(c.toString())
+        typeWord(session, "son")
         assertEquals("son ", session.boundaryCommit(" "))
-        for (c in "recomendaciones") session.appendLetter(c.toString())
+        typeWord(session, "recomendaciones")
         assertEquals("recomendaciones ", session.boundaryCommit(" "))
         val (token, request) = session.requestFor(TextContext("", "son", "recomendaciones"))
         assertEquals(SuggestionRequest.ForNextWord("son", "recomendaciones"), request)
@@ -165,9 +362,9 @@ class WordSessionTest {
     fun enterCommitsCompositionAsIsWithoutCorrection() {
         val session = WordSession()
         session.resetField(EditorFlags())
-        for (c in "perrro") session.appendLetter(c.toString())
+        typeWord(session, "perrro")
         val (token, request) = session.requestFor(TextContext("perrro", "", ""))
-        session.onResult(token, request, EngineResult(correction = "perro"))
+        session.onResult(token, request, EngineResult(corrections = listOf(correction("perro", auto = true))))
         assertEquals("perrro", session.onEnter())
         assertEquals("", session.composition)
         assertNull(session.onEnter())
@@ -177,13 +374,13 @@ class WordSessionTest {
     fun exactPrefixWordStaysVisibleAndCommitsAsPrefixChip() {
         val short = WordSession()
         short.resetField(EditorFlags())
-        for (c in "va") short.appendLetter(c.toString())
+        typeWord(short, "va")
         val (token, request) = short.requestFor(TextContext("va", "", ""))
         assertEquals(SuggestionRequest.ForWord("va", false), request)
         val chips = short.onResult(
             token,
             request,
-            EngineResult(prefixSuggestions = listOf("va", "vale", "vas", "van")),
+            EngineResult(prefixes = prefixes("va", "vale", "vas", "van")),
         )
         assertEquals(listOf("va", "vale", "vas"), chips.map { it.text })
         assertTrue(chips.all { it.kind == SuggestionKind.PREFIX })
@@ -191,13 +388,13 @@ class WordSessionTest {
 
         val exact = WordSession()
         exact.resetField(EditorFlags())
-        for (c in "van") exact.appendLetter(c.toString())
+        typeWord(exact, "van")
         val (token2, request2) = exact.requestFor(TextContext("van", "", ""))
         assertEquals(SuggestionRequest.ForWord("van", true), request2)
         val exactChips = exact.onResult(
             token2,
             request2,
-            EngineResult(prefixSuggestions = listOf("van", "vano")),
+            EngineResult(prefixes = prefixes("van", "vano")),
         )
         assertEquals(listOf("van", "vano"), exactChips.map { it.text })
         assertTrue(exactChips.all { it.kind == SuggestionKind.PREFIX })
@@ -208,7 +405,7 @@ class WordSessionTest {
     fun resetFieldClearsCompositionChipsAndFlags() {
         val session = WordSession()
         session.resetField(EditorFlags(noSuggestions = true, noPersonalizedLearning = true))
-        for (c in "hol") session.appendLetter(c.toString())
+        typeWord(session, "hol")
         session.resetField(EditorFlags())
         assertEquals("", session.composition)
         assertTrue(session.chips.isEmpty())
@@ -222,12 +419,12 @@ class WordSessionTest {
     fun cancelPendingDropsChipsAndStaleResults() {
         val session = WordSession()
         session.resetField(EditorFlags())
-        for (c in "hol") session.appendLetter(c.toString())
+        typeWord(session, "hol")
         val (token, request) = session.requestFor(TextContext("hol", "", ""))
         val before = session.currentToken
         assertTrue(session.cancelPending().isEmpty())
         assertTrue(session.currentToken > before)
-        val late = session.onResult(token, request, EngineResult(prefixSuggestions = listOf("hola")))
+        val late = session.onResult(token, request, EngineResult(prefixes = prefixes("hola")))
         assertTrue(late.isEmpty())
         assertTrue(session.chips.isEmpty())
     }
@@ -236,10 +433,14 @@ class WordSessionTest {
     fun noSuggestionsSessionNeverPlansPredictions() {
         val session = WordSession()
         session.resetField(EditorFlags(noSuggestions = true))
-        for (c in "hol") session.appendLetter(c.toString())
+        typeWord(session, "hol")
         val (_, request) = session.requestFor(TextContext("hol", "", ""))
         assertEquals(SuggestionRequest.None, request)
-        val chips = session.onResult(session.currentToken, request, EngineResult(prefixSuggestions = listOf("hola")))
+        val chips = session.onResult(
+            session.currentToken,
+            request,
+            EngineResult(prefixes = prefixes("hola")),
+        )
         assertTrue(chips.isEmpty())
         assertEquals("hol ", session.boundaryCommit(" "))
     }
@@ -254,13 +455,16 @@ class WordSessionTest {
         for ((word, completions, wrongCorrection) in cases) {
             val session = WordSession()
             session.resetField(EditorFlags())
-            for (c in word) session.appendLetter(c.toString())
+            typeWord(session, word)
             val (token, request) = session.requestFor(TextContext(word, "", ""))
             assertEquals(SuggestionRequest.ForWord(word, true), request)
             val chips = session.onResult(
                 token,
                 request,
-                EngineResult(prefixSuggestions = completions, correction = wrongCorrection),
+                EngineResult(
+                    prefixes = prefixes(*completions.toTypedArray()),
+                    corrections = listOf(correction(wrongCorrection, auto = true)),
+                ),
             )
             assertEquals(completions, chips.map { it.text })
             assertTrue(chips.all { it.kind == SuggestionKind.PREFIX })
@@ -270,18 +474,21 @@ class WordSessionTest {
     }
 
     @Test
-    fun typoWithoutPrefixCompletionStillShowsChipAndCorrectsOnSpace() {
+    fun typoWithoutPrefixCompletionStillShowsChipAndCorrectsOnAuto() {
         val session = WordSession()
         session.resetField(EditorFlags())
-        for (c in "perrro") session.appendLetter(c.toString())
+        typeWord(session, "perrro")
         val (token, request) = session.requestFor(TextContext("perrro", "", ""))
         assertEquals(SuggestionRequest.ForWord("perrro", true), request)
         val chips = session.onResult(
             token,
             request,
-            EngineResult(prefixSuggestions = listOf("perro"), correction = "perro"),
+            EngineResult(
+                prefixes = prefixes("perro"),
+                corrections = listOf(correction("perro", auto = true)),
+            ),
         )
-        assertEquals(SuggestionChip("perro", SuggestionKind.CORRECTION), chips.first())
+        assertEquals(SuggestionChip("perro", SuggestionKind.CORRECTION, 0, true), chips.first())
         assertEquals("perro ", session.boundaryCommit(" "))
     }
 
@@ -289,36 +496,42 @@ class WordSessionTest {
     fun completionCorrectionForTranscripcioneAppliesOnBoundary() {
         val session = WordSession()
         session.resetField(EditorFlags())
-        for (c in "transcripcione") session.appendLetter(c.toString())
+        typeWord(session, "transcripcione")
         val (token, request) = session.requestFor(TextContext("transcripcione", "", ""))
         assertEquals(SuggestionRequest.ForWord("transcripcione", true), request)
         val chips = session.onResult(
             token,
             request,
-            EngineResult(prefixSuggestions = listOf("transcripciones"), correction = "transcripciones"),
+            EngineResult(
+                prefixes = prefixes("transcripciones"),
+                corrections = listOf(correction("transcripciones", auto = true)),
+            ),
         )
-        assertEquals(listOf(SuggestionChip("transcripciones", SuggestionKind.CORRECTION)), chips)
+        assertEquals(
+            listOf(SuggestionChip("transcripciones", SuggestionKind.CORRECTION, 0, true)),
+            chips,
+        )
         assertEquals("transcripciones ", session.boundaryCommit(" "))
         assertEquals("", session.composition)
     }
 
     @Test
-    fun salgKeepsUpToThreePrefixesPlusCorrection() {
+    fun salgKeepsUpToTwoPrefixesAfterCorrectionForThreeChipsTotal() {
         val session = WordSession()
         session.resetField(EditorFlags())
-        for (c in "salg") session.appendLetter(c.toString())
+        typeWord(session, "salg")
         val (token, request) = session.requestFor(TextContext("salg", "", ""))
         assertEquals(SuggestionRequest.ForWord("salg", true), request)
         val chips = session.onResult(
             token,
             request,
             EngineResult(
-                prefixSuggestions = listOf("salgo", "salga", "salgas", "salgan"),
-                correction = "salgo",
+                prefixes = prefixes("salgo", "salga", "salgas", "salgan"),
+                corrections = listOf(correction("salgo", auto = true)),
             ),
         )
-        assertEquals(SuggestionChip("salgo", SuggestionKind.CORRECTION), chips.first())
-        assertEquals(listOf("salga", "salgas", "salgan"), chips.drop(1).map { it.text })
+        assertEquals(SuggestionChip("salgo", SuggestionKind.CORRECTION, 0, true), chips.first())
+        assertEquals(listOf("salga", "salgas"), chips.drop(1).map { it.text })
         assertTrue(chips.drop(1).all { it.kind == SuggestionKind.PREFIX })
         assertEquals("salgo ", session.boundaryCommit(" "))
     }
@@ -328,10 +541,10 @@ class WordSessionTest {
         val session = WordSession()
         session.resetField(EditorFlags(noPersonalizedLearning = true))
         session.autocorrectEnabled = false
-        for (c in "perrro") session.appendLetter(c.toString())
+        typeWord(session, "perrro")
         val (token, request) = session.requestFor(TextContext("perrro", "", ""))
         assertEquals(SuggestionRequest.ForWord("perrro", false), request)
-        session.onResult(token, request, EngineResult(prefixSuggestions = listOf("perro")))
+        session.onResult(token, request, EngineResult(prefixes = prefixes("perro")))
         assertEquals(listOf("perro"), session.chips.map { it.text })
         val oldToken = session.currentToken
 
@@ -345,7 +558,9 @@ class WordSessionTest {
         assertFalse(session.autocorrectEnabled)
         assertTrue(session.suggestionsEnabled)
         // A late result from the previous word is ignored after the reset.
-        assertTrue(session.onResult(token, request, EngineResult(prefixSuggestions = listOf("perro"))).isEmpty())
+        assertTrue(
+            session.onResult(token, request, EngineResult(prefixes = prefixes("perro"))).isEmpty(),
+        )
     }
 
     @Test

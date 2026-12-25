@@ -7,6 +7,12 @@ import org.junit.Test
 
 class SuggestionGatingTest {
 
+    private fun prefixes(vararg texts: String) =
+        texts.map { SuggestExItem(SuggestionKind.PREFIX, it) }
+
+    private fun correction(text: String, auto: Boolean = false) =
+        listOf(SuggestExItem(SuggestionKind.CORRECTION, text, 100, auto))
+
     @Test
     fun suggestionsDisabledPlansNothingForWordsOrNextWord() {
         val flags = EditorFlags()
@@ -47,7 +53,7 @@ class SuggestionGatingTest {
         )
         val chips = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("perrro", false),
-            EngineResult(prefixSuggestions = listOf("perro", "perros"), correction = "perro"),
+            EngineResult(prefixes = prefixes("perro", "perros"), corrections = correction("perro")),
         )
         assertEquals(listOf("perro", "perros"), chips.map { it.text })
         assertTrue(chips.all { it.kind == SuggestionKind.PREFIX })
@@ -64,7 +70,7 @@ class SuggestionGatingTest {
         val chips = session.onResult(
             token,
             request,
-            EngineResult(prefixSuggestions = listOf("perro"), correction = "perro"),
+            EngineResult(prefixes = prefixes("perro"), corrections = correction("perro")),
         )
         assertTrue(chips.isEmpty())
         assertTrue(session.chips.isEmpty())
@@ -83,7 +89,7 @@ class SuggestionGatingTest {
         val chips = session.onResult(
             token,
             request,
-            EngineResult(prefixSuggestions = listOf("perro"), correction = "perro"),
+            EngineResult(prefixes = prefixes("perro"), corrections = correction("perro", auto = true)),
         )
         assertTrue(chips.isEmpty())
         assertTrue(session.chips.isEmpty())
@@ -101,7 +107,7 @@ class SuggestionGatingTest {
         val chips = session.onResult(
             token,
             request,
-            EngineResult(prefixSuggestions = listOf("perro", "perros"), correction = "perro"),
+            EngineResult(prefixes = prefixes("perro", "perros"), corrections = correction("perro", auto = true)),
         )
         assertEquals(listOf("perro", "perros"), chips.map { it.text })
         assertTrue(chips.all { it.kind == SuggestionKind.PREFIX })
@@ -119,7 +125,7 @@ class SuggestionGatingTest {
         session.suggestionsEnabled = true
         val (token, on) = session.requestFor(TextContext("hol", "", ""))
         assertEquals(SuggestionRequest.ForWord("hol", true), on)
-        val chips = session.onResult(token, on, EngineResult(prefixSuggestions = listOf("hola")))
+        val chips = session.onResult(token, on, EngineResult(prefixes = prefixes("hola")))
         assertEquals(listOf("hola"), chips.map { it.text })
         assertFalse(chips.isEmpty())
     }
@@ -137,7 +143,7 @@ class SuggestionGatingTest {
         assertEquals(SuggestionRequest.ForWord("van", false), request)
         val chips = SuggestionPolicy.buildChips(
             request,
-            EngineResult(prefixSuggestions = listOf("van", "vano"), correction = "vano"),
+            EngineResult(prefixes = prefixes("van", "vano"), corrections = correction("vano")),
         )
         assertEquals(listOf("van", "vano"), chips.map { it.text })
         assertTrue(chips.all { it.kind == SuggestionKind.PREFIX })

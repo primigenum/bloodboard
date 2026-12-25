@@ -13,7 +13,7 @@ object KeyTouchSlop {
 }
 
 /** What an active pointer is pressing on the keyboard surface. */
-enum class PointerKind { KEY, SPACE, STRIP, SETTINGS }
+enum class PointerKind { KEY, SPACE, STRIP }
 
 /**
  * One pointer's gesture state. Tap tracking stays per pointer so concurrent fingers commit
@@ -95,7 +95,7 @@ class ActivePointers {
     fun anyPressFeedback(): Boolean {
         for (gesture in pointers.values) {
             when (gesture.kind) {
-                PointerKind.KEY, PointerKind.SPACE, PointerKind.SETTINGS -> return true
+                PointerKind.KEY, PointerKind.SPACE -> return true
                 PointerKind.STRIP -> if (gesture.stripIndex != null) return true
             }
         }

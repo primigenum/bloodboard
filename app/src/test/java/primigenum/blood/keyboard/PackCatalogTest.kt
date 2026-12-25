@@ -36,13 +36,13 @@ class PackCatalogTest {
             ExpectedPack(
                 id = "es",
                 name = "Español",
-                version = "0.2.1",
+                version = "0.2.2",
                 layout = "qwerty_es",
-                url = "https://github.com/primigenum/bloodboard/releases/download/v0.2.1/es-0.2.1.zip",
-                size = 252922L,
-                sha256 = "2af24ba4ce62ae0274edc86e7dfb4589617a7202f399bf0597a23591c907c849",
+                url = "https://github.com/primigenum/bloodboard/releases/download/v0.2.2/es-0.2.2.zip",
+                size = 253027L,
+                sha256 = "54d4d16c769fd51f9895afe5a84631fa275f7042002494622bf887f271b820ee",
                 source = "Tatoeba spa_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
-                zipName = "es-0.2.1.zip",
+                zipName = "es-0.2.2.zip",
             ),
             ExpectedPack(
                 id = "en",

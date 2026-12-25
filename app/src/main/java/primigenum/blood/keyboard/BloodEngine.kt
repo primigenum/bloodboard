@@ -13,7 +13,13 @@ interface BloodBackend {
     fun predict(handle: Long, prefix: String): List<String>
     fun nextWords(handle: Long, prev: String, current: String): List<String>
     fun autocorrect(handle: Long, word: String, maxEdits: Int): String?
-    fun suggest(handle: Long, text: String, maxEdits: Int, wantAutocorrect: Boolean): SuggestResult
+    fun suggestEx(
+        handle: Long,
+        word: String,
+        prev: String,
+        maxEdits: Int,
+        wantAutocorrect: Boolean,
+    ): List<SuggestExItem>
     fun close(handle: Long)
 }
 
@@ -24,7 +30,13 @@ object BloodNative {
     external fun predict(handle: Long, prefixUtf8: ByteArray): ByteArray?
     external fun nextWords(handle: Long, prevUtf8: ByteArray, currentUtf8: ByteArray): ByteArray?
     external fun autocorrect(handle: Long, wordUtf8: ByteArray, maxEdits: Int): ByteArray?
-    external fun suggest(handle: Long, textUtf8: ByteArray, maxEdits: Int, wantAutocorrect: Boolean): ByteArray?
+    external fun suggestEx(
+        handle: Long,
+        wordUtf8: ByteArray,
+        prevUtf8: ByteArray,
+        maxEdits: Int,
+        wantAutocorrect: Boolean,
+    ): ByteArray?
     external fun close(handle: Long)
 }
 
@@ -61,11 +73,18 @@ class JniBloodBackend : BloodBackend {
     override fun autocorrect(handle: Long, word: String, maxEdits: Int): String? =
         WireDecoder.parseWord(BloodNative.autocorrect(handle, word.toByteArray(Charsets.UTF_8), maxEdits))
 
-    override fun suggest(handle: Long, text: String, maxEdits: Int, wantAutocorrect: Boolean): SuggestResult =
-        WireDecoder.parseSuggest(
-            BloodNative.suggest(
+    override fun suggestEx(
+        handle: Long,
+        word: String,
+        prev: String,
+        maxEdits: Int,
+        wantAutocorrect: Boolean,
+    ): List<SuggestExItem> =
+        WireDecoder.parseSuggestEx(
+            BloodNative.suggestEx(
                 handle,
-                text.toByteArray(Charsets.UTF_8),
+                word.toByteArray(Charsets.UTF_8),
+                prev.toByteArray(Charsets.UTF_8),
                 maxEdits,
                 wantAutocorrect,
             )
@@ -120,6 +139,7 @@ class BloodEngine(
     private data class CacheKey(
         val kind: CacheKind,
         val text: String,
+        val prev: String,
         val wantAutocorrect: Boolean,
         val maxEdits: Int,
     )
@@ -244,15 +264,25 @@ class BloodEngine(
 
     private fun runWordRequest(activeHandle: Long, request: SuggestionRequest.ForWord): EngineResult {
         val maxEdits = maxEditsForWord(request.word)
-        val key = CacheKey(CacheKind.WORD, request.word, request.autocorrect, maxEdits)
+        val key = CacheKey(CacheKind.WORD, request.word, request.prev, request.autocorrect, maxEdits)
         return cached(key) {
-            val result = backend.suggest(activeHandle, request.word, maxEdits, request.autocorrect)
-            EngineResult(prefixSuggestions = result.prefixSuggestions, correction = result.correction)
+            val items = backend.suggestEx(
+                activeHandle,
+                request.word,
+                request.prev,
+                maxEdits,
+                request.autocorrect,
+            )
+            EngineResult(
+                corrections = items.filter { it.kind == SuggestionKind.CORRECTION },
+                splits = items.filter { it.kind == SuggestionKind.SPLIT },
+                prefixes = items.filter { it.kind == SuggestionKind.PREFIX },
+            )
         }
     }
 
     private fun runNextWordRequest(activeHandle: Long, request: SuggestionRequest.ForNextWord): EngineResult {
-        val key = CacheKey(CacheKind.NEXT, request.prev + "\u0000" + request.current, false, 0)
+        val key = CacheKey(CacheKind.NEXT, request.current, request.prev, false, 0)
         return cached(key) {
             EngineResult(nextWords = backend.nextWords(activeHandle, request.prev, request.current))
         }
@@ -286,15 +316,17 @@ class BloodEngine(
     }
 
     private fun copyResult(result: EngineResult): EngineResult = EngineResult(
-        prefixSuggestions = ArrayList(result.prefixSuggestions),
-        correction = result.correction,
+        corrections = ArrayList(result.corrections),
+        splits = ArrayList(result.splits),
+        prefixes = ArrayList(result.prefixes),
         nextWords = ArrayList(result.nextWords),
     )
 
     private fun resultBytes(result: EngineResult): Long {
         var total = 0L
-        for (item in result.prefixSuggestions) total += item.toByteArray(Charsets.UTF_8).size.toLong()
-        result.correction?.let { total += it.toByteArray(Charsets.UTF_8).size.toLong() }
+        for (item in result.corrections) total += item.text.toByteArray(Charsets.UTF_8).size.toLong()
+        for (item in result.splits) total += item.text.toByteArray(Charsets.UTF_8).size.toLong()
+        for (item in result.prefixes) total += item.text.toByteArray(Charsets.UTF_8).size.toLong()
         for (item in result.nextWords) total += item.toByteArray(Charsets.UTF_8).size.toLong()
         return total
     }
