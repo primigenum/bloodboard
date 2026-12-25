@@ -48,7 +48,7 @@ jobs:
         with:
           # Open-source cache provider backed only by GitHub's actions/cache.
           cache-provider: basic
-          # Save on PR branches too so repeated runs on the same PR reuse the cache.
+          # Save on PR branches too so repeated runs on the same PR reuse ~/.gradle/caches and ~/.gradle/wrapper.
           cache-read-only: false
 
       # ubuntu-latest already ships android-35 and build-tools 35.0.0.
