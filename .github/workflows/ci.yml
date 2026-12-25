@@ -27,13 +27,12 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # Stacked app PRs (k7g-k10b) expect core's ES 0.2.2 catalog and packs until
-      # core PR #1 lands on main; main is used for main runs and PRs targeting main.
+      # The ES 0.2.2 catalog and pack fixtures live in core main.
       - name: Checkout BloodBoard core (catalog and pack fixtures)
         uses: actions/checkout@v6
         with:
           repository: primigenum/bloodboard-core
-          ref: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && 'k10a-suggest-ex' || 'main' }}
+          ref: main
           path: workspace/teclado_blood_core
           fetch-depth: 1
           persist-credentials: false
