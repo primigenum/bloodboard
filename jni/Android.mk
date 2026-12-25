@@ -3,7 +3,7 @@
 #   /opt/android-sdk/ndk/28.2.13676358/ndk-build \
 #     NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=jni/Android.mk APP_ABI=arm64-v8a \
 #     APP_PLATFORM=android-28 NDK_LIBS_OUT=app/src/main/jniLibs \
-#     NDK_OUT=/tmp/tb-k4-obj
+#     NDK_OUT=/tmp/teclado_blood-obj
 LOCAL_PATH := $(call my-dir)
 
 include $(CLEAR_VARS)

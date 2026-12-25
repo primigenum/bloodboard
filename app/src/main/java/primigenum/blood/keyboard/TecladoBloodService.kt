@@ -82,11 +82,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         val previous = engine
         engine = null
         previous?.close()
-        try {
-            currentInputConnection?.finishComposingText()
-        } catch (e: RuntimeException) {
-            // No active editor connection; nothing to finish.
-        }
+        finishConnectionComposition(currentInputConnection)
         session.resetField(session.flags)
         keyboardView?.setSuggestions(emptyList())
         keyboardView?.setLayout(installed?.layout ?: LayoutRegistry.FALLBACK_ID)
@@ -171,8 +167,12 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
      */
     private fun finishHostComposition() {
         if (session.composition.isEmpty()) return
+        finishConnectionComposition(currentInputConnection)
+    }
+
+    private fun finishConnectionComposition(connection: InputConnection?) {
         try {
-            currentInputConnection?.finishComposingText()
+            connection?.finishComposingText()
         } catch (e: RuntimeException) {
             // No active editor connection; nothing to finish.
         }
@@ -223,11 +223,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         session.suggestionsEnabled = loaded.suggestions
         keyboardView?.setSettings(loaded)
         if (!loaded.suggestions) {
-            try {
-                currentInputConnection?.finishComposingText()
-            } catch (e: RuntimeException) {
-                // No active editor connection; nothing to finish.
-            }
+            finishConnectionComposition(currentInputConnection)
             session.resetField(session.flags)
             session.autocorrectEnabled = loaded.autocorrect
             session.suggestionsEnabled = false
@@ -510,18 +506,12 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         val currentCatalog = catalog ?: return
         val currentId = activePack?.id ?: settings.activePack
         val nextId = PackStore.nextActiveId(filesDir, currentCatalog, currentId) ?: return
-        if (nextId == activePack?.id) {
-            if (settings.activePack != nextId) {
-                settings = settings.copy(activePack = nextId)
-                preferences?.save(settings)
-            }
-            return
-        }
         val updated = settings.copy(activePack = nextId)
         if (updated != settings) {
             settings = updated
             preferences?.save(settings)
         }
+        if (nextId == activePack?.id) return
         refreshPackIfChanged()
     }
 
@@ -539,7 +529,6 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     // API 30+ only: the framework draws the IME navigation bar (captionBar) with the
     // hide-keyboard arrow and IME switcher; hiding it leaves the bottom inset untouched.
     private fun hideImeNavigationBar() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         if (!shouldHideImeNavBar(Build.VERSION.SDK_INT)) return
         window?.window?.insetsController?.hide(WindowInsets.Type.captionBar())
     }
@@ -550,10 +539,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
      */
     private fun resetCompositionState(connection: InputConnection?) {
         session.resetComposition()
-        try {
-            connection?.finishComposingText()
-        } catch (e: RuntimeException) {
-        }
+        finishConnectionComposition(connection)
         keyboardView?.setSuggestions(emptyList())
     }
 

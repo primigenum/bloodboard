@@ -884,11 +884,7 @@ class KeyboardController {
         KeyAction.SWITCH_LANGUAGE -> InputAction.SwitchLanguage
         KeyAction.TEXT -> {
             val text = if (key.isLetter && uppercase) key.upperLabel else key.label
-            // ONCE is consumed by a letter; ON persists. Symbols, space and punctuation do not.
-            if (key.isLetter) {
-                if (shift == ShiftState.ONCE) shift = ShiftState.OFF
-                autoShift = false
-            }
+            consumeShiftOnce(key)
             InputAction.Commit(text)
         }
     }
@@ -897,12 +893,15 @@ class KeyboardController {
         val options = alternativesFor(key)
         if (options.isEmpty()) return null
         val chosen = options[index.coerceIn(0, options.lastIndex)]
-        // Shift ONCE is only consumed by letters, matching normal taps on symbols.
-        if (key.isLetter) {
-            if (shift == ShiftState.ONCE) shift = ShiftState.OFF
-            autoShift = false
-        }
+        consumeShiftOnce(key)
         return InputAction.Commit(chosen)
+    }
+
+    // ONCE is consumed by a letter; ON persists. Symbols, space and punctuation do not.
+    private fun consumeShiftOnce(key: KeySpec) {
+        if (!key.isLetter) return
+        if (shift == ShiftState.ONCE) shift = ShiftState.OFF
+        autoShift = false
     }
 
     companion object {
