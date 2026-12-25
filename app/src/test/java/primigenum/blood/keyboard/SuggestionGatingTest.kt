@@ -163,4 +163,64 @@ class SuggestionGatingTest {
             ),
         )
     }
+
+    @Test
+    fun restrictedInputTypesPlanNothingForWordsAndNextWord() {
+        val classText = 0x00000001
+        val flagNoSuggestions = 0x00080000
+        val restrictedInputTypes = listOf(
+            classText or flagNoSuggestions,
+            0x00000001 or 0x00000010, // URI
+            0x00000001 or 0x00000020, // email address
+            0x00000001 or 0x00000030, // email subject
+            0x00000001 or 0x00000080, // password
+            0x00000001 or 0x00000090, // visible password
+            0x00000001 or 0x000000d0, // web email address
+            0x00000001 or 0x000000e0, // web password
+        )
+        for (inputType in restrictedInputTypes) {
+            val flags = EditorFlags.from(0, inputType)
+            assertTrue("inputType 0x${inputType.toString(16)}", flags.noSuggestions)
+            assertEquals(
+                SuggestionRequest.None,
+                SuggestionPolicy.plan(
+                    TextContext("perrro", "", ""),
+                    flags,
+                    autocorrectEnabled = true,
+                    autocorrectSuppressed = false,
+                ),
+            )
+            assertEquals(
+                SuggestionRequest.None,
+                SuggestionPolicy.plan(
+                    TextContext("", "son", "recomendaciones"),
+                    flags,
+                    autocorrectEnabled = true,
+                    autocorrectSuppressed = false,
+                ),
+            )
+            assertFalse(
+                SuggestionPolicy.shouldApplyCorrection(
+                    word = "perrro",
+                    correction = "perro",
+                    auto = true,
+                    autocorrectEnabled = true,
+                    autocorrectSuppressed = false,
+                    flags = flags,
+                ),
+            )
+        }
+        // A normal text field keeps planning suggestions and autocorrection.
+        val normal = EditorFlags.from(0, classText)
+        assertFalse(normal.noSuggestions)
+        assertEquals(
+            SuggestionRequest.ForWord("perrro", true),
+            SuggestionPolicy.plan(
+                TextContext("perrro", "", ""),
+                normal,
+                autocorrectEnabled = true,
+                autocorrectSuppressed = false,
+            ),
+        )
+    }
 }
