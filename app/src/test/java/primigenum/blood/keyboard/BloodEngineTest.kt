@@ -370,28 +370,22 @@ class BloodEngineTest {
     }
 
     @Test
-    fun backendExceptionDuringSuggestReturnsEmptyResultWithoutCrash() {
-        val backend = FakeBackend(failSuggest = RuntimeException("suggest boom"))
-        val engine = startReady(backend)
-        val result = requestWord(engine, "hol", false)
-        assertTrue(result.prefixes.isEmpty())
-        assertTrue(result.corrections.isEmpty())
-        assertTrue(result.splits.isEmpty())
-        assertTrue(result.nextWords.isEmpty())
-        assertEquals(BloodEngine.Status.READY, engine.status)
-        engine.close()
-    }
-
-    @Test
-    fun suggestUnsatisfiedLinkErrorReturnsEmptyResultWithoutCrash() {
-        val backend = FakeBackend(failSuggest = UnsatisfiedLinkError("native suggest missing"))
-        val engine = startReady(backend)
-        val result = requestWord(engine, "hol", true)
-        assertTrue(result.prefixes.isEmpty())
-        assertTrue(result.corrections.isEmpty())
-        assertEquals(BloodEngine.Status.READY, engine.status)
-        assertTrue(backend.calls.contains("suggestEx:42:hol::1:true"))
-        engine.close()
+    fun suggestFailuresReturnEmptyResultWithoutCrash() {
+        for (failure in listOf(
+            RuntimeException("suggest boom"),
+            UnsatisfiedLinkError("native suggest missing"),
+        )) {
+            val backend = FakeBackend(failSuggest = failure)
+            val engine = startReady(backend)
+            val result = requestWord(engine, "hol", true)
+            assertTrue(result.prefixes.isEmpty())
+            assertTrue(result.corrections.isEmpty())
+            assertTrue(result.splits.isEmpty())
+            assertTrue(result.nextWords.isEmpty())
+            assertEquals(BloodEngine.Status.READY, engine.status)
+            assertTrue(backend.calls.contains("suggestEx:42:hol::1:true"))
+            engine.close()
+        }
     }
 
     @Test
@@ -484,66 +478,32 @@ class BloodEngineTest {
     }
 
     @Test
-    fun shortWordUsesSuggestExWithoutAutocorrect() {
-        val backend = FakeBackend()
-        backend.suggestHandler = { _, _, _, want ->
-            listOf(prefix("hola")) + if (want) listOf(correction("hoy")) else emptyList()
-        }
-        val engine = startReady(backend)
-        backend.calls.clear()
-        val request = SuggestionPolicy.plan(
-            TextContext(currentWord = "ho", prevWord = "", lastWord = ""),
-            EditorFlags(),
-            autocorrectEnabled = true,
-            autocorrectSuppressed = false,
+    fun nonAutocorrectPlansAskSuggestExWithoutAutocorrect() {
+        val cases = listOf(
+            Triple("ho", true, false),
+            Triple("perrro", false, false),
+            Triple("perrro", true, true),
         )
-        assertEquals(SuggestionRequest.ForWord("ho", false), request)
-        val result = requestResult(engine, request)
-        assertTrue(result.corrections.isEmpty())
-        assertTrue(backend.calls.contains("suggestEx:42:ho::1:false"))
-        engine.close()
-    }
-
-    @Test
-    fun autocorrectDisabledUsesSuggestExWithoutAutocorrect() {
-        val backend = FakeBackend()
-        backend.suggestHandler = { _, _, _, want ->
-            listOf(prefix("perro")) + if (want) listOf(correction("perro")) else emptyList()
+        for ((word, autocorrectEnabled, autocorrectSuppressed) in cases) {
+            val backend = FakeBackend()
+            backend.suggestHandler = { _, _, _, want ->
+                listOf(prefix("perro")) + if (want) listOf(correction("perro")) else emptyList()
+            }
+            val engine = startReady(backend)
+            backend.calls.clear()
+            val request = SuggestionPolicy.plan(
+                TextContext(currentWord = word, prevWord = "", lastWord = ""),
+                EditorFlags(),
+                autocorrectEnabled = autocorrectEnabled,
+                autocorrectSuppressed = autocorrectSuppressed,
+            )
+            assertEquals(SuggestionRequest.ForWord(word, false), request)
+            val result = requestResult(engine, request)
+            assertTrue(result.corrections.isEmpty())
+            val maxEdits = if (word == "ho") 1 else 2
+            assertTrue(backend.calls.contains("suggestEx:42:$word::$maxEdits:false"))
+            engine.close()
         }
-        val engine = startReady(backend)
-        backend.calls.clear()
-        val request = SuggestionPolicy.plan(
-            TextContext(currentWord = "perrro", prevWord = "", lastWord = ""),
-            EditorFlags(),
-            autocorrectEnabled = false,
-            autocorrectSuppressed = false,
-        )
-        assertEquals(SuggestionRequest.ForWord("perrro", false), request)
-        val result = requestResult(engine, request)
-        assertTrue(result.corrections.isEmpty())
-        assertTrue(backend.calls.contains("suggestEx:42:perrro::2:false"))
-        engine.close()
-    }
-
-    @Test
-    fun autocorrectSuppressedUsesSuggestExWithoutAutocorrect() {
-        val backend = FakeBackend()
-        backend.suggestHandler = { _, _, _, want ->
-            listOf(prefix("perro")) + if (want) listOf(correction("perro")) else emptyList()
-        }
-        val engine = startReady(backend)
-        backend.calls.clear()
-        val request = SuggestionPolicy.plan(
-            TextContext(currentWord = "perrro", prevWord = "", lastWord = ""),
-            EditorFlags(),
-            autocorrectEnabled = true,
-            autocorrectSuppressed = true,
-        )
-        assertEquals(SuggestionRequest.ForWord("perrro", false), request)
-        val result = requestResult(engine, request)
-        assertTrue(result.corrections.isEmpty())
-        assertTrue(backend.calls.contains("suggestEx:42:perrro::2:false"))
-        engine.close()
     }
 
     @Test

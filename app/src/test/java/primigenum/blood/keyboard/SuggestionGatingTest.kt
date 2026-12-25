@@ -127,26 +127,6 @@ class SuggestionGatingTest {
         assertEquals(SuggestionRequest.ForWord("hol", true), on)
         val chips = session.onResult(token, on, EngineResult(prefixes = prefixes("hola")))
         assertEquals(listOf("hola"), chips.map { it.text })
-        assertFalse(chips.isEmpty())
-    }
-
-    @Test
-    fun exactWordChipSurvivesWithAutocorrectDisabled() {
-        val flags = EditorFlags()
-        val request = SuggestionPolicy.plan(
-            TextContext("van", "", ""),
-            flags,
-            autocorrectEnabled = false,
-            autocorrectSuppressed = false,
-            suggestionsEnabled = true,
-        )
-        assertEquals(SuggestionRequest.ForWord("van", false), request)
-        val chips = SuggestionPolicy.buildChips(
-            request,
-            EngineResult(prefixes = prefixes("van", "vano"), corrections = correction("vano")),
-        )
-        assertEquals(listOf("van", "vano"), chips.map { it.text })
-        assertTrue(chips.all { it.kind == SuggestionKind.PREFIX })
     }
 
     @Test

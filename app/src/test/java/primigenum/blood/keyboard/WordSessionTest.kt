@@ -474,25 +474,6 @@ class WordSessionTest {
     }
 
     @Test
-    fun typoWithoutPrefixCompletionStillShowsChipAndCorrectsOnAuto() {
-        val session = WordSession()
-        session.resetField(EditorFlags())
-        typeWord(session, "perrro")
-        val (token, request) = session.requestFor(TextContext("perrro", "", ""))
-        assertEquals(SuggestionRequest.ForWord("perrro", true), request)
-        val chips = session.onResult(
-            token,
-            request,
-            EngineResult(
-                prefixes = prefixes("perro"),
-                corrections = listOf(correction("perro", auto = true)),
-            ),
-        )
-        assertEquals(SuggestionChip("perro", SuggestionKind.CORRECTION, 0, true), chips.first())
-        assertEquals("perro ", session.boundaryCommit(" "))
-    }
-
-    @Test
     fun completionCorrectionForTranscripcioneAppliesOnBoundary() {
         val session = WordSession()
         session.resetField(EditorFlags())

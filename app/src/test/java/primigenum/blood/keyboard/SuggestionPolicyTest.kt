@@ -9,13 +9,6 @@ import java.nio.charset.StandardCharsets
 
 class SuggestionPolicyTest {
 
-    private fun item(
-        kind: SuggestionKind,
-        text: String,
-        score: Long = 0L,
-        auto: Boolean = false,
-    ) = SuggestExItem(kind, text, score, auto)
-
     private fun prefixes(vararg texts: String) =
         texts.map { SuggestExItem(SuggestionKind.PREFIX, it) }
 

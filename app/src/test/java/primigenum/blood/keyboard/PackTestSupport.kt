@@ -257,7 +257,6 @@ internal fun catalogJson(
     attribution: String = "Tatoeba contributors, CC BY 2.0 FR, https://tatoeba.org; BloodBoard project",
     schemaVersion: Int = 1,
 ): String {
-    @Suppress("UNUSED_VARIABLE")
     val pack = """{"id":"$id","name":"$name","version":"$version","layout":"$layout","url":"$url","page":"$page","size":$size,"sha256":"$sha256","license":"$license","source":"$source","attribution":"$attribution"}"""
     return """{"schema_version":$schemaVersion,"packs":[$pack]}"""
 }

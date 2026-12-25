@@ -69,7 +69,6 @@ class PackCatalogTest {
         )
         assertEquals(expected.map { it.id }, catalog.packs.map { it.id })
         for ((entry, want) in catalog.packs.zip(expected)) {
-            assertEquals(want.id, entry.id)
             assertEquals(want.name, entry.name)
             assertEquals(want.version, entry.version)
             assertEquals(want.layout, entry.layout)
@@ -287,7 +286,7 @@ class PackCatalogTest {
     }
 
     @Test
-    fun repoPathsResolveToExistingFiles() {
+    fun repoFixturesResolveToExistingFiles() {
         val root: File = repoRoot()
         assertTrue(root.isDirectory)
         assertTrue(File(root, "teclado_blood_core/PACK_FORMAT.md").isFile)
