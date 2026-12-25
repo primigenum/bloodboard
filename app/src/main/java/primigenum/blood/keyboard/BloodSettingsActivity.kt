@@ -508,12 +508,7 @@ class BloodSettingsActivity : Activity() {
         }
         if (recreateAfter) {
             themeSwitching = true
-            autocorrectSwitch?.isEnabled = false
-            suggestionsSwitch?.isEnabled = false
-            languageKeySwitch?.isEnabled = false
-            themeBlood?.isEnabled = false
-            themeClassic?.isEnabled = false
-            for (button in keyShapeButtons) button.isEnabled = false
+            updateBusyButtons()
             content.animate()
                 .alpha(0f)
                 .setDuration(BloodTheme.TRANSITION_MS)
@@ -676,8 +671,6 @@ class BloodSettingsActivity : Activity() {
     private fun openUrl(url: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (e: ActivityNotFoundException) {
-            showStatus(getString(R.string.settings_no_browser))
         } catch (e: RuntimeException) {
             showStatus(getString(R.string.settings_no_browser))
         }

@@ -134,7 +134,7 @@ object BloodTheme {
     }
 }
 
-// Pre-K5 palette preserved as the alternative Classic theme.
+// Alternative Classic palette.
 object ClassicTheme {
     val PAGE_BACKGROUND = 0xFF090909.toInt()
     val BACKGROUND = 0xFF090909.toInt()

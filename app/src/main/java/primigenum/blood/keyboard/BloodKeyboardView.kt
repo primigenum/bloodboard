@@ -187,13 +187,7 @@ class BloodKeyboardView(
             val nextMetrics = if (settings.theme == KeyboardTheme.BLOOD) bloodMetrics else classicMetrics
             if (nextMetrics != metrics) {
                 metrics = nextMetrics
-                keys = emptyList()
-                keysLayer = null
-                keysSymbolsPage = -1
-                keysLayout = ""
-                keysShowLanguageKey = languageKeyVisible
-                keysWidth = -1
-                keysHeight = -1
+                clearKeysCache()
                 requestLayout()
             }
             changed = true
@@ -215,13 +209,7 @@ class BloodKeyboardView(
         }
         if (languageKeyVisible != settings.languageKey) {
             languageKeyVisible = settings.languageKey
-            keys = emptyList()
-            keysLayer = null
-            keysSymbolsPage = -1
-            keysLayout = ""
-            keysShowLanguageKey = languageKeyVisible
-            keysWidth = -1
-            keysHeight = -1
+            clearKeysCache()
             keysBottomInset = -1
             clearGesture()
             requestLayout()
@@ -235,8 +223,7 @@ class BloodKeyboardView(
         val resolved = LayoutRegistry.resolveId(id)
         if (resolved == layoutId) return
         layoutId = resolved
-        keys = emptyList()
-        keysLayout = ""
+        clearKeysCache()
         requestLayout()
         invalidate()
     }
@@ -308,6 +295,11 @@ class BloodKeyboardView(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        clearKeysCache()
+        keysBottomInset = -1
+    }
+
+    private fun clearKeysCache() {
         keys = emptyList()
         keysLayer = null
         keysSymbolsPage = -1
@@ -315,7 +307,6 @@ class BloodKeyboardView(
         keysShowLanguageKey = languageKeyVisible
         keysWidth = -1
         keysHeight = -1
-        keysBottomInset = -1
     }
 
     private fun ensureKeys() {
@@ -414,18 +405,6 @@ class BloodKeyboardView(
         pressAnimationStart = SystemClock.uptimeMillis()
         invalidate()
         postOnAnimation(pressAnimationRunnable)
-    }
-
-    private fun scaled(source: KeyRect): KeyRect {
-        if (pressScale >= 0.999f) return source
-        val halfWidth = source.width * pressScale / 2f
-        val halfHeight = source.height * pressScale / 2f
-        return KeyRect(
-            left = source.centerX - halfWidth,
-            top = source.centerY - halfHeight,
-            right = source.centerX + halfWidth,
-            bottom = source.centerY + halfHeight,
-        )
     }
 
     private fun stripGeometry(): SuggestionStripGeometry =
@@ -834,7 +813,7 @@ class BloodKeyboardView(
         val pressedKey = activePointers.isKeyPressed(key.id)
         val bloodKeys = keyboardTheme == KeyboardTheme.BLOOD
         if (pressedKey && !bloodKeys) {
-            // Classic keeps the pre-K5 instant pressed look.
+            // Classic keys keep the instant pressed look.
             fill = palette.pressedFill
             border = palette.pressedBorder
             palette.pressedText?.let { textColor = it }
@@ -1047,10 +1026,6 @@ class BloodKeyboardView(
     private fun buildDropPath(r: RectF) {
         val w = r.width()
         val h = r.height()
-        if (w <= 0f || h <= 0f) {
-            keyPath.reset()
-            return
-        }
         val corner = BloodTheme.dropCornerRadius(minOf(w, h), density)
         val tipX = r.left + w * 0.54f
         val shoulderY = r.top + h * 0.52f
@@ -1129,14 +1104,6 @@ class BloodKeyboardView(
             index++
         }
     }
-
-    private fun drawCenteredText(
-        canvas: Canvas,
-        text: String,
-        r: KeyRect,
-        color: Int,
-        baseSize: Float,
-    ) = drawCenteredTextBounds(canvas, text, r.left, r.top, r.width, r.height, color, baseSize)
 
     private fun drawCenteredTextBounds(
         canvas: Canvas,

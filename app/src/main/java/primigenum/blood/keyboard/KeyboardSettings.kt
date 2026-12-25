@@ -18,9 +18,7 @@ enum class KeyShape(val storageValue: String) {
         }
 
         /** Effective drawing shape: both themes share the persisted key_shape preference. */
-        fun forTheme(theme: KeyboardTheme, stored: KeyShape): KeyShape = when (theme) {
-            KeyboardTheme.BLOOD, KeyboardTheme.CLASSIC -> stored
-        }
+        fun forTheme(theme: KeyboardTheme, stored: KeyShape): KeyShape = stored
     }
 }
 

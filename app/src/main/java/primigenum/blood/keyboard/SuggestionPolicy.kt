@@ -220,13 +220,13 @@ object SuggestionPolicy {
                 // Priority correction > split > prefix, capped to MAX_SUGGESTIONS total
                 // and deduplicated by visible text (first kind wins).
                 val prefixes = prefixTexts(result)
+                val topCorrection = result.corrections.firstOrNull()
                 val effective = if (request.autocorrect) {
-                    effectiveCorrection(request.word, result)
+                    topCorrection?.takeIf { isAllowedCorrection(request.word, it, prefixes) }
                 } else {
                     null
                 }
                 if (request.autocorrect) {
-                    val topCorrection = result.corrections.firstOrNull()
                     result.corrections
                         .filter { isAllowedCorrection(request.word, it, prefixes) }
                         .forEach { add(it, SuggestionKind.CORRECTION, it.auto && it == topCorrection) }
@@ -495,11 +495,7 @@ class WordSession {
     }
 
     fun onEnter(): String? {
-        if (composition.isEmpty()) {
-            clearWordState()
-            return null
-        }
-        val word = composition
+        val word = if (composition.isEmpty()) null else composition
         clearWordState()
         return word
     }

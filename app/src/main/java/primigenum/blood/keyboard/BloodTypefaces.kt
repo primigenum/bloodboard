@@ -16,8 +16,6 @@ class BloodTypefaces(resources: Resources) {
 
     private fun load(resources: Resources, fontRes: Int, fallback: Typeface): Typeface = try {
         resources.getFont(fontRes)
-    } catch (e: Resources.NotFoundException) {
-        fallback
     } catch (e: RuntimeException) {
         fallback
     }
