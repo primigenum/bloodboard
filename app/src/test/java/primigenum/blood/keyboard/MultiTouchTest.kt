@@ -147,7 +147,6 @@ class MultiTouchTest {
         val removed = pointers.clearAll()
         assertEquals(listOf(first, second), removed)
         assertTrue(pointers.isEmpty)
-        assertEquals(0, pointers.size)
     }
 
     @Test

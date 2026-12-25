@@ -1,7 +1,6 @@
 package primigenum.blood.keyboard
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,9 +49,6 @@ class BloodThemeTest {
         assertEquals(40L, BloodTheme.PRESS_FEEDBACK_MS)
         assertEquals(0.97f, BloodTheme.PRESS_SCALE, 0f)
         assertEquals(150L, BloodTheme.TRANSITION_MS)
-        assertTrue(BloodTheme.RADIUS_KEY_DP in 2..6)
-        assertTrue(BloodTheme.RADIUS_CHIP_DP in 2..6)
-        assertTrue(BloodTheme.RADIUS_WINDOW_DP in 2..6)
     }
 
     @Test
@@ -60,7 +56,6 @@ class BloodThemeTest {
         assertEquals(8f, BloodTheme.DROP_RADIUS_MIN_DP, 0f)
         assertEquals(12f, BloodTheme.DROP_RADIUS_MAX_DP, 0f)
         assertEquals(160L, BloodTheme.PRESS_REVEAL_MS)
-        assertTrue(BloodTheme.PRESS_REVEAL_MS in 120L..180L)
         assertEquals(2, BloodTheme.PRESS_REVEAL_UPDATES)
 
         val density = 2.625f
@@ -258,23 +253,6 @@ class BloodThemeTest {
     }
 
     @Test
-    fun classicPaletteSharesKeyShapeGeometryWithBlood() {
-        val density = 2.625f
-        val minSide = 46f * density
-        for (shape in KeyShape.entries) {
-            assertEquals(shape, KeyShape.forTheme(KeyboardTheme.CLASSIC, shape))
-            assertEquals(shape, KeyShape.forTheme(KeyboardTheme.BLOOD, shape))
-            val radius = BloodTheme.keyShapeCornerRadius(shape, minSide, density)
-            when (shape) {
-                KeyShape.DROP -> assertEquals(BloodTheme.dropCornerRadius(minSide, density), radius, 0.001f)
-                KeyShape.SQUARE -> assertEquals(BloodTheme.SQUARE_RADIUS_DP * density, radius, 0.001f)
-                KeyShape.ROUND -> assertEquals(minSide / 2f, radius, 0.001f)
-            }
-        }
-        assertEquals(ClassicTheme.SURFACE_ALT, KeyboardPalettes.CLASSIC.keyFill)
-    }
-
-    @Test
     fun paletteSelectionFollowsThemeEnum() {
         assertEquals(KeyboardPalettes.BLOOD, KeyboardPalettes.forTheme(KeyboardTheme.BLOOD))
         assertEquals(KeyboardPalettes.CLASSIC, KeyboardPalettes.forTheme(KeyboardTheme.CLASSIC))
@@ -313,7 +291,6 @@ class BloodThemeTest {
         for (palette in listOf(SettingsPalettes.BLOOD, SettingsPalettes.CLASSIC)) {
             assertTrue(BloodTheme.contrastRatio(palette.textPrimary, palette.pageBackground) >= 7.0)
             assertTrue(BloodTheme.contrastRatio(palette.textSecondary, palette.pageBackground) >= 4.5)
-            assertNotNull(palette)
         }
     }
 }

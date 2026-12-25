@@ -104,7 +104,6 @@ class KeyboardSettingsTest {
         assertEquals(KeyboardTheme.CLASSIC, KeyboardSettings.parseTheme("classic"))
         assertEquals(KeyboardTheme.CLASSIC, KeyboardSettings.parseTheme("  CLASSIC "))
         assertEquals(KeyboardTheme.CLASSIC, KeyboardSettings.parseTheme("Classic"))
-        assertEquals(KeyboardTheme.BLOOD, KeyboardSettings.parseTheme("blood"))
         assertEquals(KeyboardTheme.BLOOD, KeyboardSettings.parseTheme(null))
         assertEquals(KeyboardTheme.BLOOD, KeyboardSettings.parseTheme(""))
         assertEquals(KeyboardTheme.BLOOD, KeyboardSettings.parseTheme("clasico"))

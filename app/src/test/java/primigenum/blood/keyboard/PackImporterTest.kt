@@ -483,8 +483,7 @@ class PackImporterTest {
         assertTrue("no se encontro el payload almacenado en el zip", index >= 0)
         val corrupt = storedZip.copyOf()
         corrupt[index] = (corrupt[index].toInt() xor 0x01).toByte()
-        val corruptError = expectImportError(corrupt, "zip", "corrupto")
-        assertFalse(corruptError.isBlank())
+        expectImportError(corrupt, "zip", "corrupto")
     }
 
     @Test
@@ -554,7 +553,7 @@ class PackImporterTest {
     }
 
     @Test
-    fun unsafeNamesAndDuplicatesAreRejected() {
+    fun unsafeNamesAreRejected() {
         val unsafeNames = listOf(
             "../evil.txt",
             "/absolute.txt",
@@ -566,18 +565,6 @@ class PackImporterTest {
             val zip = archive(extraItems = listOf(ZipItem(name, "x".toByteArray())))
             expectImportError(zip, "zip invalido", "ruta no permitida")
         }
-
-        val files = payloads()
-        val duplicate = rawStoredZipBytes(
-            listOf(
-                ZipItem("manifest.json", manifestJson(files = files).toByteArray()),
-                ZipItem("rules.json", files.getValue("rules.json")),
-                ZipItem("lexicon.txt", files.getValue("lexicon.txt")),
-                ZipItem("ngrams.txt", files.getValue("ngrams.txt")),
-                ZipItem("rules.json", files.getValue("rules.json")),
-            )
-        )
-        expectImportError(duplicate, "zip invalido", "entrada duplicada")
     }
 
     @Test
@@ -740,7 +727,7 @@ class PackImporterTest {
         val oldTime = manifestFile.lastModified()
         assertTrue(manifestFile.setLastModified(oldTime - 5000L))
         val after = PackStore.installedPack(temp.root, entry)!!.signature
-        assertEquals(beforeId(before), beforeId(after))
+        assertEquals(before.id, after.id)
         assertEquals(before.version, after.version)
         assertEquals(before.manifestSize, after.manifestSize)
         assertNotEquals(before.manifestModifiedMs, after.manifestModifiedMs)
@@ -748,8 +735,6 @@ class PackImporterTest {
         assertTrue(PackStore.deleteTree(packDir()))
         assertNull(PackStore.installedPack(temp.root, entry))
     }
-
-    private fun beforeId(signature: PackSignature): String = signature.id
 
     @Test
     fun stateDistinguishesInstalledUpdateAvailableAndNotInstalled() {

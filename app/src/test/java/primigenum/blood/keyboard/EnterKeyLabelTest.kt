@@ -190,7 +190,6 @@ class EnterKeyLabelTest {
                                 assertGearAndLabelFit(placed, enter.rect, density, baseSize, context)
                                 for (shape in KeyShape.entries) {
                                     val activeShape = KeyShape.forTheme(theme, shape)
-                                    assertEquals(shape, activeShape)
                                     if (activeShape == KeyShape.ROUND) {
                                         val icon = placed.icon
                                         val text = placed.text

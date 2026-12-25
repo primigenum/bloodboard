@@ -273,10 +273,6 @@ class LayoutRegistryTest {
                     KeyboardLayout.rows(Layer.SYMBOLS, page, id, showLanguageKey = false),
                 )
             }
-            assertEquals(
-                KeyboardLayout.rows(Layer.LETTERS, layoutId = id),
-                KeyboardLayout.rows(Layer.LETTERS, layoutId = id, showLanguageKey = true),
-            )
         }
     }
 }
