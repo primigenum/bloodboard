@@ -21,8 +21,6 @@ class SuggestionGatingTest {
             SuggestionPolicy.plan(
                 TextContext("hol", "", ""),
                 flags,
-                autocorrectEnabled = true,
-                autocorrectSuppressed = false,
                 suggestionsEnabled = false,
             ),
         )
@@ -31,32 +29,34 @@ class SuggestionGatingTest {
             SuggestionPolicy.plan(
                 TextContext("", "son", "recomendaciones"),
                 flags,
-                autocorrectEnabled = true,
-                autocorrectSuppressed = false,
                 suggestionsEnabled = false,
             ),
         )
     }
 
     @Test
-    fun autocorrectDisabledKeepsPrefixRequests() {
+    fun autocorrectDisabledStillRequestsAndShowsCorrectionChips() {
         val flags = EditorFlags()
         assertEquals(
-            SuggestionRequest.ForWord("perrro", false),
+            SuggestionRequest.ForWord("perrro", true),
             SuggestionPolicy.plan(
                 TextContext("perrro", "", ""),
                 flags,
-                autocorrectEnabled = false,
-                autocorrectSuppressed = false,
                 suggestionsEnabled = true,
             ),
         )
         val chips = SuggestionPolicy.buildChips(
-            SuggestionRequest.ForWord("perrro", false),
-            EngineResult(prefixes = prefixes("perro", "perros"), corrections = correction("perro")),
+            SuggestionRequest.ForWord("perrro", true),
+            EngineResult(prefixes = prefixes("perro", "perros"), corrections = correction("perro", auto = true)),
         )
-        assertEquals(listOf("perro", "perros"), chips.map { it.text })
-        assertTrue(chips.all { it.kind == SuggestionKind.PREFIX })
+        assertEquals(
+            listOf(
+                SuggestionChip("perro", SuggestionKind.CORRECTION, 100, true),
+                SuggestionChip("perros", SuggestionKind.PREFIX, 0, false),
+                SuggestionChip("perrro", SuggestionKind.ADD_WORD),
+            ),
+            chips,
+        )
     }
 
     @Test
@@ -97,20 +97,26 @@ class SuggestionGatingTest {
     }
 
     @Test
-    fun sessionWithAutocorrectOffKeepsPrefixChipsAndSkipsBoundaryCorrection() {
+    fun sessionWithAutocorrectOffShowsCorrectionChipsAndSkipsBoundaryCorrection() {
         val session = WordSession()
         session.resetField(EditorFlags())
         session.autocorrectEnabled = false
         for (c in "perrro") session.appendLetter(c.toString())
         val (token, request) = session.requestFor(TextContext("perrro", "", ""))
-        assertEquals(SuggestionRequest.ForWord("perrro", false), request)
+        assertEquals(SuggestionRequest.ForWord("perrro", true), request)
         val chips = session.onResult(
             token,
             request,
             EngineResult(prefixes = prefixes("perro", "perros"), corrections = correction("perro", auto = true)),
         )
-        assertEquals(listOf("perro", "perros"), chips.map { it.text })
-        assertTrue(chips.all { it.kind == SuggestionKind.PREFIX })
+        assertEquals(
+            listOf(
+                SuggestionChip("perro", SuggestionKind.CORRECTION, 100, true),
+                SuggestionChip("perros", SuggestionKind.PREFIX, 0, false),
+                SuggestionChip("perrro", SuggestionKind.ADD_WORD),
+            ),
+            chips,
+        )
         assertEquals("perrro ", session.boundaryCommit(" "))
     }
 
@@ -124,9 +130,38 @@ class SuggestionGatingTest {
         assertEquals(SuggestionRequest.None, off)
         session.suggestionsEnabled = true
         val (token, on) = session.requestFor(TextContext("hol", "", ""))
-        assertEquals(SuggestionRequest.ForWord("hol", true), on)
+        assertEquals(
+            SuggestionRequest.ForWord("hol", true),
+            on,
+        )
         val chips = session.onResult(token, on, EngineResult(prefixes = prefixes("hola")))
-        assertEquals(listOf("hola"), chips.map { it.text })
+        assertEquals(listOf("hola", "hol"), chips.map { it.text })
+        assertEquals(SuggestionKind.ADD_WORD, chips.last().kind)
+    }
+
+    @Test
+    fun sessionHidesAddWordChipWhenEngineOrPackUnavailable() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        for (c in "Xkopr") session.appendLetter(c.toString())
+        val (token, request) = session.requestFor(TextContext("Xkopr", "", ""))
+        assertEquals(SuggestionRequest.ForWord("Xkopr", true), request)
+        assertTrue(session.onResult(token, request, EngineResult(), allowAddWord = false).isEmpty())
+        val unavailable = session.onResult(
+            token,
+            request,
+            EngineResult(prefixes = prefixes("Xkoprx")),
+            allowAddWord = false,
+        )
+        assertEquals(listOf(SuggestionChip("Xkoprx", SuggestionKind.PREFIX)), unavailable)
+        val available = session.onResult(token, request, EngineResult(prefixes = prefixes("Xkoprx")))
+        assertEquals(
+            listOf(
+                SuggestionChip("Xkoprx", SuggestionKind.PREFIX),
+                SuggestionChip("Xkopr", SuggestionKind.ADD_WORD),
+            ),
+            available,
+        )
     }
 
     @Test
@@ -137,8 +172,6 @@ class SuggestionGatingTest {
             SuggestionPolicy.plan(
                 TextContext("canción", "son", "recomendaciones"),
                 flags,
-                autocorrectEnabled = true,
-                autocorrectSuppressed = false,
                 suggestionsEnabled = false,
             ),
         )
@@ -166,8 +199,6 @@ class SuggestionGatingTest {
                 SuggestionPolicy.plan(
                     TextContext("perrro", "", ""),
                     flags,
-                    autocorrectEnabled = true,
-                    autocorrectSuppressed = false,
                 ),
             )
             assertEquals(
@@ -175,8 +206,6 @@ class SuggestionGatingTest {
                 SuggestionPolicy.plan(
                     TextContext("", "son", "recomendaciones"),
                     flags,
-                    autocorrectEnabled = true,
-                    autocorrectSuppressed = false,
                 ),
             )
             assertFalse(
@@ -190,7 +219,7 @@ class SuggestionGatingTest {
                 ),
             )
         }
-        // A normal text field keeps planning suggestions and autocorrection.
+        // A normal text field keeps planning suggestions and corrections.
         val normal = EditorFlags.from(0, classText)
         assertFalse(normal.noSuggestions)
         assertEquals(
@@ -198,9 +227,90 @@ class SuggestionGatingTest {
             SuggestionPolicy.plan(
                 TextContext("perrro", "", ""),
                 normal,
-                autocorrectEnabled = true,
-                autocorrectSuppressed = false,
             ),
         )
+    }
+
+    private fun bkenCorrections() = WireDecoder.parseSuggestEx(
+        "C\tbien\t90000000000000\t1\nC\tbuen\t80000000000000\t0\n".toByteArray(Charsets.UTF_8),
+    )
+
+    @Test
+    fun bkenWithAutocorrectOffShowsBienAndBuenAndKeepsRawText() {
+        val context = TextContext(currentWord = "bken", prevWord = "ha", lastWord = "funciona")
+        val session = WordSession()
+        session.resetField(EditorFlags(noPersonalizedLearning = true))
+        session.autocorrectEnabled = false
+        for (c in "bken") session.appendLetter(c.toString())
+        val (token, request) = session.requestFor(context)
+        assertEquals(SuggestionRequest.ForWord("bken", true, "funciona", "ha"), request)
+        val chips = session.onResult(token, request, EngineResult(corrections = bkenCorrections()))
+        assertEquals(
+            listOf(
+                SuggestionChip("bien", SuggestionKind.CORRECTION, 90000000000000L, true),
+                SuggestionChip("buen", SuggestionKind.CORRECTION, 80000000000000L, false),
+            ),
+            chips,
+        )
+        // The correction is cached but the setting is off, so space commits the raw word.
+        assertEquals("bken ", session.boundaryCommit(" "))
+        assertEquals("", session.composition)
+
+        // Tapping the chip replaces the word; Enter commits the composition as typed.
+        val tap = WordSession()
+        tap.resetField(EditorFlags())
+        for (c in "bken") tap.appendLetter(c.toString())
+        val (tapToken, tapRequest) = tap.requestFor(context)
+        val tapChips = tap.onResult(tapToken, tapRequest, EngineResult(corrections = bkenCorrections()))
+        assertEquals("bien ", tap.applyChip(tapChips[0]))
+
+        val enter = WordSession()
+        enter.resetField(EditorFlags())
+        enter.autocorrectEnabled = true
+        for (c in "bken") enter.appendLetter(c.toString())
+        val (enterToken, enterRequest) = enter.requestFor(context)
+        enter.onResult(enterToken, enterRequest, EngineResult(corrections = bkenCorrections()))
+        assertEquals("bken", enter.onEnter())
+    }
+
+    @Test
+    fun bkenWithAutocorrectOnAppliesBienOnSpace() {
+        val session = WordSession()
+        session.resetField(EditorFlags(noPersonalizedLearning = true))
+        session.autocorrectEnabled = true
+        for (c in "bken") session.appendLetter(c.toString())
+        val (token, request) = session.requestFor(
+            TextContext(currentWord = "bken", prevWord = "ha", lastWord = "funciona"),
+        )
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(corrections = bkenCorrections()),
+        )
+        assertEquals(listOf("bien", "buen"), chips.map { it.text })
+        assertEquals("bien ", session.boundaryCommit(" "))
+    }
+
+    @Test
+    fun backspaceKeepsCorrectionChipsButSuppressesAutomaticReplacement() {
+        val session = WordSession()
+        session.resetField(EditorFlags(noPersonalizedLearning = true))
+        session.autocorrectEnabled = true
+        for (c in "bken") session.appendLetter(c.toString())
+        assertTrue(session.deleteBackward())
+        session.appendLetter("n")
+        assertTrue(session.autocorrectSuppressed)
+        val (token, request) = session.requestFor(
+            TextContext(currentWord = "bken", prevWord = "ha", lastWord = "funciona"),
+        )
+        assertEquals(SuggestionRequest.ForWord("bken", true, "funciona", "ha"), request)
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(corrections = bkenCorrections()),
+        )
+        assertEquals(listOf("bien", "buen"), chips.map { it.text })
+        assertTrue(chips.all { it.kind == SuggestionKind.CORRECTION })
+        assertEquals("bken ", session.boundaryCommit(" "))
     }
 }

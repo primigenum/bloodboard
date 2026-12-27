@@ -46,6 +46,7 @@ class BloodKeyboardView(
     private val typefaces = BloodTypefaces(resources)
 
     private var keyboardTheme: KeyboardTheme = KeyboardTheme.DEFAULT
+    private var borderOverride: String? = null
     private var palette: KeyboardPalette = KeyboardPalettes.forTheme(keyboardTheme)
     private var chipCornerRadius = palette.chipRadiusDp * density
     private var windowCornerRadius = palette.windowRadiusDp * density
@@ -53,6 +54,7 @@ class BloodKeyboardView(
     private var keyShape: KeyShape = KeyShape.DEFAULT
     private var layoutId: String = LayoutRegistry.FALLBACK_ID
     private var languageKeyVisible: Boolean = KeyboardSettings.DEFAULT_LANGUAGE_KEY
+    private var currencyKey: Currency = KeyboardSettings.DEFAULT_CURRENCY
 
     private val strokeWidth = 1f * density
     private val letterTextSize = 21f * density
@@ -79,12 +81,13 @@ class BloodKeyboardView(
     private var keysSymbolsPage: Int = -1
     private var keysLayout: String = ""
     private var keysShowLanguageKey: Boolean = true
+    private var keysCurrency: Currency = KeyboardSettings.DEFAULT_CURRENCY
     private var keysWidth: Int = -1
     private var keysHeight: Int = -1
     private var keysBottomInset: Int = -1
     private var bottomInset: Int = 0
 
-    private var suggestions: List<SuggestionChip> = emptyList()
+    private var suggestions: List<SuggestionChip?> = List(SuggestionStrip.SLOT_COUNT) { null }
     private var hasDictionary: Boolean = false
     private val activePointers = ActivePointers()
 
@@ -178,17 +181,22 @@ class BloodKeyboardView(
     /** Applies persisted theme and suggestion visibility without rebuilding the view. */
     fun setSettings(settings: KeyboardSettings) {
         var changed = false
-        if (keyboardTheme != settings.theme) {
+        val nextBorderOverride = BorderColorUi.overrideHex(settings, settings.theme)
+        val themeChanged = keyboardTheme != settings.theme
+        if (themeChanged || borderOverride != nextBorderOverride) {
             keyboardTheme = settings.theme
-            palette = KeyboardPalettes.forTheme(settings.theme)
+            borderOverride = nextBorderOverride
+            palette = KeyboardPalettes.forSettings(settings.theme, nextBorderOverride)
             chipCornerRadius = palette.chipRadiusDp * density
             windowCornerRadius = palette.windowRadiusDp * density
-            cancelPressReveal()
-            val nextMetrics = if (settings.theme == KeyboardTheme.BLOOD) bloodMetrics else classicMetrics
-            if (nextMetrics != metrics) {
-                metrics = nextMetrics
-                clearKeysCache()
-                requestLayout()
+            if (themeChanged) {
+                cancelPressReveal()
+                val nextMetrics = if (settings.theme == KeyboardTheme.BLOOD) bloodMetrics else classicMetrics
+                if (nextMetrics != metrics) {
+                    metrics = nextMetrics
+                    clearKeysCache()
+                    requestLayout()
+                }
             }
             changed = true
         }
@@ -209,6 +217,14 @@ class BloodKeyboardView(
         }
         if (languageKeyVisible != settings.languageKey) {
             languageKeyVisible = settings.languageKey
+            clearKeysCache()
+            keysBottomInset = -1
+            clearGesture()
+            requestLayout()
+            changed = true
+        }
+        if (currencyKey != settings.currency) {
+            currencyKey = settings.currency
             clearKeysCache()
             keysBottomInset = -1
             clearGesture()
@@ -251,11 +267,16 @@ class BloodKeyboardView(
     }
 
     /**
-     * Chips are supplied by the service on the main thread; empty hides the chips but the
+     * Fixed three-slot chips supplied by the service on the main thread; missing or extra
+     * entries are normalized away, and disabling suggestions clears every slot while the
      * strip area stays reserved so the keyboard height and key positions never change.
      */
-    fun setSuggestions(chips: List<SuggestionChip>) {
-        val next = if (suggestionsEnabled) chips else emptyList()
+    fun setSuggestions(chips: List<SuggestionChip?>) {
+        val next = if (suggestionsEnabled) {
+            List(SuggestionStrip.SLOT_COUNT) { chips.getOrNull(it) }
+        } else {
+            List(SuggestionStrip.SLOT_COUNT) { null }
+        }
         if (next == suggestions) return
         suggestions = next
         val strip = activePointers.firstOfKind(PointerKind.STRIP)
@@ -305,6 +326,7 @@ class BloodKeyboardView(
         keysSymbolsPage = -1
         keysLayout = ""
         keysShowLanguageKey = languageKeyVisible
+        keysCurrency = currencyKey
         keysWidth = -1
         keysHeight = -1
     }
@@ -318,7 +340,7 @@ class BloodKeyboardView(
         }
         if (keysWidth == w && keysHeight == h && keysLayer == controller.layer &&
             keysSymbolsPage == controller.symbolsPage && keysLayout == layoutId &&
-            keysShowLanguageKey == languageKeyVisible &&
+            keysShowLanguageKey == languageKeyVisible && keysCurrency == currencyKey &&
             keysBottomInset == bottomInset && keys.isNotEmpty()
         ) {
             return
@@ -332,11 +354,13 @@ class BloodKeyboardView(
             symbolsPage = controller.symbolsPage,
             layoutId = layoutId,
             showLanguageKey = languageKeyVisible,
+            currency = currencyKey,
         )
         keysLayer = controller.layer
         keysSymbolsPage = controller.symbolsPage
         keysLayout = layoutId
         keysShowLanguageKey = languageKeyVisible
+        keysCurrency = currencyKey
         keysWidth = w
         keysHeight = h
         keysBottomInset = bottomInset
@@ -411,8 +435,9 @@ class BloodKeyboardView(
         SuggestionStrip.geometry(width.toFloat(), stripHeight)
 
     private fun suggestionIndexAt(x: Float, y: Float): Int? {
-        if (!suggestionsEnabled || suggestions.isEmpty() || width <= 0) return null
-        return SuggestionStrip.chipIndexAt(stripGeometry(), suggestions.size, x, y)
+        if (!suggestionsEnabled || width <= 0) return null
+        val slot = SuggestionStrip.slotIndexAt(stripGeometry(), x, y) ?: return null
+        return slot.takeIf { suggestions.getOrNull(slot) != null }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -463,6 +488,7 @@ class BloodKeyboardView(
         if (y < stripHeight) {
             val hit = suggestionIndexAt(x, y) ?: return
             if (activePointers.hasKind(PointerKind.STRIP)) return
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             val gesture = PointerGesture(pointerId, PointerKind.STRIP, downX = x, downY = y)
             gesture.stripIndex = hit
             activePointers.add(gesture)
@@ -471,8 +497,17 @@ class BloodKeyboardView(
             return
         }
         ensureKeys()
-        val hit = KeyboardLayout.hitTest(keys, x, y) ?: return
+        val keyArea = KeyRect(
+            left = 0f,
+            top = stripHeight,
+            right = width.toFloat(),
+            bottom = height.toFloat() - bottomInset,
+        )
+        val hit = KeyboardLayout.touchHitTest(keys, x, y, keyArea) ?: return
         activePointers.get(pointerId)?.let { removePointer(it) }
+        // One tap tick per accepted pointer down (keys, DELETE and chips); long-press
+        // timers keep their own LONG_PRESS feedback.
+        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         val kind =
             if (hit.key.id == KeyboardController.KEY_SPACE) PointerKind.SPACE else PointerKind.KEY
         val gesture = PointerGesture(pointerId, kind, hit, x, y)
@@ -680,18 +715,23 @@ class BloodKeyboardView(
         fillPaint.color = palette.stripBorder
         canvas.drawRect(rect, fillPaint)
         if (w <= 0f) return
+        var occupied = 0
+        for (chip in suggestions) if (chip != null) occupied++
         val content = if (suggestionsEnabled) {
-            SuggestionStrip.content(suggestions.size, hasDictionary)
+            SuggestionStrip.content(occupied, hasDictionary)
         } else {
             SuggestionStripContent.EMPTY
         }
         when (content) {
             SuggestionStripContent.CHIPS -> {
-                val count = suggestions.size
-                val cellWidth = w / count
+                val cellWidth = w / SuggestionStrip.SLOT_COUNT
                 var index = 0
-                while (index < count) {
-                    val chip = suggestions[index]
+                while (index < SuggestionStrip.SLOT_COUNT) {
+                    val chip = suggestions.getOrNull(index)
+                    if (chip == null) {
+                        index++
+                        continue
+                    }
                     val cellLeft = index * cellWidth
                     val cellRight = cellLeft + cellWidth
                     val innerLeft = cellLeft + strokeWidth
@@ -720,7 +760,7 @@ class BloodKeyboardView(
                             fillPaint.color = palette.stripCorrectionFill
                             canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
                         }
-                        index > 0 -> {
+                        index > 0 && suggestions.getOrNull(index - 1) != null -> {
                             rect.set(
                                 cellLeft,
                                 7f * density,
@@ -738,7 +778,7 @@ class BloodKeyboardView(
                     }
                     drawCenteredTextBounds(
                         canvas,
-                        chip.text,
+                        SuggestionPolicy.chipLabel(chip),
                         innerLeft,
                         innerTop,
                         innerRight - innerLeft,
@@ -768,6 +808,7 @@ class BloodKeyboardView(
     private fun drawKey(canvas: Canvas, positioned: PositionedKey) {
         val key = positioned.key
         val r = positioned.rect
+        val isCurrency = key.id == KeyboardLayout.CURRENCY_KEY_ID
         var fill = palette.keyFill
         var border = palette.keyBorder
         var textColor = palette.keyText
@@ -809,14 +850,25 @@ class BloodKeyboardView(
                 textColor = palette.spaceText
             }
         }
+        if (isCurrency) {
+            // Gold coin styling in both themes so the currency key reads apart from symbols.
+            fill = palette.currencyFill
+            border = palette.currencyBorder
+            textColor = palette.currencyText
+        }
 
         val pressedKey = activePointers.isKeyPressed(key.id)
         val bloodKeys = keyboardTheme == KeyboardTheme.BLOOD
-        if (pressedKey && !bloodKeys) {
+        if (pressedKey && !bloodKeys && !isCurrency) {
             // Classic keys keep the instant pressed look.
             fill = palette.pressedFill
             border = palette.pressedBorder
             palette.pressedText?.let { textColor = it }
+        }
+        if (pressedKey && isCurrency) {
+            fill = palette.currencyPressedFill
+            border = palette.currencyPressedBorder
+            textColor = palette.currencyText
         }
 
         if (pressedKey && pressScale < 0.999f) {
@@ -833,7 +885,8 @@ class BloodKeyboardView(
         }
 
         var hintColor = palette.hintText
-        if (pressedKey && !bloodKeys) hintColor = palette.pressedText ?: palette.hintText
+        if (pressedKey && !bloodKeys && !isCurrency) hintColor = palette.pressedText ?: palette.hintText
+        if (isCurrency) hintColor = palette.currencyText
         val activeShape = KeyShape.forTheme(keyboardTheme, keyShape)
         // Local coordinates let the fixed gradient span this key's own height and keep
         // every shape path origin-based for both themes.
@@ -842,16 +895,20 @@ class BloodKeyboardView(
         val keySave = canvas.save()
         canvas.translate(rect.left, rect.top)
         if (bloodKeys) {
-            if (key.action == KeyAction.TEXT) {
+            if (key.action == KeyAction.TEXT && !isCurrency) {
                 canvas.drawPath(keyPath, bloodKeyFillPaint)
             } else {
                 fillPaint.color = fill
                 canvas.drawPath(keyPath, fillPaint)
             }
             var borderColor = border
-            if (pressedKey) {
+            if (pressedKey && !isCurrency) {
                 val progress = pressRevealProgress
-                borderColor = BloodTheme.lerpColor(BloodTheme.ACCENT, BloodTheme.ACCENT_PRESSED, progress)
+                borderColor = BloodTheme.lerpColor(
+                    palette.pressRevealStart,
+                    palette.pressRevealEnd,
+                    progress,
+                )
                 if (progress > 0f) {
                     val cx = rect.width() / 2f
                     val cy = rect.height() / 2f
@@ -862,8 +919,8 @@ class BloodKeyboardView(
                     val maxDistance = sqrt(farX * farX + farY * farY)
                     val radius = maxDistance * progress
                     fillPaint.color = BloodTheme.lerpColor(
-                        BloodTheme.ACCENT,
-                        BloodTheme.ACCENT_PRESSED,
+                        palette.pressRevealStart,
+                        palette.pressRevealEnd,
                         progress,
                     )
                     val revealSave = canvas.save()
@@ -913,7 +970,11 @@ class BloodKeyboardView(
             }
         }
         val hint = controller.alternativeHint(key)
-        if (hint != null) {
+        // The currency key's first alternative equals its label, so the corner hint would
+        // only duplicate the symbol; long-press still opens the popup.
+        val showHint = hint != null &&
+            !(key.id == KeyboardLayout.CURRENCY_KEY_ID && hint == label)
+        if (hint != null && showHint) {
             hintPaint.color = hintColor
             if (activeShape == KeyShape.ROUND) {
                 // Rounded keycaps are capsules/circles: keep the hint inside the top cap.

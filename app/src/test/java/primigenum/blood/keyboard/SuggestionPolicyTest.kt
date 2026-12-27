@@ -107,11 +107,11 @@ class SuggestionPolicyTest {
                 .noPersonalizedLearning,
         )
         assertFalse(EditorFlags.from(0, flagNoSuggestions).noPersonalizedLearning)
-        // A normal text field still plans suggestions and autocorrection.
+        // A normal text field still plans suggestions and corrections.
         val normal = EditorFlags.from(0, classText)
         assertEquals(
             SuggestionRequest.ForWord("perrro", true),
-            SuggestionPolicy.plan(TextContext("perrro", "", ""), normal, true, false),
+            SuggestionPolicy.plan(TextContext("perrro", "", ""), normal),
         )
     }
 
@@ -123,8 +123,6 @@ class SuggestionPolicyTest {
             SuggestionPolicy.plan(
                 TextContext("perrro", "", ""),
                 flags,
-                autocorrectEnabled = true,
-                autocorrectSuppressed = false,
             ),
         )
         assertEquals(
@@ -132,8 +130,6 @@ class SuggestionPolicyTest {
             SuggestionPolicy.plan(
                 TextContext("", "son", "recomendaciones"),
                 flags,
-                autocorrectEnabled = true,
-                autocorrectSuppressed = false,
             ),
         )
         assertFalse(
@@ -150,10 +146,10 @@ class SuggestionPolicyTest {
 
     @Test
     fun noPersonalizedLearningFlagKeepsStaticSuggestionsDecisionPure() {
+        // Three-scalar words request corrections; noPersonalizedLearning only drops ADD.
         val flags = EditorFlags(noPersonalizedLearning = true)
-        val plan = SuggestionPolicy.plan(TextContext("hol", "", ""), flags, true, false)
+        val plan = SuggestionPolicy.plan(TextContext("hol", "", ""), flags)
         assertEquals(SuggestionRequest.ForWord("hol", true), plan)
-        // The flag is carried by the session policy, and resetField keeps no history.
         val session = WordSession()
         session.resetField(flags)
         session.appendLetter("h")
@@ -171,27 +167,19 @@ class SuggestionPolicyTest {
         val flags = EditorFlags()
         assertEquals(
             SuggestionRequest.ForWord("perrro", true),
-            SuggestionPolicy.plan(TextContext("perrro", "", ""), flags, true, false),
+            SuggestionPolicy.plan(TextContext("perrro", "", ""), flags),
         )
         assertEquals(
-            SuggestionRequest.ForWord("ho", false),
-            SuggestionPolicy.plan(TextContext("ho", "", ""), flags, true, false),
-        )
-        assertEquals(
-            SuggestionRequest.ForWord("perrro", false),
-            SuggestionPolicy.plan(TextContext("perrro", "", ""), flags, true, true),
-        )
-        assertEquals(
-            SuggestionRequest.ForWord("perrro", false),
-            SuggestionPolicy.plan(TextContext("perrro", "", ""), flags, false, false),
+            SuggestionRequest.ForWord("ho", true),
+            SuggestionPolicy.plan(TextContext("ho", "", ""), flags),
         )
         assertEquals(
             SuggestionRequest.ForNextWord("son", "recomendaciones"),
-            SuggestionPolicy.plan(TextContext("", "son", "recomendaciones"), flags, true, false),
+            SuggestionPolicy.plan(TextContext("", "son", "recomendaciones"), flags),
         )
         assertEquals(
             SuggestionRequest.None,
-            SuggestionPolicy.plan(TextContext("", "", ""), flags, true, false),
+            SuggestionPolicy.plan(TextContext("", "", ""), flags),
         )
     }
 
@@ -199,11 +187,33 @@ class SuggestionPolicyTest {
     fun planPassesPreviousCommittedWordForContext() {
         assertEquals(
             SuggestionRequest.ForWord("vion", true, "un"),
-            SuggestionPolicy.plan(TextContext("vion", "", "un"), EditorFlags(), true, false),
+            SuggestionPolicy.plan(TextContext("vion", "", "un"), EditorFlags()),
         )
         assertEquals(
             SuggestionRequest.ForWord("vion", true, ""),
-            SuggestionPolicy.plan(TextContext("vion", "", ""), EditorFlags(), true, false),
+            SuggestionPolicy.plan(TextContext("vion", "", ""), EditorFlags()),
+        )
+    }
+
+    @Test
+    fun planPassesBothPreviousWordsForContextualRequests() {
+        val context = TextContextParser.parse("hola que t")
+        assertEquals("t", context.currentWord)
+        assertEquals("que", context.lastWord)
+        assertEquals("hola", context.prevWord)
+        assertEquals(
+            SuggestionRequest.ForWord("t", false, "que", "hola"),
+            SuggestionPolicy.plan(context, EditorFlags()),
+        )
+        // lastWord is the immediately previous word (prev1) and prevWord is two words back (prev2).
+        assertEquals(
+            SuggestionRequest.ForWord("vion", true, "que", "hola"),
+            SuggestionPolicy.plan(TextContext("vion", "hola", "que"), EditorFlags()),
+        )
+        // Existing two-argument expectations still mean an empty prev2.
+        assertEquals(
+            SuggestionRequest.ForWord("vion", true, "un", ""),
+            SuggestionRequest.ForWord("vion", true, "un"),
         )
     }
 
@@ -265,6 +275,7 @@ class SuggestionPolicyTest {
         val splitOnly = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("holamundo", true),
             EngineResult(splits = listOf(split("hola mundo", 500))),
+            EditorFlags(noPersonalizedLearning = true),
         )
         assertEquals(
             listOf(SuggestionChip("hola mundo", SuggestionKind.SPLIT, 500, false)),
@@ -316,7 +327,7 @@ class SuggestionPolicyTest {
     }
 
     @Test
-    fun buildChipsWithoutAutocorrectDropsCorrectionsAndKeepsSplitsAndPrefixes() {
+    fun buildChipsWithoutRequestedCorrectionsDropsCorrectionsAndKeepsSplitsAndPrefixes() {
         val request = SuggestionRequest.ForWord("vion", false)
         val result = EngineResult(
             corrections = corrections(correction("avión", 100, auto = true)),
@@ -327,6 +338,7 @@ class SuggestionPolicyTest {
             listOf(
                 SuggestionChip("vi on", SuggestionKind.SPLIT, 10, false),
                 SuggestionChip("viento", SuggestionKind.PREFIX, 0, false),
+                SuggestionChip("vion", SuggestionKind.ADD_WORD),
             ),
             SuggestionPolicy.buildChips(request, result),
         )
@@ -572,7 +584,13 @@ class SuggestionPolicyTest {
             SuggestionRequest.ForWord("hol", true),
             EngineResult(prefixes = prefixes("hola"), corrections = corrections(correction("hoy"))),
         )
-        assertEquals(listOf(SuggestionChip("hola", SuggestionKind.PREFIX)), hol)
+        assertEquals(
+            listOf(
+                SuggestionChip("hola", SuggestionKind.PREFIX),
+                SuggestionChip("hol", SuggestionKind.ADD_WORD),
+            ),
+            hol,
+        )
 
         val est = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("est", true),
@@ -588,14 +606,26 @@ class SuggestionPolicyTest {
             SuggestionRequest.ForWord("rar", true),
             EngineResult(prefixes = prefixes("raras"), corrections = corrections(correction("dar"))),
         )
-        assertEquals(listOf(SuggestionChip("raras", SuggestionKind.PREFIX)), rar)
+        assertEquals(
+            listOf(
+                SuggestionChip("raras", SuggestionKind.PREFIX),
+                SuggestionChip("rar", SuggestionKind.ADD_WORD),
+            ),
+            rar,
+        )
 
         // A correction that is also the prefix completion stays a correction chip.
         val exact = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("hol", true),
             EngineResult(prefixes = prefixes("hola"), corrections = corrections(correction("hola"))),
         )
-        assertEquals(listOf(SuggestionChip("hola", SuggestionKind.CORRECTION)), exact)
+        assertEquals(
+            listOf(
+                SuggestionChip("hola", SuggestionKind.CORRECTION),
+                SuggestionChip("hol", SuggestionKind.ADD_WORD),
+            ),
+            exact,
+        )
 
         val completion = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("transcripcione", true),
@@ -605,16 +635,25 @@ class SuggestionPolicyTest {
             ),
         )
         assertEquals(
-            listOf(SuggestionChip("transcripciones", SuggestionKind.CORRECTION)),
+            listOf(
+                SuggestionChip("transcripciones", SuggestionKind.CORRECTION),
+                SuggestionChip("transcripcione", SuggestionKind.ADD_WORD),
+            ),
             completion,
         )
 
-        // Real typos keep the red correction chip.
+        // Real typos keep the red correction chip and still offer adding the unknown word.
         val typo = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("perrro", true),
             EngineResult(prefixes = prefixes("perro"), corrections = corrections(correction("perro"))),
         )
-        assertEquals(SuggestionChip("perro", SuggestionKind.CORRECTION), typo.first())
+        assertEquals(
+            listOf(
+                SuggestionChip("perro", SuggestionKind.CORRECTION),
+                SuggestionChip("perrro", SuggestionKind.ADD_WORD),
+            ),
+            typo,
+        )
     }
 
     @Test
@@ -627,7 +666,7 @@ class SuggestionPolicyTest {
             Triple("rap", listOf("rápido", "rápida", "rápidamente", "rapidez"), listOf("rápido", "rápida", "rápidamente")),
         )
         for ((word, prefixTexts, expected) in cases) {
-            val request = SuggestionRequest.ForWord(word, word.length >= SuggestionPolicy.MIN_AUTOCORRECT_LENGTH)
+            val request = SuggestionPolicy.plan(TextContext(word, "", ""), EditorFlags()) as SuggestionRequest.ForWord
             val chips = SuggestionPolicy.buildChips(
                 request,
                 EngineResult(prefixes = prefixes(*prefixTexts.toTypedArray())),
@@ -642,5 +681,1134 @@ class SuggestionPolicyTest {
             EngineResult(prefixes = prefixes("van", "van", "vano", "vanidad", "vanidoso")),
         )
         assertEquals(listOf("van", "vano", "vanidad"), duplicates.map { it.text })
+    }
+
+    @Test
+    fun textContextSentenceTerminatorsClearPreviousWords() {
+        val empty = TextContext("", "", "")
+        for (text in listOf(
+            "Hola. ",
+            "Hola! ",
+            "Hola? ",
+            "Que tal? ",
+            "Hola mundo. ",
+            "Hola... ",
+            "Hola!? ",
+            "Hola\u2026 ",
+            "Hola.\" ",
+            "«Hola.» ",
+            "¿Que tal? ",
+            "¡Hola! ",
+            "Hola\n",
+            "Hola\r\n",
+        )) {
+            assertEquals("terminador en [$text]", empty, TextContextParser.parse(text))
+        }
+        val nextWord = TextContextParser.parse("Hola. Ho")
+        assertEquals(TextContext(currentWord = "Ho", prevWord = "", lastWord = ""), nextWord)
+        val afterNewline = TextContextParser.parse("Hola\nmundo ")
+        assertEquals(TextContext("", "", "mundo"), afterNewline)
+
+        assertEquals(TextContext("", "", "Hola"), TextContextParser.parse("Hola, "))
+        assertEquals(TextContext("", "", "Hola"), TextContextParser.parse("Hola: "))
+        assertEquals(TextContext("", "", "Hola"), TextContextParser.parse("Hola; "))
+        assertEquals(
+            TextContext("", prevWord = "Hola", lastWord = "mundo"),
+            TextContextParser.parse("Hola mundo "),
+        )
+        assertEquals(
+            TextContext("", prevWord = "Hola", lastWord = "mundo"),
+            TextContextParser.parse("Hola, mundo "),
+        )
+    }
+
+    @Test
+    fun planRequestsCorrectionsFromTwoScalarsWhileAutocorrectKeepsFour() {
+        val flags = EditorFlags()
+        // Corrections are requested from two scalars; automatic replacement still needs four.
+        assertEquals(
+            SuggestionRequest.ForWord("h", false),
+            SuggestionPolicy.plan(TextContext("h", "", ""), flags),
+        )
+        for (word in listOf("ho", "hol", "hola")) {
+            assertEquals(
+                SuggestionRequest.ForWord(word, true),
+                SuggestionPolicy.plan(TextContext(word, "", ""), flags),
+            )
+        }
+        assertFalse(
+            SuggestionPolicy.shouldApplyCorrection("ho", "hola", true, true, false, flags),
+        )
+        assertFalse(
+            SuggestionPolicy.shouldApplyCorrection("hol", "hola", true, true, false, flags),
+        )
+        assertTrue(
+            SuggestionPolicy.shouldApplyCorrection("hola", "holas", true, true, false, flags),
+        )
+        assertEquals(2, SuggestionPolicy.MIN_CORRECTION_SCALARS)
+        assertEquals(4, SuggestionPolicy.MIN_AUTOCORRECT_LENGTH)
+    }
+
+    @Test
+    fun buildChipsReservesSlotForVisibleSplit() {
+        val request = SuggestionRequest.ForWord("buenosdias", true)
+        val correctionItems = corrections(
+            correction("buenos días", 900, auto = true),
+            correction("buenos dias", 800),
+            correction("buenas dias", 700),
+        )
+
+        // Splits that duplicate an earlier C text add no visible S; the slot falls to C3.
+        val normal = SuggestionPolicy.buildChips(
+            request,
+            EngineResult(
+                corrections = correctionItems,
+                splits = listOf(split("buenos dias", 600), split("buenos dias", 500)),
+                prefixes = prefixes("buenos", "buenas"),
+            ),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("buenos días", SuggestionKind.CORRECTION, 900, true),
+                SuggestionChip("buenos dias", SuggestionKind.CORRECTION, 800, false),
+                SuggestionChip("buenas dias", SuggestionKind.CORRECTION, 700, false),
+            ),
+            normal,
+        )
+
+        val visibleSplit = SuggestionPolicy.buildChips(
+            request,
+            EngineResult(
+                corrections = correctionItems,
+                splits = listOf(split("buenos diaz", 600)),
+                prefixes = prefixes("buenos", "buenas"),
+            ),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("buenos días", SuggestionKind.CORRECTION, 900, true),
+                SuggestionChip("buenos dias", SuggestionKind.CORRECTION, 800, false),
+                SuggestionChip("buenos diaz", SuggestionKind.SPLIT, 600, false),
+            ),
+            visibleSplit,
+        )
+        assertFalse(visibleSplit[2].auto)
+
+        // comovamos-style with 3 C and a distinct S shows S in top 3.
+        val comovamos = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("comovamos", true),
+            EngineResult(
+                corrections = corrections(
+                    correction("como vamos", 900, auto = true),
+                    correction("como vemos", 800),
+                    correction("combo vamos", 700),
+                ),
+                splits = listOf(split("como va mos", 600)),
+            ),
+            EditorFlags(noPersonalizedLearning = true),
+        )
+        assertEquals(3, comovamos.size)
+        assertEquals(
+            listOf(
+                SuggestionChip("como vamos", SuggestionKind.CORRECTION, 900, true),
+                SuggestionChip("como vemos", SuggestionKind.CORRECTION, 800, false),
+                SuggestionChip("como va mos", SuggestionKind.SPLIT, 600, false),
+            ),
+            comovamos,
+        )
+        assertFalse(comovamos[2].auto)
+
+        // Wire split auto=true never becomes auto on the chip; S is never auto.
+        val autoSplit = SuggestionPolicy.buildChips(
+            request,
+            EngineResult(
+                splits = listOf(split("buenos dias", 600, auto = true)),
+            ),
+            EditorFlags(noPersonalizedLearning = true),
+        )
+        assertEquals(listOf(SuggestionChip("buenos dias", SuggestionKind.SPLIT, 600, false)), autoSplit)
+    }
+
+    @Test
+    fun buildChipsSplitReservationCombinations() {
+        val request = SuggestionRequest.ForWord("buenosdias", true)
+        val c1 = correction("buen dia", 900)
+        val c2 = correction("buen diaz", 800)
+        val c3 = correction("buena dia", 700)
+        val s1 = split("buenos dias", 600)
+        val s2 = split("bueno dias", 500)
+        val p1 = SuggestExItem(SuggestionKind.PREFIX, "buenos")
+        val p2 = SuggestExItem(SuggestionKind.PREFIX, "buenas")
+
+        fun chips(
+            corrections: List<SuggestExItem>,
+            splits: List<SuggestExItem>,
+            prefixes: List<SuggestExItem>,
+        ) = SuggestionPolicy.buildChips(
+            request,
+            EngineResult(corrections = corrections, splits = splits, prefixes = prefixes),
+        )
+
+        // 1 C + S + P -> C, S, P.
+        assertEquals(
+            listOf(
+                SuggestionChip("buen dia", SuggestionKind.CORRECTION, 900, false),
+                SuggestionChip("buenos dias", SuggestionKind.SPLIT, 600, false),
+                SuggestionChip("buenos", SuggestionKind.PREFIX, 0, false),
+            ),
+            chips(listOf(c1), listOf(s1), listOf(p1)),
+        )
+        // 0 C + S -> S first, then remaining split, then prefix.
+        assertEquals(
+            listOf(
+                SuggestionChip("buenos dias", SuggestionKind.SPLIT, 600, false),
+                SuggestionChip("bueno dias", SuggestionKind.SPLIT, 500, false),
+                SuggestionChip("buenos", SuggestionKind.PREFIX, 0, false),
+            ),
+            chips(emptyList(), listOf(s1, s2), listOf(p1, p2)),
+        )
+        // 1 C + 2 S -> C, S, S.
+        assertEquals(
+            listOf(
+                SuggestionChip("buen dia", SuggestionKind.CORRECTION, 900, false),
+                SuggestionChip("buenos dias", SuggestionKind.SPLIT, 600, false),
+                SuggestionChip("bueno dias", SuggestionKind.SPLIT, 500, false),
+            ),
+            chips(listOf(c1), listOf(s1, s2), listOf(p1)),
+        )
+        // 2 C + S -> C, C, S (S reserved, prefix excluded).
+        assertEquals(
+            listOf(
+                SuggestionChip("buen dia", SuggestionKind.CORRECTION, 900, false),
+                SuggestionChip("buen diaz", SuggestionKind.CORRECTION, 800, false),
+                SuggestionChip("buenos dias", SuggestionKind.SPLIT, 600, false),
+            ),
+            chips(listOf(c1, c2), listOf(s1), listOf(p1)),
+        )
+        // No S keeps up to 3 C then P, exactly as before.
+        assertEquals(
+            listOf(
+                SuggestionChip("buen dia", SuggestionKind.CORRECTION, 900, false),
+                SuggestionChip("buen diaz", SuggestionKind.CORRECTION, 800, false),
+                SuggestionChip("buena dia", SuggestionKind.CORRECTION, 700, false),
+            ),
+            chips(listOf(c1, c2, c3), emptyList(), listOf(p1)),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("buen dia", SuggestionKind.CORRECTION, 900, false),
+                SuggestionChip("buenos", SuggestionKind.PREFIX, 0, false),
+                SuggestionChip("buenas", SuggestionKind.PREFIX, 0, false),
+            ),
+            chips(listOf(c1), emptyList(), listOf(p1, p2)),
+        )
+        // Split text equal to a C is deduplicated; no extra S appears and ADD fills the free slot.
+        assertEquals(
+            listOf(
+                SuggestionChip("buen dia", SuggestionKind.CORRECTION, 900, false),
+                SuggestionChip("buenos", SuggestionKind.PREFIX, 0, false),
+                SuggestionChip("buenosdias", SuggestionKind.ADD_WORD),
+            ),
+            chips(listOf(c1), listOf(split("buen dia", 600)), listOf(p1)),
+        )
+    }
+
+    @Test
+    fun chipCommitReplacesCommittedWordOnlyAtWordEnd() {
+        val correction = SuggestionChip("avión", SuggestionKind.CORRECTION, 950, true)
+        val splitChip = SuggestionChip("hola mundo", SuggestionKind.SPLIT, 500)
+        val prefixChip = SuggestionChip("avión", SuggestionKind.PREFIX)
+        val nextChip = SuggestionChip("vamos", SuggestionKind.NEXT_WORD)
+
+        assertEquals(
+            ChipTapDecision.Replace(4, "avión "),
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("vion", true, "un"),
+                correction,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Replace(7, "canción "),
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("cancion", true),
+                SuggestionChip("canción", SuggestionKind.CORRECTION),
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Replace(9, "hola mundo "),
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("holamundo", true),
+                splitChip,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+            ),
+        )
+        // Active composition, selection and non-word chips keep the previous insert path.
+        assertEquals(
+            ChipTapDecision.Insert,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("vion", true),
+                correction,
+                compositionActive = true,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+            ),
+        )
+        // A stale correction chip tapped while text is selected must not mutate text.
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("vion", true),
+                correction,
+                compositionActive = false,
+                hasSelection = true,
+                cursorAtWordEnd = true,
+            ),
+        )
+        // A PREFIX chip over a committed word goes through the validated replace path.
+        assertEquals(
+            ChipTapDecision.Replace(5, "deberías "),
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("deber", true),
+                SuggestionChip("deberías", SuggestionKind.PREFIX),
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ),
+        )
+        // A prefix chip that does not extend the parsed word is ignored, never inserted.
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("vion", true),
+                prefixChip,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Insert,
+            ChipCommit.decide(
+                SuggestionRequest.ForNextWord("", "vion"),
+                nextChip,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Insert,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("", true),
+                correction,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+            ),
+        )
+        // Mid-word cursor never deletes/inserts over the following letters.
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("vi", true),
+                correction,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = false,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("holamundo", true),
+                splitChip,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = false,
+            ),
+        )
+    }
+
+    @Test
+    fun prefixChipWithoutCompositionReplacesOnlyWhenItExtendsTheWord() {
+        val word = SuggestionRequest.ForWord("deber", true)
+        val chip = SuggestionChip("deberías", SuggestionKind.PREFIX)
+        assertEquals(
+            ChipTapDecision.Replace(5, "deberías "),
+            ChipCommit.decide(
+                word,
+                chip,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ),
+        )
+        // Case-insensitive extension and no trailing space before a separator.
+        assertEquals(
+            ChipTapDecision.Replace(5, "deberías"),
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("Deber", true),
+                chip,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+                textAfterCursor = ",",
+            ),
+        )
+        // A chip that does not extend the confirmed word is never inserted.
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                word,
+                SuggestionChip("cosas", SuggestionKind.PREFIX),
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                word,
+                SuggestionChip("deber", SuggestionKind.PREFIX),
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ),
+        )
+        // Unverified previous text, mid-word, missing word end, empty word, non-ForWord
+        // requests and words longer than the limit are ignored without editing.
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                word,
+                chip,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = false,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                word,
+                chip,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = false,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                word,
+                chip,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                midWord = true,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("", true),
+                chip,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.ForNextWord("", "deber"),
+                chip,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+            ),
+        )
+        val longWord = "a".repeat(33)
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord(longWord, true),
+                SuggestionChip(longWord + "b", SuggestionKind.PREFIX),
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ),
+        )
+        // With an active composition the existing insert path is kept.
+        assertEquals(
+            ChipTapDecision.Insert,
+            ChipCommit.decide(
+                word,
+                chip,
+                compositionActive = true,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ),
+        )
+    }
+
+    @Test
+    fun prefixLimitCountsCodePointsWithSurrogatePairs() {
+        val word = "a".repeat(31) + "\uD83D\uDE00"
+        assertEquals(32, word.codePointCount(0, word.length))
+        assertEquals(
+            ChipTapDecision.Replace(word.length, word + "b "),
+            ChipCommit.decide(
+                SuggestionRequest.ForWord(word, true),
+                SuggestionChip(word + "b", SuggestionKind.PREFIX),
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ),
+        )
+        val longWord = "a".repeat(32) + "\uD83D\uDE00"
+        assertEquals(33, longWord.codePointCount(0, longWord.length))
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord(longWord, true),
+                SuggestionChip(longWord + "b", SuggestionKind.PREFIX),
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ),
+        )
+    }
+
+    @Test
+    fun cursorAtWordEndRequiresKnownNonWordSuffix() {
+        assertFalse(ChipCommit.isCursorAtWordEnd(null))
+        assertTrue(ChipCommit.isCursorAtWordEnd(""))
+        assertTrue(ChipCommit.isCursorAtWordEnd(" "))
+        assertTrue(ChipCommit.isCursorAtWordEnd("."))
+        assertFalse(ChipCommit.isCursorAtWordEnd("o"))
+        assertFalse(ChipCommit.isCursorAtWordEnd("on"))
+        val rules = PackRules.parse("""{"word_chars":"ab'"}""")
+        assertTrue(ChipCommit.isCursorAtWordEnd("c", rules))
+        assertFalse(ChipCommit.isCursorAtWordEnd("'", rules))
+    }
+
+    @Test
+    fun requestDeduperOnlySkipsIdenticalCurrentRequestForSameEngine() {
+        val context = TextContext("hola", "", "")
+        val request = SuggestionRequest.ForWord("hola", true)
+        assertTrue(
+            RequestDeduper.isDuplicate(request, request, context, context, sameEngine = true),
+        )
+        assertFalse(
+            RequestDeduper.isDuplicate(
+                request, request, context, context.copy(prevWord = "otro"), sameEngine = true,
+            ),
+        )
+        assertFalse(
+            RequestDeduper.isDuplicate(request, request, context, null, sameEngine = true),
+        )
+        assertFalse(
+            RequestDeduper.isDuplicate(request, request, context, context, sameEngine = false),
+        )
+        assertFalse(
+            RequestDeduper.isDuplicate(request, SuggestionRequest.None, context, context, true),
+        )
+        assertFalse(
+            RequestDeduper.isDuplicate(SuggestionRequest.None, SuggestionRequest.None, context, context, true),
+        )
+    }
+
+    @Test
+    fun requestDeduperDistinguishesPrev2Context() {
+        val context = TextContext("vion", "hola", "que")
+        val request = SuggestionRequest.ForWord("vion", true, "que", "hola")
+        assertTrue(
+            RequestDeduper.isDuplicate(request, request, context, context, sameEngine = true),
+        )
+        // A context with a different prev2 is not a duplicate request.
+        assertFalse(
+            RequestDeduper.isDuplicate(
+                request,
+                request,
+                context.copy(prevWord = "otra"),
+                context,
+                sameEngine = true,
+            ),
+        )
+        assertFalse(
+            RequestDeduper.isDuplicate(
+                SuggestionRequest.ForWord("vion", true, "que", "otra"),
+                request,
+                context.copy(prevWord = "otra"),
+                context,
+                sameEngine = true,
+            ),
+        )
+    }
+
+    @Test
+    fun addWordChipVisibilityMatrix() {
+        val unknown = SuggestionRequest.ForWord("Xkopr", true)
+        assertEquals(
+            listOf(SuggestionChip("Xkopr", SuggestionKind.ADD_WORD)),
+            SuggestionPolicy.buildChips(unknown, EngineResult()),
+        )
+        assertEquals(
+            listOf(SuggestionChip("ab", SuggestionKind.ADD_WORD)),
+            SuggestionPolicy.buildChips(SuggestionRequest.ForWord("ab", false), EngineResult()),
+        )
+        // Each negative condition alone hides the ADD chip.
+        assertTrue(SuggestionPolicy.buildChips(unknown, EngineResult(known = true)).isEmpty())
+        // Prefixes no longer suppress ADD; both coexist while a slot is free.
+        assertEquals(
+            listOf(
+                SuggestionChip("Xkoprx", SuggestionKind.PREFIX),
+                SuggestionChip("Xkopr", SuggestionKind.ADD_WORD),
+            ),
+            SuggestionPolicy.buildChips(unknown, EngineResult(prefixes = prefixes("Xkoprx"))),
+        )
+        assertTrue(
+            SuggestionPolicy.buildChips(SuggestionRequest.ForWord("x", true), EngineResult()).isEmpty(),
+        )
+        assertTrue(
+            SuggestionPolicy.buildChips(
+                SuggestionRequest.ForWord("\uD83D\uDE00", true),
+                EngineResult(),
+            ).isEmpty(),
+        )
+        assertTrue(
+            SuggestionPolicy.buildChips(
+                SuggestionRequest.ForWord("xo pr", true),
+                EngineResult(),
+            ).isEmpty(),
+        )
+        assertTrue(
+            SuggestionPolicy.buildChips(
+                SuggestionRequest.ForWord("a".repeat(33), true),
+                EngineResult(),
+            ).isEmpty(),
+        )
+        assertTrue(
+            SuggestionPolicy.buildChips(unknown, EngineResult(), EditorFlags(noSuggestions = true)).isEmpty(),
+        )
+        assertTrue(
+            SuggestionPolicy.buildChips(
+                unknown,
+                EngineResult(),
+                EditorFlags(noPersonalizedLearning = true),
+            ).isEmpty(),
+        )
+        assertTrue(
+            SuggestionPolicy.buildChips(unknown, EngineResult(), suggestionsEnabled = false).isEmpty(),
+        )
+        // Unavailable engine or missing pack: no ADD, engine chips stay intact.
+        assertTrue(
+            SuggestionPolicy.buildChips(unknown, EngineResult(), allowAddWord = false).isEmpty(),
+        )
+        assertEquals(
+            listOf(SuggestionChip("Xkoprx", SuggestionKind.PREFIX)),
+            SuggestionPolicy.buildChips(
+                unknown,
+                EngineResult(prefixes = prefixes("Xkoprx")),
+                allowAddWord = false,
+            ),
+        )
+        // Next-word and empty requests never carry ADD even with an unknown current word.
+        assertEquals(
+            listOf(SuggestionChip("muy", SuggestionKind.NEXT_WORD)),
+            SuggestionPolicy.buildChips(
+                SuggestionRequest.ForNextWord("xkopr", "hola"),
+                EngineResult(nextWords = listOf("muy")),
+            ),
+        )
+        assertTrue(SuggestionPolicy.buildChips(SuggestionRequest.None, EngineResult()).isEmpty())
+        // The wire never carries ADD_WORD from the engine.
+        assertEquals(
+            emptyList<SuggestExItem>(),
+            WireDecoder.parseSuggestEx("A\tXkopr\t0\t0\n".toByteArray(StandardCharsets.UTF_8)),
+        )
+    }
+
+    @Test
+    fun shortContextualCorrectionPairsWithAddWordChip() {
+        val request = SuggestionRequest.ForWord("tsl", true, "que", "Hola")
+        val correctionResult = EngineResult(
+            corrections = corrections(correction("tal", 900, auto = false)),
+            known = false,
+        )
+        val chips = SuggestionPolicy.buildChips(request, correctionResult)
+        assertEquals(
+            listOf(
+                SuggestionChip("tal", SuggestionKind.CORRECTION, 900, false),
+                SuggestionChip("tsl", SuggestionKind.ADD_WORD),
+            ),
+            chips,
+        )
+        assertEquals(listOf(null, chips[0], chips[1]), SuggestionPolicy.placeInSlots(chips))
+        assertEquals("+ A\u00f1adir \u00abtsl\u00bb", SuggestionPolicy.chipLabel(chips[1]))
+
+        // Known words keep the correction but do not offer adding the word.
+        assertEquals(
+            listOf(SuggestionChip("tal", SuggestionKind.CORRECTION, 900, false)),
+            SuggestionPolicy.buildChips(request, correctionResult.copy(known = true)),
+        )
+        // Three engine chips fill the strip; ADD never displaces them.
+        val threeChips = EngineResult(
+            corrections = corrections(
+                correction("tal", 900),
+                correction("sal", 800),
+                correction("mal", 700),
+            ),
+            known = false,
+        )
+        val full = SuggestionPolicy.buildChips(request, threeChips)
+        assertEquals(listOf("tal", "sal", "mal"), full.map { it.text })
+        assertTrue(full.none { it.kind == SuggestionKind.ADD_WORD })
+        // Without C/S/P an unknown word leaves only ADD.
+        assertEquals(
+            listOf(SuggestionChip("tsl", SuggestionKind.ADD_WORD)),
+            SuggestionPolicy.buildChips(request, EngineResult(known = false)),
+        )
+        // A prefix P does not suppress ADD.
+        assertEquals(
+            listOf(
+                SuggestionChip("tslx", SuggestionKind.PREFIX),
+                SuggestionChip("tsl", SuggestionKind.ADD_WORD),
+            ),
+            SuggestionPolicy.buildChips(
+                request,
+                EngineResult(prefixes = prefixes("tslx"), known = false),
+            ),
+        )
+        // Gating: suggestions off or noSuggestions drop the request; noPersonalizedLearning
+        // keeps static corrections but hides ADD.
+        val context = TextContext("tsl", "Hola", "que")
+        assertEquals(request, SuggestionPolicy.plan(context, EditorFlags()))
+        assertEquals(
+            SuggestionRequest.None,
+            SuggestionPolicy.plan(context, EditorFlags(noSuggestions = true)),
+        )
+        assertEquals(
+            SuggestionRequest.None,
+            SuggestionPolicy.plan(context, EditorFlags(), suggestionsEnabled = false),
+        )
+        assertEquals(
+            listOf(SuggestionChip("tal", SuggestionKind.CORRECTION, 900, false)),
+            SuggestionPolicy.buildChips(
+                request,
+                correctionResult,
+                EditorFlags(noPersonalizedLearning = true),
+            ),
+        )
+    }
+
+    @Test
+    fun addWordChipLabelCommitTextAndTapDecisionAreAddSpecific() {
+        val chip = SuggestionChip("Xkopr", SuggestionKind.ADD_WORD)
+        assertEquals("+ A\u00f1adir \u00abXkopr\u00bb", SuggestionPolicy.chipLabel(chip))
+        assertEquals("+ Añadir «Xkopr»", SuggestionPolicy.chipLabel(chip))
+        assertEquals("Xkopr", SuggestionPolicy.commitTextForChip(chip))
+        assertEquals("hola ", SuggestionPolicy.commitTextForChip(SuggestionChip("hola", SuggestionKind.PREFIX)))
+        assertEquals("canción", SuggestionPolicy.chipLabel(SuggestionChip("canción", SuggestionKind.CORRECTION)))
+        val requests = listOf(
+            SuggestionRequest.ForWord("Xkopr", true),
+            SuggestionRequest.ForNextWord("hola", "mundo"),
+            SuggestionRequest.None,
+        )
+        for (request in requests) {
+            for (compositionActive in listOf(false, true)) {
+                for (selection in listOf(false, true)) {
+                    for (cursorAtWordEnd in listOf(false, true)) {
+                        assertEquals(
+                            "request=$request composition=$compositionActive selection=$selection cursor=$cursorAtWordEnd",
+                            ChipTapDecision.Ignore,
+                            ChipCommit.decide(
+                                request = request,
+                                chip = chip,
+                                compositionActive = compositionActive,
+                                hasSelection = selection,
+                                cursorAtWordEnd = cursorAtWordEnd,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun engineChipsKeepFullLimitAndAddWordFillsOnlyFreeSlots() {
+        val request = SuggestionRequest.ForWord("Xkopr", true)
+        // 3 engine chips: all kept, ADD never displaces any of them.
+        val threeCorrections = EngineResult(
+            corrections = corrections(
+                correction("cor1", 30),
+                correction("cor2", 20),
+                correction("cor3", 10),
+            ),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("cor1", SuggestionKind.CORRECTION, 30, false),
+                SuggestionChip("cor2", SuggestionKind.CORRECTION, 20, false),
+                SuggestionChip("cor3", SuggestionKind.CORRECTION, 10, false),
+            ),
+            SuggestionPolicy.buildChips(request, threeCorrections),
+        )
+
+        // 2 C + S: the split keeps its reserved slot and ADD has no room.
+        val twoCorrectionsPlusSplit = EngineResult(
+            corrections = corrections(correction("cor1", 30), correction("cor2", 20)),
+            splits = listOf(split("xo pr", 10)),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("cor1", SuggestionKind.CORRECTION, 30, false),
+                SuggestionChip("cor2", SuggestionKind.CORRECTION, 20, false),
+                SuggestionChip("xo pr", SuggestionKind.SPLIT, 10, false),
+            ),
+            SuggestionPolicy.buildChips(request, twoCorrectionsPlusSplit),
+        )
+
+        // 1 C + S: two engine chips leave the third slot for ADD.
+        val oneCorrectionPlusSplit = EngineResult(
+            corrections = corrections(correction("cor1", 30)),
+            splits = listOf(split("xo pr", 10)),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("cor1", SuggestionKind.CORRECTION, 30, false),
+                SuggestionChip("xo pr", SuggestionKind.SPLIT, 10, false),
+                SuggestionChip("Xkopr", SuggestionKind.ADD_WORD),
+            ),
+            SuggestionPolicy.buildChips(request, oneCorrectionPlusSplit),
+        )
+
+        // 2 C chips keep both and ADD takes the third slot.
+        assertEquals(
+            listOf(
+                SuggestionChip("cor1", SuggestionKind.CORRECTION, 30, false),
+                SuggestionChip("cor2", SuggestionKind.CORRECTION, 20, false),
+                SuggestionChip("Xkopr", SuggestionKind.ADD_WORD),
+            ),
+            SuggestionPolicy.buildChips(
+                request,
+                EngineResult(corrections = corrections(correction("cor1", 30), correction("cor2", 20))),
+            ),
+        )
+
+        // Split alone plus ADD for the typo: both visible in the three-slot strip.
+        val splitOnly = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("Holanque", true),
+            EngineResult(splits = listOf(split("Hola que", 10))),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("Hola que", SuggestionKind.SPLIT, 10, false),
+                SuggestionChip("Holanque", SuggestionKind.ADD_WORD),
+            ),
+            splitOnly,
+        )
+        assertEquals(
+            listOf(null, splitOnly[0], splitOnly[1]),
+            SuggestionPolicy.placeInSlots(splitOnly),
+        )
+
+        // ADD never duplicates a visible chip that already shows the typed word.
+        assertEquals(
+            listOf(SuggestionChip("holamundo", SuggestionKind.SPLIT, 5, false)),
+            SuggestionPolicy.buildChips(
+                SuggestionRequest.ForWord("holamundo", true),
+                EngineResult(splits = listOf(split("holamundo", 5))),
+            ),
+        )
+
+        // Known words never get ADD and the normal chips keep the full limit and order.
+        assertEquals(
+            listOf("a", "b", "c"),
+            SuggestionPolicy.buildChips(
+                SuggestionRequest.ForWord("holamundo", true),
+                EngineResult(
+                    corrections = corrections(correction("a", 3), correction("b", 2), correction("c", 1)),
+                    known = true,
+                ),
+            ).map { it.text },
+        )
+    }
+
+    @Test
+    fun addWordChipCoexistsWithPrefixesWhileASlotIsFree() {
+        val request = SuggestionRequest.ForWord("Xkopr", true)
+        assertEquals(
+            listOf(
+                SuggestionChip("Xkoprx", SuggestionKind.PREFIX),
+                SuggestionChip("Xkopr", SuggestionKind.ADD_WORD),
+            ),
+            SuggestionPolicy.buildChips(request, EngineResult(prefixes = prefixes("Xkoprx"))),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("Xkoprx", SuggestionKind.PREFIX),
+                SuggestionChip("Xkopry", SuggestionKind.PREFIX),
+                SuggestionChip("Xkopr", SuggestionKind.ADD_WORD),
+            ),
+            SuggestionPolicy.buildChips(request, EngineResult(prefixes = prefixes("Xkoprx", "Xkopry"))),
+        )
+        assertEquals(
+            listOf("p1", "p2", "p3"),
+            SuggestionPolicy.buildChips(
+                request,
+                EngineResult(prefixes = prefixes("p1", "p2", "p3")),
+            ).map { it.text },
+        )
+    }
+
+    @Test
+    fun placeInSlotsPutsMostLikelyCentreAndNewWordsRight() {
+        val n1 = SuggestionChip("next1", SuggestionKind.NEXT_WORD)
+        val n2 = SuggestionChip("next2", SuggestionKind.NEXT_WORD)
+        val n3 = SuggestionChip("next3", SuggestionKind.NEXT_WORD)
+        assertEquals(listOf(n3, n1, n2), SuggestionPolicy.placeInSlots(listOf(n1, n2, n3)))
+
+        val c1 = SuggestionChip("cor1", SuggestionKind.CORRECTION)
+        val c2 = SuggestionChip("cor2", SuggestionKind.CORRECTION)
+        val c3 = SuggestionChip("cor3", SuggestionKind.CORRECTION)
+        assertEquals(listOf(c2, c1, c3), SuggestionPolicy.placeInSlots(listOf(c1, c2, c3)))
+        assertEquals(listOf(c2, c1, null), SuggestionPolicy.placeInSlots(listOf(c1, c2)))
+        assertEquals(listOf(null, n1, n2), SuggestionPolicy.placeInSlots(listOf(n1, n2)))
+    }
+
+    @Test
+    fun placeInSlotsKeepsAddWordAndMixedKindsInTheirSides() {
+        val c1 = SuggestionChip("cor1", SuggestionKind.CORRECTION)
+        val add = SuggestionChip("nueva", SuggestionKind.ADD_WORD)
+        assertEquals(listOf(null, c1, add), SuggestionPolicy.placeInSlots(listOf(c1, add)))
+        assertEquals(listOf(null, add, null), SuggestionPolicy.placeInSlots(listOf(add)))
+        assertEquals(listOf(null, c1, null), SuggestionPolicy.placeInSlots(listOf(c1)))
+
+        val splitChip = SuggestionChip("xo pr", SuggestionKind.SPLIT)
+        val prefix = SuggestionChip("holanda", SuggestionKind.PREFIX)
+        val next = SuggestionChip("hola", SuggestionKind.NEXT_WORD)
+        assertEquals(
+            listOf(splitChip, prefix, next),
+            SuggestionPolicy.placeInSlots(listOf(prefix, splitChip, next)),
+        )
+        // Centre keeps the first chip whatever its kind; ADD prefers the right slot.
+        val addFirst = SuggestionChip("hola", SuggestionKind.ADD_WORD)
+        assertEquals(
+            listOf(c1, addFirst, null),
+            SuggestionPolicy.placeInSlots(listOf(addFirst, c1)),
+        )
+    }
+
+    @Test
+    fun placeInSlotsIgnoresExtrasAndDoesNotMutateInput() {
+        val chips = listOf(
+            SuggestionChip("a", SuggestionKind.CORRECTION),
+            SuggestionChip("b", SuggestionKind.NEXT_WORD),
+            SuggestionChip("c", SuggestionKind.SPLIT),
+            SuggestionChip("d", SuggestionKind.ADD_WORD),
+        )
+        val snapshot = chips.toList()
+        assertEquals(
+            listOf(chips[2], chips[0], chips[1]),
+            SuggestionPolicy.placeInSlots(chips),
+        )
+        assertEquals(snapshot, chips)
+        assertEquals(listOf(null, null, null), SuggestionPolicy.placeInSlots(emptyList()))
+    }
+
+    @Test
+    fun chipCommitRejectsMidWordStaleOverlongAndMismatchedReplacements() {
+        val correction = SuggestionChip("hola2", SuggestionKind.CORRECTION)
+        val prefix = SuggestionChip("holax", SuggestionKind.PREFIX)
+        val next = SuggestionChip("sig", SuggestionKind.NEXT_WORD)
+
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("hola", true),
+                prefix,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = false,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.ForNextWord("", "hola"),
+                next,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = false,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("hola", true),
+                correction,
+                compositionActive = true,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                midWord = true,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.None,
+                correction,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("hola", true),
+                correction,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = false,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Replace(4, "hola2 "),
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("hola", true),
+                correction,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Replace(4, "hola2"),
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("hola", true),
+                correction,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+                textAfterCursor = " ",
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Replace(4, "hola2"),
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("hola", true),
+                correction,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+                textAfterCursor = ",",
+            ),
+        )
+        val longWord = "a".repeat(33)
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord(longWord, true),
+                correction,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ),
+        )
+        assertTrue(ChipCommit.previousWordMatches("hola", "hola"))
+        assertTrue(ChipCommit.previousWordMatches(" hola", "hola"))
+        assertFalse(ChipCommit.previousWordMatches("xhola", "hola"))
+        assertFalse(ChipCommit.previousWordMatches("holo", "hola"))
+        assertFalse(ChipCommit.previousWordMatches(null, "hola"))
+        assertFalse(ChipCommit.previousWordMatches("hola", ""))
+    }
+
+    @Test
+    fun requestDeduperTracksCursorPositionBetweenIdenticalOccurrences() {
+        val context = TextContext("hola", "", "")
+        val request = SuggestionRequest.ForWord("hola", true)
+        assertFalse(
+            RequestDeduper.isDuplicate(
+                request, request, context, context, sameEngine = true,
+                position = 9, lastPosition = 4,
+            ),
+        )
+        assertTrue(
+            RequestDeduper.isDuplicate(
+                request, request, context, context, sameEngine = true,
+                position = 9, lastPosition = 9,
+            ),
+        )
+    }
+
+    @Test
+    fun compositionSyncUsesExpectedCursorAndValidCandidateRegion() {
+        assertTrue(
+            CompositionSync.shouldResetOnSelection(
+                "hola", 9, 9, "hola", expectedCursor = 4,
+            ),
+        )
+        assertFalse(
+            CompositionSync.shouldResetOnSelection(
+                "hola", 4, 4, "hola", expectedCursor = 4,
+            ),
+        )
+        assertTrue(
+            CompositionSync.shouldResetOnSelection(
+                "hola", 4, 4, "hola", 4, 9,
+            ),
+        )
+        assertFalse(
+            CompositionSync.shouldResetOnSelection(
+                "hola", 4, 4, "hola", 0, 4, expectedCursor = 9,
+            ),
+        )
+    }
+
+    @Test
+    fun planRejectsOverflowWordsAndParserDetectsMidWord() {
+        val longWord = "a".repeat(33)
+        val overflow = TextContextParser.parse(longWord)
+        assertTrue(overflow.wordOverflow)
+        assertEquals(TextContextParser.MAX_WORD_CHARS, overflow.currentWord.length)
+        assertEquals(SuggestionRequest.None, SuggestionPolicy.plan(overflow, EditorFlags()))
+        assertFalse(TextContextParser.parse("hola").wordOverflow)
+
+        assertTrue(TextContextParser.isMidWord("la"))
+        assertFalse(TextContextParser.isMidWord(" la"))
+        assertFalse(TextContextParser.isMidWord(""))
+        assertFalse(TextContextParser.isMidWord(null))
+        val rules = PackRules.parse("""{"word_chars":"ab'"}""")
+        assertTrue(TextContextParser.isMidWord("a", rules))
+        assertTrue(TextContextParser.isMidWord("'", rules))
+        assertFalse(TextContextParser.isMidWord("c", rules))
     }
 }

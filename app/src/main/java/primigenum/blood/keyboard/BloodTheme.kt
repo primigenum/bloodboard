@@ -1,5 +1,6 @@
 package primigenum.blood.keyboard
 
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -58,6 +59,13 @@ object BloodTheme {
     val KEY_FILL_TOP = SURFACE_ALT
     val KEY_FILL_MID = 0xFF2A0F13.toInt()
     val KEY_FILL_BASE = 0xFF3A1218.toInt()
+
+    // Gold coin styling for the currency key, kept apart from the blood-red keycaps.
+    val CURRENCY_FILL = 0xFFFFD166.toInt()
+    val CURRENCY_BORDER = 0xFFFFF1C1.toInt()
+    val CURRENCY_TEXT = 0xFF0A0A0A.toInt()
+    val CURRENCY_PRESSED_FILL = 0xFFE0A82E.toInt()
+    val CURRENCY_PRESSED_BORDER = 0xFFFFF1C1.toInt()
 
     // Shape and motion tokens.
     const val RADIUS_KEY_DP = 4
@@ -190,6 +198,11 @@ data class KeyboardPalette(
     val shiftOnFill: Int,
     val shiftOnBorder: Int,
     val shiftOnText: Int,
+    val currencyFill: Int,
+    val currencyBorder: Int,
+    val currencyText: Int,
+    val currencyPressedFill: Int,
+    val currencyPressedBorder: Int,
     val popupBackground: Int,
     val popupBorder: Int,
     val popupText: Int,
@@ -198,7 +211,31 @@ data class KeyboardPalette(
     val keyRadiusDp: Int,
     val chipRadiusDp: Int,
     val windowRadiusDp: Int,
+    // Blood press reveal gradient; defaults match the accent pair used before K23.
+    val pressRevealStart: Int = BloodTheme.ACCENT,
+    val pressRevealEnd: Int = BloodTheme.ACCENT_PRESSED,
 )
+
+/**
+ * Strict `#RRGGBB` helpers shared by settings, palettes and the K23 color wheel.
+ * Only six hex digits after `#` are accepted (no trim, alpha or short forms) and
+ * canonical values are uppercase so storage and comparisons stay stable.
+ */
+object HexColor {
+    private val PATTERN = Regex("#[0-9A-Fa-f]{6}")
+
+    fun normalize(raw: String?): String? {
+        if (raw == null || !PATTERN.matches(raw)) return null
+        return raw.uppercase()
+    }
+
+    fun toArgb(raw: String?): Int? {
+        val normalized = normalize(raw) ?: return null
+        return (0xFF000000L or normalized.substring(1).toLong(16)).toInt()
+    }
+
+    fun format(color: Int): String = String.format(Locale.ROOT, "#%06X", color and 0xFFFFFF)
+}
 
 object KeyboardPalettes {
     val BLOOD = KeyboardPalette(
@@ -235,6 +272,11 @@ object KeyboardPalettes {
         shiftOnFill = BloodTheme.ACCENT_PRESSED,
         shiftOnBorder = BloodTheme.ACCENT_PRESSED,
         shiftOnText = BloodTheme.ON_ACCENT,
+        currencyFill = BloodTheme.CURRENCY_FILL,
+        currencyBorder = BloodTheme.CURRENCY_BORDER,
+        currencyText = BloodTheme.CURRENCY_TEXT,
+        currencyPressedFill = BloodTheme.CURRENCY_PRESSED_FILL,
+        currencyPressedBorder = BloodTheme.CURRENCY_PRESSED_BORDER,
         popupBackground = BloodTheme.SURFACE,
         popupBorder = BloodTheme.ACCENT,
         popupText = BloodTheme.TEXT_PRIMARY,
@@ -279,6 +321,11 @@ object KeyboardPalettes {
         shiftOnFill = ClassicTheme.ACCENT,
         shiftOnBorder = ClassicTheme.ACCENT_LIGHT,
         shiftOnText = ClassicTheme.ON_ACCENT,
+        currencyFill = BloodTheme.CURRENCY_FILL,
+        currencyBorder = BloodTheme.CURRENCY_BORDER,
+        currencyText = BloodTheme.CURRENCY_TEXT,
+        currencyPressedFill = BloodTheme.CURRENCY_PRESSED_FILL,
+        currencyPressedBorder = BloodTheme.CURRENCY_PRESSED_BORDER,
         popupBackground = ClassicTheme.SURFACE,
         popupBorder = ClassicTheme.ACCENT,
         popupText = ClassicTheme.TEXT_PRIMARY,
@@ -292,6 +339,50 @@ object KeyboardPalettes {
     fun forTheme(theme: KeyboardTheme): KeyboardPalette = when (theme) {
         KeyboardTheme.BLOOD -> BLOOD
         KeyboardTheme.CLASSIC -> CLASSIC
+    }
+
+    // Pressed border variant: lighten the chosen border 15% toward white.
+    private const val BORDER_PRESSED_WHITEN_FRACTION = 0.15f
+
+    /**
+     * Theme palette with an optional per-theme border color override (`#RRGGBB`).
+     * Null or invalid values return the untouched base palette. A valid color keeps
+     * fills, texts, currency, strip and radii intact; Blood derives its functional,
+     * layer, enter, shift, pressed and reveal borders from the pressed whiten while
+     * Classic only lightens its pressed border.
+     */
+    fun forSettings(theme: KeyboardTheme, borderColor: String?): KeyboardPalette {
+        val base = forTheme(theme)
+        val color = HexColor.toArgb(borderColor) ?: return base
+        val pressed = BloodTheme.lerpColor(
+            color,
+            0xFFFFFFFF.toInt(),
+            BORDER_PRESSED_WHITEN_FRACTION,
+        )
+        return when (theme) {
+            KeyboardTheme.BLOOD -> base.copy(
+                keyBorder = color,
+                functionBorder = pressed,
+                layerBorder = pressed,
+                enterBorder = pressed,
+                shiftOnceBorder = pressed,
+                shiftOnBorder = pressed,
+                pressedBorder = pressed,
+                popupBorder = color,
+                pressRevealStart = color,
+                pressRevealEnd = pressed,
+            )
+            KeyboardTheme.CLASSIC -> base.copy(
+                keyBorder = color,
+                functionBorder = color,
+                layerBorder = color,
+                enterBorder = color,
+                shiftOnceBorder = color,
+                shiftOnBorder = color,
+                pressedBorder = pressed,
+                popupBorder = color,
+            )
+        }
     }
 }
 

@@ -96,6 +96,9 @@ data class SuggestionStripGeometry(val total: KeyRect)
 enum class SuggestionStripContent { CHIPS, NO_DICTIONARY, EMPTY }
 
 object SuggestionStrip {
+    /** The strip is static: three equal fixed slots ordered left, centre, right. */
+    const val SLOT_COUNT = 3
+
     /**
      * The 48dp strip is always reserved so the keyboard height and key positions never
      * depend on chips; suggestion chips share its full width.
@@ -105,17 +108,17 @@ object SuggestionStrip {
             total = KeyRect(0f, 0f, width.coerceAtLeast(0f), height.coerceAtLeast(0f)),
         )
 
-    fun content(chipsCount: Int, hasDictionary: Boolean): SuggestionStripContent = when {
-        chipsCount > 0 -> SuggestionStripContent.CHIPS
+    fun content(occupiedCount: Int, hasDictionary: Boolean): SuggestionStripContent = when {
+        occupiedCount > 0 -> SuggestionStripContent.CHIPS
         !hasDictionary -> SuggestionStripContent.NO_DICTIONARY
         else -> SuggestionStripContent.EMPTY
     }
 
-    fun chipRects(geometry: SuggestionStripGeometry, chipCount: Int): List<KeyRect> {
+    fun slotRects(geometry: SuggestionStripGeometry): List<KeyRect> {
         val area = geometry.total
-        if (chipCount <= 0 || area.width <= 0f || area.height <= 0f) return emptyList()
-        val cellWidth = area.width / chipCount
-        return (0 until chipCount).map { index ->
+        if (area.width <= 0f || area.height <= 0f) return emptyList()
+        val cellWidth = area.width / SLOT_COUNT
+        return (0 until SLOT_COUNT).map { index ->
             KeyRect(
                 left = area.left + index * cellWidth,
                 top = area.top,
@@ -125,16 +128,20 @@ object SuggestionStrip {
         }
     }
 
-    fun chipIndexAt(
+    fun slotIndexAt(
         geometry: SuggestionStripGeometry,
-        chipCount: Int,
         x: Float,
         y: Float,
     ): Int? {
         val area = geometry.total
-        if (chipCount <= 0 || area.width <= 0f || !area.contains(x, y)) return null
-        val index = ((x - area.left) / area.width * chipCount).toInt()
-        return index.coerceIn(0, chipCount - 1)
+        if (area.width <= 0f || area.height <= 0f || !area.contains(x, y)) return null
+        // Same boundaries as slotRects so exact cell edges always hit the drawn cell.
+        val cellWidth = area.width / SLOT_COUNT
+        return when {
+            x < area.left + cellWidth -> 0
+            x < area.left + 2f * cellWidth -> 1
+            else -> 2
+        }
     }
 }
 
@@ -469,6 +476,7 @@ object KeyboardLayout {
     const val LABEL_SYMBOLS_PAGE_BACK = "123"
     const val LABEL_SETTINGS = "Ajustes"
     const val LABEL_NO_DICTIONARY = "Sin diccionario"
+    const val CURRENCY_KEY_ID = "sym_currency"
 
     private fun symbol(
         label: String,
@@ -506,29 +514,49 @@ object KeyboardLayout {
     private fun enterKey(): KeySpec =
         KeySpec(id = "enter", label = LABEL_ENTER, action = KeyAction.ENTER, weight = 1.6f)
 
-    // Symbol rows are grouped by use with 6-7 wide keys per row. Closing signs are primary
-    // keys; their opening forms live in the long-press popup and stay reachable on page two.
-    private val symbolsPageOneTopRows: List<List<KeySpec>> = listOf(
+    // Symbol rows follow the Claviatura-style split: page one keeps frequent punctuation
+    // and closing signs (opening forms stay in the long-press popup), while page two groups
+    // brackets, operators and math keys. Ten-key rows align digits and page-two symbols.
+    private fun symbolsPageOneTopRows(currency: Currency): List<List<KeySpec>> = listOf(
         (1..9).map { digit(it) } + digit(0),
-        listOf("@", "#", "€", "&", "-", "_", "+").map { symbol(it) },
+        listOf("@", "#", "&", "-", "_", "+", "(", ")", "/").map { symbol(it) } +
+            currencyKey(currency),
         listOf(
             symbolsPageKey(LABEL_SYMBOLS_PAGE, "sym_equals_less"),
-            symbol("/"),
-            symbol("("),
-            symbol(")"),
+            symbol("*"),
+            symbol("\""),
+            symbol("'"),
+            symbol(":"),
+            symbol(";"),
             symbol("!", alternatives = listOf("¡")),
             symbol("?", alternatives = listOf("¿")),
             deleteKey(1.5f),
         ),
     )
 
-    // Second symbol page: opening signs, punctuation and brackets/operators in 6-7 key rows.
+    // One currency key replaces the per-page currency symbols: the stored currency is the
+    // label and the first alternative so releasing the popup on the anchor inserts it.
+    private fun currencyKey(currency: Currency): KeySpec = symbol(
+        label = currency.symbol,
+        id = CURRENCY_KEY_ID,
+        alternatives = listOf(currency.symbol) +
+            Currency.entries.filter { it != currency }.map { it.symbol },
+    )
+
+    // Second symbol page: symbols that stay off page one (brackets, operators, math).
     private val symbolsPageTwoTopRows: List<List<KeySpec>> = listOf(
-        listOf("¿", "¡").map { symbol(it) } + listOf("*", "\"", "'", ":", ";").map { symbol(it) },
-        listOf("[", "]", "{", "}", "|", "~", "^").map { symbol(it) },
-        listOf(symbolsPageKey(LABEL_SYMBOLS_PAGE_BACK, "sym_page_back")) +
-            listOf("<", ">", "=", "\\").map { symbol(it) } +
-            listOf(deleteKey(1.5f)),
+        listOf("%", "[", "]", "{", "}", "<", ">", "=", "\\").map { symbol(it) },
+        listOf("~", "`", "|", "^", "°", "•").map { symbol(it) },
+        listOf(
+            symbolsPageKey(LABEL_SYMBOLS_PAGE_BACK, "sym_page_back"),
+            symbol("÷"),
+            symbol("×"),
+            symbol("√"),
+            symbol("π"),
+            symbol("¿"),
+            symbol("¡"),
+            deleteKey(1.5f),
+        ),
     )
 
     private fun symbolBottomRow(spaceLabel: String): List<KeySpec> = listOf(
@@ -546,14 +574,15 @@ object KeyboardLayout {
         symbolsPage: Int = 1,
         layoutId: String = LayoutRegistry.FALLBACK_ID,
         showLanguageKey: Boolean = true,
+        currency: Currency = Currency.DEFAULT,
     ): List<List<KeySpec>> = when (layer) {
         Layer.LETTERS -> LayoutRegistry.spec(layoutId, showLanguageKey).rows
         Layer.SYMBOLS -> {
             val resolvedId = LayoutRegistry.resolveId(layoutId)
             val page = if (symbolsPage == 2) 2 else 1
-            symbolRowsCache.getOrPut("$resolvedId:$page") {
+            symbolRowsCache.getOrPut("$resolvedId:$page:${currency.storageValue}") {
                 val spaceLabel = LayoutRegistry.spec(resolvedId).spaceLabel
-                val top = if (page == 2) symbolsPageTwoTopRows else symbolsPageOneTopRows
+                val top = if (page == 2) symbolsPageTwoTopRows else symbolsPageOneTopRows(currency)
                 top + listOf(symbolBottomRow(spaceLabel))
             }
         }
@@ -571,23 +600,34 @@ object KeyboardLayout {
         symbolsPage: Int = 1,
         layoutId: String = LayoutRegistry.FALLBACK_ID,
         showLanguageKey: Boolean = true,
+        currency: Currency = Currency.DEFAULT,
     ): List<PositionedKey> {
-        val rows = rows(layer, symbolsPage, layoutId, showLanguageKey)
+        val rows = rows(layer, symbolsPage, layoutId, showLanguageKey, currency)
         val rowCount = rows.size
         if (rowCount == 0) return emptyList()
         val usableHeight = height - metrics.paddingTop - metrics.paddingBottom -
             metrics.gapY * (rowCount - 1)
         if (usableHeight <= 0f) return emptyList()
         val rowHeight = usableHeight / rowCount
+        val symbolTargets: List<Map<String, Float>?> = if (layer == Layer.SYMBOLS) {
+            symbolTargets(
+                rows,
+                rows(Layer.LETTERS, 1, layoutId, showLanguageKey),
+                width,
+                metrics,
+            )
+        } else {
+            emptyList()
+        }
         val result = ArrayList<PositionedKey>()
         var y = metrics.paddingTop
-        for (row in rows) {
+        for ((rowIndex, row) in rows.withIndex()) {
             val usableWidth = width - 2f * metrics.paddingX - metrics.gapX * (row.size - 1)
             if (usableWidth > 0f) {
-                val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat()
+                val widths = rowWidths(row, usableWidth, symbolTargets.getOrNull(rowIndex))
                 var x = metrics.paddingX
-                for (key in row) {
-                    val keyWidth = usableWidth * key.weight / totalWeight
+                for ((keyIndex, key) in row.withIndex()) {
+                    val keyWidth = widths[keyIndex]
                     result.add(
                         PositionedKey(
                             key = key,
@@ -602,11 +642,125 @@ object KeyboardLayout {
         return result
     }
 
+    /**
+     * Absolute widths that keep the symbol page's special keys aligned with the letter
+     * layer at the same surface width: delete matches letter delete, the page key matches
+     * shift, and the bottom row's ABC, space and Enter match ?123, space and Enter. The
+     * remaining keys in each row absorb the width freed by having fewer gaps.
+     */
+    private fun symbolTargets(
+        symbolRows: List<List<KeySpec>>,
+        letterRows: List<List<KeySpec>>,
+        width: Float,
+        metrics: KeyboardMetrics,
+    ): List<Map<String, Float>?> = symbolRows.mapIndexed { rowIndex, symbolRow ->
+        val letterRow = letterRows.getOrNull(rowIndex)
+        if (letterRow.isNullOrEmpty()) return@mapIndexed null
+        val letterUsable = width - 2f * metrics.paddingX - metrics.gapX * (letterRow.size - 1)
+        if (letterUsable <= 0f) return@mapIndexed null
+        val letterWidths = rowWidths(letterRow, letterUsable, null)
+        fun referenceWidth(predicate: (KeySpec) -> Boolean): Float? {
+            val index = letterRow.indexOfFirst(predicate)
+            return if (index >= 0) letterWidths[index] else null
+        }
+        val targets = LinkedHashMap<String, Float>()
+        for (key in symbolRow) {
+            val target = when {
+                key.action == KeyAction.SYMBOLS_PAGE ->
+                    referenceWidth { it.action == KeyAction.SHIFT }
+                key.action == KeyAction.DELETE ->
+                    referenceWidth { it.action == KeyAction.DELETE }
+                key.action == KeyAction.LAYER ->
+                    referenceWidth { it.action == KeyAction.LAYER }
+                key.action == KeyAction.ENTER ->
+                    referenceWidth { it.action == KeyAction.ENTER }
+                key.id == KeyboardController.KEY_SPACE ->
+                    referenceWidth { it.id == KeyboardController.KEY_SPACE }
+                else -> null
+            }
+            if (target != null) targets[key.id] = target
+        }
+        targets.takeIf { it.isNotEmpty() }
+    }
+
+    private fun rowWidths(
+        row: List<KeySpec>,
+        usableWidth: Float,
+        targets: Map<String, Float>?,
+    ): FloatArray {
+        val widths = FloatArray(row.size)
+        if (targets != null && targets.isNotEmpty()) {
+            var targetSum = 0f
+            var remainingWeight = 0f
+            for (key in row) {
+                val target = targets[key.id]
+                if (target != null) targetSum += target else remainingWeight += key.weight
+            }
+            val remaining = usableWidth - targetSum
+            if (remaining > 0f && remainingWeight > 0f) {
+                for ((index, key) in row.withIndex()) {
+                    widths[index] = targets[key.id] ?: (remaining * key.weight / remainingWeight)
+                }
+                return widths
+            }
+        }
+        val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat()
+        if (totalWeight <= 0f) return widths
+        for ((index, key) in row.withIndex()) {
+            widths[index] = usableWidth * key.weight / totalWeight
+        }
+        return widths
+    }
+
     fun hitTest(keys: List<PositionedKey>, x: Float, y: Float): PositionedKey? {
         for (positioned in keys) {
             if (positioned.rect.contains(x, y)) return positioned
         }
         return null
+    }
+
+    /**
+     * Touch resolution inside [area] (view coordinates): an exact [hitTest] match wins; a
+     * point in a gap or padding resolves to the nearest key by squared distance to its
+     * rect. Equal distances keep the earlier key in layout order (top row first, left key
+     * first), so ties are deterministic. Points outside [area] (suggestion strip, bottom
+     * inset, outside the view) return null.
+     */
+    fun touchHitTest(
+        keys: List<PositionedKey>,
+        x: Float,
+        y: Float,
+        area: KeyRect,
+    ): PositionedKey? {
+        if (keys.isEmpty() || !area.contains(x, y)) return null
+        hitTest(keys, x, y)?.let { return it }
+        var best: PositionedKey? = null
+        var bestDistance = Double.MAX_VALUE
+        for (positioned in keys) {
+            val r = positioned.rect
+            val dx = when {
+                x < r.left -> r.left - x
+                x > r.right -> x - r.right
+                else -> 0f
+            }
+            val dy = when {
+                y < r.top -> r.top - y
+                y > r.bottom -> y - r.bottom
+                else -> 0f
+            }
+            val distance = dx.toDouble() * dx + dy.toDouble() * dy
+            if (best == null) {
+                best = positioned
+                bestDistance = distance
+            } else {
+                val epsilon = 1e-9 * maxOf(1.0, bestDistance, distance)
+                if (distance < bestDistance - epsilon) {
+                    best = positioned
+                    bestDistance = distance
+                }
+            }
+        }
+        return best
     }
 
     /**
@@ -636,11 +790,12 @@ object KeyboardLayout {
         symbolsPage: Int = 1,
         layoutId: String = LayoutRegistry.FALLBACK_ID,
         showLanguageKey: Boolean = true,
+        currency: Currency = Currency.DEFAULT,
     ): List<PositionedKey> {
         val areaHeight = height - metrics.stripHeight - bottomInset
         if (width <= 0f || areaHeight <= 0f) return emptyList()
         return layout(
-            layer, width, areaHeight, metrics, symbolsPage, layoutId, showLanguageKey,
+            layer, width, areaHeight, metrics, symbolsPage, layoutId, showLanguageKey, currency,
         ).map { positioned ->
             val r = positioned.rect
             PositionedKey(

@@ -10,8 +10,13 @@ import org.junit.Test
 
 class KeyboardModelTest {
 
-    private fun key(layer: Layer, id: String, symbolsPage: Int = 1): KeySpec =
-        KeyboardLayout.rows(layer, symbolsPage).flatten().first { it.id == id }
+    private fun key(
+        layer: Layer,
+        id: String,
+        symbolsPage: Int = 1,
+        currency: Currency = Currency.DEFAULT,
+    ): KeySpec =
+        KeyboardLayout.rows(layer, symbolsPage, currency = currency).flatten().first { it.id == id }
 
     private val pages: List<Pair<Layer, Int>> = listOf(
         Layer.LETTERS to 1,
@@ -65,13 +70,14 @@ class KeyboardModelTest {
         val rows = KeyboardLayout.rows(Layer.SYMBOLS)
         assertEquals(4, rows.size)
         assertEquals("1234567890", rows[0].joinToString("") { it.label })
-        assertEquals("@#€&-_+", rows[1].joinToString("") { it.label })
-        assertEquals(7, rows[1].size)
-        assertEquals(7, rows[2].size)
+        assertEquals("@#&-_+()/€", rows[1].joinToString("") { it.label })
+        assertEquals(10, rows[0].size)
+        assertEquals(10, rows[1].size)
+        assertEquals(9, rows[2].size)
         assertEquals("=\\<", rows[2].first().label)
         assertEquals(KeyAction.SYMBOLS_PAGE, rows[2].first().action)
         assertEquals(1.45f, rows[2].first().weight)
-        assertEquals("/()!?", rows[2].subList(1, 6).joinToString("") { it.label })
+        assertEquals("*\"':;!?", rows[2].subList(1, 8).joinToString("") { it.label })
         assertEquals("?", rows[2][rows[2].lastIndex - 1].label)
         assertEquals(KeyAction.DELETE, rows[2].last().action)
         assertEquals(1.5f, rows[2].last().weight)
@@ -84,7 +90,7 @@ class KeyboardModelTest {
         assertTrue(rows[0].all { it.weight == 1f })
         assertTrue(rows[1].all { it.weight == 1f })
         assertEquals(
-            listOf(1.45f, 1f, 1f, 1f, 1f, 1f, 1.5f),
+            listOf(1.45f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1.5f),
             rows[2].map { it.weight },
         )
         assertEquals(listOf(1.5f, 1f, 5.9f, 1f, 1.6f), rows[3].map { it.weight })
@@ -95,8 +101,8 @@ class KeyboardModelTest {
             .toSet()
         val expected = setOf(
             "1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
-            "@", "#", "€", "&", "-", "_", "+",
-            "/", "(", ")", "!", "?", ",", ".", " ",
+            "@", "#", "&", "-", "_", "+", "(", ")", "/", "€",
+            "*", "\"", "'", ":", ";", "!", "?", ",", ".", " ",
         )
         assertEquals(expected, labels)
     }
@@ -121,14 +127,18 @@ class KeyboardModelTest {
         assertEquals(listOf(1.5f, 1f, 5.9f, 1f, 1.6f), pageTwoRows[3].map { it.weight })
         val symbols = pageTwoRows.dropLast(1).flatten().filter { it.action == KeyAction.TEXT }
         val expected = listOf(
-            "¿", "¡", "*", "\"", "'", ":", ";",
-            "[", "]", "{", "}", "|", "~", "^",
-            "<", ">", "=", "\\",
+            "%", "[", "]", "{", "}", "<", ">", "=", "\\",
+            "~", "`", "|", "^", "°", "•",
+            "÷", "×", "√", "π", "¿", "¡",
         )
         assertEquals(expected, symbols.map { it.label })
-        assertEquals("¿", pageTwoRows[0].first().label)
-        assertEquals("¡", pageTwoRows[0][1].label)
-        assertTrue(symbols.all { it.label.length == 1 && !it.isLetter })
+        assertEquals("¿", pageTwoRows[2][5].label)
+        assertEquals("¡", pageTwoRows[2][6].label)
+        assertTrue(pageTwoRows[2][5].alternatives.isEmpty())
+        assertTrue(pageTwoRows[2][6].alternatives.isEmpty())
+        // Every page-two symbol is one char; only the math constant pi is a letter.
+        assertTrue(symbols.all { it.label.length == 1 && (!it.label[0].isLetter() || it.label == "π") })
+        assertEquals(1, symbols.count { it.label[0].isLetter() })
         for (spec in symbols) {
             assertEquals(InputAction.Commit(spec.label), controller.tap(spec))
         }
@@ -151,17 +161,33 @@ class KeyboardModelTest {
     }
 
     @Test
-    fun symbolRowsAreGroupedSixToSevenKeysWithoutRepeatsAcrossPages() {
+    fun symbolRowsUseClaviaturaGroupsWithoutRepeatsAcrossPages() {
         val pageOne = KeyboardLayout.rows(Layer.SYMBOLS, 1)
         val pageTwo = KeyboardLayout.rows(Layer.SYMBOLS, 2)
-        assertEquals(listOf(10, 7, 7, 5), pageOne.map { it.size })
-        assertEquals(listOf(7, 7, 6, 5), pageTwo.map { it.size })
+        assertEquals(listOf(10, 10, 9, 5), pageOne.map { it.size })
+        assertEquals(listOf(9, 6, 8, 5), pageTwo.map { it.size })
 
         val pageOneSymbols = pageOne[1] + pageOne[2].subList(1, pageOne[2].lastIndex)
         val pageTwoSymbols = pageTwo[0] + pageTwo[1] +
             pageTwo[2].subList(1, pageTwo[2].lastIndex)
-        assertEquals(12, pageOneSymbols.size)
-        assertEquals(18, pageTwoSymbols.size)
+        // Page one keeps frequent punctuation on two touches; page two holds brackets/math.
+        assertEquals(
+            listOf(
+                "@", "#", "&", "-", "_", "+", "(", ")", "/", "€",
+                "*", "\"", "'", ":", ";", "!", "?",
+            ),
+            pageOneSymbols.map { it.label },
+        )
+        assertEquals(
+            listOf(
+                "%", "[", "]", "{", "}", "<", ">", "=", "\\",
+                "~", "`", "|", "^", "°", "•",
+                "÷", "×", "√", "π", "¿", "¡",
+            ),
+            pageTwoSymbols.map { it.label },
+        )
+        assertEquals(17, pageOneSymbols.size)
+        assertEquals(21, pageTwoSymbols.size)
         for (spec in pageOneSymbols + pageTwoSymbols) {
             assertEquals(KeyAction.TEXT, spec.action)
             assertEquals(1, spec.label.length)
@@ -173,15 +199,119 @@ class KeyboardModelTest {
                 .intersect(pageTwoSymbols.map { it.label }.toSet())
                 .isEmpty(),
         )
-        // Closing signs are primary; opening signs stay on page two.
+        // Closing signs are primary; opening signs stay reachable on page two.
         assertEquals("?", pageOneSymbols.last().label)
         assertEquals(listOf("¿"), pageOneSymbols.last().alternatives)
         assertEquals("!", pageOneSymbols[pageOneSymbols.size - 2].label)
         assertEquals(listOf("¡"), pageOneSymbols[pageOneSymbols.size - 2].alternatives)
-        assertEquals("¿", pageTwoSymbols.first().label)
-        assertTrue(pageTwoSymbols.first().alternatives.isEmpty())
-        assertEquals("¡", pageTwoSymbols[1].label)
-        assertTrue(pageTwoSymbols[1].alternatives.isEmpty())
+        assertEquals("¿", pageTwoSymbols[pageTwoSymbols.size - 2].label)
+        assertTrue(pageTwoSymbols[pageTwoSymbols.size - 2].alternatives.isEmpty())
+        assertEquals("¡", pageTwoSymbols.last().label)
+        assertTrue(pageTwoSymbols.last().alternatives.isEmpty())
+    }
+
+    @Test
+    fun currencyKeyIsSingleFixedKeyWithDefaultFirstAlternative() {
+        val controller = KeyboardController()
+        val currency = key(Layer.SYMBOLS, KeyboardLayout.CURRENCY_KEY_ID)
+        assertEquals("sym_currency", currency.id)
+        assertEquals("€", currency.label)
+        assertEquals(KeyAction.TEXT, currency.action)
+        assertEquals(1f, currency.weight)
+        assertEquals(listOf("€", "$", "£", "¥"), currency.alternatives)
+        assertEquals(InputAction.Commit("€"), controller.tap(currency))
+        assertEquals(LongPressAction.ALTERNATIVES, controller.longPressAction(currency))
+        assertEquals(listOf("€", "$", "£", "¥"), controller.longPressLabels(currency))
+        assertEquals("€", controller.alternativeHint(currency))
+        assertEquals(InputAction.Commit("€"), controller.commitAlternative(currency, 0))
+        assertEquals(InputAction.Commit("$"), controller.commitAlternative(currency, 1))
+        assertEquals(InputAction.Commit("£"), controller.commitAlternative(currency, 2))
+        assertEquals(InputAction.Commit("¥"), controller.commitAlternative(currency, 3))
+        assertEquals(InputAction.Commit("€"), controller.commitAlternative(currency, -1))
+        assertEquals(InputAction.Commit("¥"), controller.commitAlternative(currency, 99))
+
+        val pageOne = KeyboardLayout.rows(Layer.SYMBOLS, 1)
+        assertEquals(
+            listOf("@", "#", "&", "-", "_", "+", "(", ")", "/", "€"),
+            pageOne[1].map { it.label },
+        )
+        assertEquals(9, pageOne[1].indexOfFirst { it.id == KeyboardLayout.CURRENCY_KEY_ID })
+        assertEquals(KeyboardLayout.CURRENCY_KEY_ID, pageOne[1][9].id)
+        val pageTwo = KeyboardLayout.rows(Layer.SYMBOLS, 2)
+        val allSymbols = pageOne.flatten() + pageTwo.flatten()
+        assertEquals(1, allSymbols.count { it.label == "€" })
+        for (symbol in listOf("$", "£", "¥")) {
+            assertEquals(symbol, 0, allSymbols.count { it.label == symbol })
+        }
+        assertTrue(pageOne.flatten().none { it.label == "$" || it.label == "£" || it.label == "¥" })
+        assertTrue(
+            pageTwo.flatten().none {
+                it.label == "€" || it.label == "$" || it.label == "£" || it.label == "¥"
+            },
+        )
+    }
+
+    @Test
+    fun currencySettingChangesCurrencyKeyLabelAlternativesAndInsertion() {
+        val expectedAlternatives = mapOf(
+            Currency.EUR to listOf("€", "$", "£", "¥"),
+            Currency.USD to listOf("$", "€", "£", "¥"),
+            Currency.GBP to listOf("£", "€", "$", "¥"),
+            Currency.JPY to listOf("¥", "€", "$", "£"),
+        )
+        val pageTwoIds = KeyboardLayout.rows(Layer.SYMBOLS, 2).flatten().map { it.id }
+        for ((currency, alternatives) in expectedAlternatives) {
+            val rows = KeyboardLayout.rows(Layer.SYMBOLS, 1, currency = currency)
+            assertEquals(4, rows.size)
+            assertEquals(
+                listOf("@", "#", "&", "-", "_", "+", "(", ")", "/", currency.symbol),
+                rows[1].map { it.label },
+            )
+            assertEquals(9, rows[1].indexOfFirst { it.id == KeyboardLayout.CURRENCY_KEY_ID })
+            val spec = rows[1][9]
+            assertEquals(KeyboardLayout.CURRENCY_KEY_ID, spec.id)
+            assertEquals(currency.symbol, spec.label)
+            assertEquals(alternatives, spec.alternatives)
+            assertEquals(Currency.entries.size, alternatives.size)
+            assertEquals(4, alternatives.toSet().size)
+            assertEquals(setOf("€", "$", "£", "¥"), alternatives.toSet())
+
+            val controller = KeyboardController()
+            assertEquals(InputAction.Commit(currency.symbol), controller.tap(spec))
+            assertEquals(LongPressAction.ALTERNATIVES, controller.longPressAction(spec))
+            assertEquals(alternatives, controller.longPressLabels(spec))
+            for ((index, symbol) in alternatives.withIndex()) {
+                assertEquals(InputAction.Commit(symbol), controller.commitAlternative(spec, index))
+            }
+            assertEquals(alternatives[0], controller.alternativeHint(spec))
+
+            // Page two and other layouts keep their symbol ids for any currency.
+            assertEquals(
+                pageTwoIds,
+                KeyboardLayout.rows(Layer.SYMBOLS, 2, currency = currency).flatten().map { it.id },
+            )
+
+            val positioned = KeyboardLayout.keyboardLayout(
+                Layer.SYMBOLS, 1080f, 300f, 0f, testMetrics, symbolsPage = 1, currency = currency,
+            )
+            val currencyPositioned = positioned.single { it.key.id == KeyboardLayout.CURRENCY_KEY_ID }
+            assertEquals(currency.symbol, currencyPositioned.key.label)
+            assertEquals(
+                KeyboardLayout.CURRENCY_KEY_ID,
+                KeyboardLayout.hitTest(
+                    positioned,
+                    currencyPositioned.rect.centerX,
+                    currencyPositioned.rect.centerY,
+                )?.key?.id,
+            )
+        }
+        // The row cache must keep each currency's label separate across lookups.
+        assertEquals("€", key(Layer.SYMBOLS, KeyboardLayout.CURRENCY_KEY_ID).label)
+        assertEquals(
+            "¥",
+            key(Layer.SYMBOLS, KeyboardLayout.CURRENCY_KEY_ID, currency = Currency.JPY).label,
+        )
+        assertEquals("€", key(Layer.SYMBOLS, KeyboardLayout.CURRENCY_KEY_ID).label)
     }
 
     @Test
@@ -255,8 +385,8 @@ class KeyboardModelTest {
         val height = 248f
         val expectedCounts = mapOf(
             (Layer.LETTERS to 1) to 35,
-            (Layer.SYMBOLS to 1) to 29,
-            (Layer.SYMBOLS to 2) to 25,
+            (Layer.SYMBOLS to 1) to 34,
+            (Layer.SYMBOLS to 2) to 28,
         )
         for ((layer, page) in pages) {
             val keys = KeyboardLayout.layout(layer, width, height, testMetrics, page)
@@ -429,9 +559,9 @@ class KeyboardModelTest {
                         val visualRows = rows.sortedBy { it.first().rect.top }
                         if (layer == Layer.SYMBOLS) {
                             if (page == 1) {
-                                assertEquals(listOf(10, 7, 7, 5), visualRows.map { it.size })
+                                assertEquals(listOf(10, 10, 9, 5), visualRows.map { it.size })
                             } else {
-                                assertEquals(listOf(7, 7, 6, 5), visualRows.map { it.size })
+                                assertEquals(listOf(9, 6, 8, 5), visualRows.map { it.size })
                             }
                         } else {
                             assertEquals(10, visualRows.first().size)
@@ -443,7 +573,7 @@ class KeyboardModelTest {
     }
 
     @Test
-    fun hitTestRespectsBordersAndGaps() {
+    fun hitTestRespectsBordersAndTouchHitTestResolvesGapsAndPadding() {
         val metrics = KeyboardMetrics(
             rowHeight = 46f,
             stripHeight = 48f,
@@ -455,21 +585,151 @@ class KeyboardModelTest {
         )
         val height = 224f
         val keys = KeyboardLayout.layout(Layer.LETTERS, 1080f, height, metrics)
+        val area = KeyRect(0f, 0f, 1080f, height)
         val firstRow = keys.take(10)
         val first = firstRow[0]
         val second = firstRow[1]
         assertEquals(8f, first.rect.left, 0.001f)
         assertEquals(1072f, firstRow.last().rect.right, 0.01f)
-        // Half-open right edge: the border pixel belongs to the gap, not to the key.
+        // Half-open right edge: exact hitTest keeps the border pixel out of the key.
         assertNull(KeyboardLayout.hitTest(keys, first.rect.right, first.rect.centerY))
         assertEquals("letter_q", KeyboardLayout.hitTest(keys, first.rect.right - 0.001f, first.rect.centerY)?.key?.id)
         assertNull(KeyboardLayout.hitTest(keys, first.rect.right + 4f, first.rect.centerY))
         assertEquals("letter_w", KeyboardLayout.hitTest(keys, second.rect.left + 0.001f, second.rect.centerY)?.key?.id)
-        // Padding and outside points do not hit any key.
-        assertNull(KeyboardLayout.hitTest(keys, first.rect.centerX, 0f))
-        assertNull(KeyboardLayout.hitTest(keys, first.rect.centerX, height - 1f))
-        assertNull(KeyboardLayout.hitTest(keys, 0f, first.rect.centerY))
-        assertNull(KeyboardLayout.hitTest(keys, 1079f, first.rect.centerY))
+        // Touch resolution covers borders, gaps and padding inside the key area.
+        assertEquals("letter_q", KeyboardLayout.touchHitTest(keys, first.rect.right, first.rect.centerY, area)?.key?.id)
+        val gapMidX = (first.rect.right + second.rect.left) / 2f
+        assertEquals("letter_q", KeyboardLayout.touchHitTest(keys, gapMidX, first.rect.centerY, area)?.key?.id)
+        assertEquals("letter_w", KeyboardLayout.touchHitTest(keys, second.rect.left - 1f, first.rect.centerY, area)?.key?.id)
+        assertEquals("letter_q", KeyboardLayout.touchHitTest(keys, 0f, first.rect.centerY, area)?.key?.id)
+        assertEquals("letter_p", KeyboardLayout.touchHitTest(keys, 1079f, first.rect.centerY, area)?.key?.id)
+        val lower = keys[10]
+        val gapMidY = (first.rect.bottom + lower.rect.top) / 2f
+        assertEquals("letter_q", KeyboardLayout.touchHitTest(keys, first.rect.centerX, gapMidY, area)?.key?.id)
+        assertEquals("letter_a", KeyboardLayout.touchHitTest(keys, first.rect.centerX, lower.rect.top - 1f, area)?.key?.id)
+        assertEquals("letter_q", KeyboardLayout.touchHitTest(keys, first.rect.centerX, 0f, area)?.key?.id)
+        assertEquals("layer", KeyboardLayout.touchHitTest(keys, first.rect.centerX, height - 0.1f, area)?.key?.id)
+        assertNull(KeyboardLayout.touchHitTest(keys, 1080f, first.rect.centerY, area))
+        assertNull(KeyboardLayout.touchHitTest(keys, -0.1f, first.rect.centerY, area))
+        assertNull(KeyboardLayout.touchHitTest(keys, first.rect.centerX, height, area))
+        assertNull(KeyboardLayout.touchHitTest(keys, first.rect.centerX, -0.1f, area))
+    }
+
+    @Test
+    fun touchHitTestUsesViewKeyAreaWithStripInsetAndDeterministicCorners() {
+        val metrics = BloodKeyboardMetrics.toMetrics(1f)
+        val width = 393.6f
+        val bottomInset = 24f
+        val height = KeyboardLayout.desiredHeight(metrics).toFloat() + bottomInset
+        val area = KeyRect(0f, metrics.stripHeight, width, height - bottomInset)
+        val keys = KeyboardLayout.keyboardLayout(
+            Layer.LETTERS, width, height, bottomInset, metrics,
+        )
+        val row0 = keys.subList(0, 10)
+        val row1 = keys.subList(10, 20)
+        val q = row0[0]
+        val w = row0[1]
+        val a = row1[0]
+        // The suggestion strip and bottom inset stay outside the key area.
+        assertNull(KeyboardLayout.touchHitTest(keys, q.rect.centerX, 0f, area))
+        assertNull(KeyboardLayout.touchHitTest(keys, q.rect.centerX, metrics.stripHeight - 0.01f, area))
+        assertEquals("letter_q", KeyboardLayout.touchHitTest(keys, q.rect.centerX, metrics.stripHeight, area)?.key?.id)
+        assertNull(KeyboardLayout.touchHitTest(keys, q.rect.centerX, height - bottomInset, area))
+        assertNull(KeyboardLayout.touchHitTest(keys, q.rect.centerX, height - bottomInset + 1f, area))
+        val bottomRow = keys.takeLast(6)
+        val space = bottomRow.first { it.key.id == KeyboardController.KEY_SPACE }
+        assertEquals(
+            KeyboardController.KEY_SPACE,
+            KeyboardLayout.touchHitTest(keys, space.rect.centerX, height - bottomInset - 0.01f, area)?.key?.id,
+        )
+        // Intersection of four gaps ties to the top-left key in layout order.
+        val cx = (q.rect.right + w.rect.left) / 2f
+        val cy = (q.rect.bottom + a.rect.top) / 2f
+        assertEquals("letter_q", KeyboardLayout.touchHitTest(keys, cx, cy, area)?.key?.id)
+        assertEquals("letter_w", KeyboardLayout.touchHitTest(keys, cx + 0.5f, cy, area)?.key?.id)
+        assertEquals("letter_a", KeyboardLayout.touchHitTest(keys, cx, cy + 0.5f, area)?.key?.id)
+        assertEquals("letter_s", KeyboardLayout.touchHitTest(keys, cx + 0.5f, cy + 0.5f, area)?.key?.id)
+        // Padding corners resolve to the corner keys inside the area.
+        assertEquals("letter_q", KeyboardLayout.touchHitTest(keys, 0f, metrics.stripHeight, area)?.key?.id)
+        assertEquals("letter_p", KeyboardLayout.touchHitTest(keys, width - 0.001f, metrics.stripHeight, area)?.key?.id)
+        assertEquals(
+            bottomRow.first().key.id,
+            KeyboardLayout.touchHitTest(keys, 0f, height - bottomInset - 0.001f, area)?.key?.id,
+        )
+        assertEquals(
+            bottomRow.last().key.id,
+            KeyboardLayout.touchHitTest(keys, width - 0.001f, height - bottomInset - 0.001f, area)?.key?.id,
+        )
+    }
+
+    @Test
+    fun symbolsSpecialKeysKeepLetterWidthsAcrossWidthsAndDensities() {
+        for (density in listOf(1f, 2.625f)) {
+            val metrics = BloodKeyboardMetrics.toMetrics(density)
+            for (widthDp in listOf(320f, 360f, 393.6f, 420f, 480f)) {
+                val width = widthDp * density
+                val height = KeyboardLayout.desiredHeight(metrics).toFloat()
+                val letters = KeyboardLayout.keyboardLayout(
+                    Layer.LETTERS, width, height, 0f, metrics,
+                )
+                val letterShift = letters.single { it.key.action == KeyAction.SHIFT }
+                val letterDelete = letters.single { it.key.action == KeyAction.DELETE }
+                val letterLayer = letters.single { it.key.action == KeyAction.LAYER }
+                val letterEnter = letters.single { it.key.action == KeyAction.ENTER }
+                val letterSpace = letters.single { it.key.id == KeyboardController.KEY_SPACE }
+                val tolerance = 0.01f * density
+                for (page in listOf(1, 2)) {
+                    val symbols = KeyboardLayout.keyboardLayout(
+                        Layer.SYMBOLS, width, height, 0f, metrics, symbolsPage = page,
+                    )
+                    val pageKey = symbols.single { it.key.action == KeyAction.SYMBOLS_PAGE }
+                    val symbolDelete = symbols.single { it.key.action == KeyAction.DELETE }
+                    assertEquals(
+                        "delete width page $page at $widthDp dp ($density)",
+                        letterDelete.rect.width,
+                        symbolDelete.rect.width,
+                        tolerance,
+                    )
+                    assertEquals(
+                        "page key width page $page at $widthDp dp ($density)",
+                        letterShift.rect.width,
+                        pageKey.rect.width,
+                        tolerance,
+                    )
+                    assertEquals(pageKey.rect.top, symbolDelete.rect.top, 0.001f)
+                    assertEquals(pageKey.rect.bottom, symbolDelete.rect.bottom, 0.001f)
+                    assertEquals(
+                        letterLayer.rect.width,
+                        symbols.single { it.key.action == KeyAction.LAYER }.rect.width,
+                        tolerance,
+                    )
+                    assertEquals(
+                        letterEnter.rect.width,
+                        symbols.single { it.key.action == KeyAction.ENTER }.rect.width,
+                        tolerance,
+                    )
+                    assertEquals(
+                        letterSpace.rect.width,
+                        symbols.single { it.key.id == KeyboardController.KEY_SPACE }.rect.width,
+                        tolerance,
+                    )
+                    val rows = symbols.groupBy { kotlin.math.round(it.rect.top).toInt() }.values
+                    for (row in rows) {
+                        val sorted = row.sortedBy { it.rect.left }
+                        assertEquals(metrics.paddingX, sorted.first().rect.left, 0.01f)
+                        assertEquals(width - metrics.paddingX, sorted.last().rect.right, 0.01f)
+                        for (i in 1 until sorted.size) {
+                            assertEquals(
+                                metrics.gapX,
+                                sorted[i].rect.left - sorted[i - 1].rect.right,
+                                0.01f,
+                            )
+                            assertTrue(sorted[i - 1].rect.right < sorted[i].rect.left)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Test
@@ -478,6 +738,7 @@ class KeyboardModelTest {
         val keys = KeyboardLayout.layout(Layer.LETTERS, 10f, 10f, metrics)
         assertTrue(keys.isEmpty())
         assertNull(KeyboardLayout.hitTest(keys, 5f, 5f))
+        assertNull(KeyboardLayout.touchHitTest(keys, 5f, 5f, KeyRect(0f, 0f, 10f, 10f)))
     }
 
     @Test
@@ -1091,8 +1352,8 @@ class KeyboardModelTest {
         val forbiddenIds = setOf("globe", "close", "hide", "dismiss", "keyboard_hide")
         val expectedCounts = mapOf(
             (Layer.LETTERS to 1) to 35,
-            (Layer.SYMBOLS to 1) to 29,
-            (Layer.SYMBOLS to 2) to 25,
+            (Layer.SYMBOLS to 1) to 34,
+            (Layer.SYMBOLS to 2) to 28,
         )
         for ((layer, page) in pages) {
             val keys = KeyboardLayout.rows(layer, page).flatten()
@@ -1156,33 +1417,28 @@ class KeyboardModelTest {
     }
 
     @Test
-    fun suggestionStripChipRectsAndHitsCoverFullStrip() {
+    fun suggestionStripSlotRectsAndHitsCoverFullStrip() {
         val geometry = SuggestionStrip.geometry(1000f, 126f)
-        val cells = SuggestionStrip.chipRects(geometry, 4)
-        assertEquals(4, cells.size)
+        assertEquals(3, SuggestionStrip.SLOT_COUNT)
+        val cells = SuggestionStrip.slotRects(geometry)
+        assertEquals(3, cells.size)
         assertEquals(geometry.total.left, cells.first().left, 0.001f)
         assertEquals(geometry.total.right, cells.last().right, 0.001f)
-        val cellWidth = geometry.total.width / 4f
+        val cellWidth = geometry.total.width / 3f
         cells.forEachIndexed { index, cell ->
             assertEquals(cellWidth, cell.width, 0.001f)
             assertEquals(geometry.total.height, cell.height, 0.001f)
             if (index > 0) assertEquals(cells[index - 1].right, cell.left, 0.001f)
         }
-        assertEquals(0, SuggestionStrip.chipIndexAt(geometry, 4, geometry.total.left, 10f))
-        assertEquals(0, SuggestionStrip.chipIndexAt(geometry, 4, geometry.total.left + cellWidth - 0.01f, 10f))
-        assertEquals(1, SuggestionStrip.chipIndexAt(geometry, 4, geometry.total.left + cellWidth, 10f))
-        assertEquals(3, SuggestionStrip.chipIndexAt(geometry, 4, geometry.total.right - 0.01f, 10f))
-        assertNull(SuggestionStrip.chipIndexAt(geometry, 4, geometry.total.right, 10f))
-        assertNull(SuggestionStrip.chipIndexAt(geometry, 4, geometry.total.left + 1f, -1f))
-        assertNull(SuggestionStrip.chipIndexAt(geometry, 0, geometry.total.left + 1f, 10f))
-        for (count in 1..3) {
-            val rects = SuggestionStrip.chipRects(geometry, count)
-            assertEquals(count, rects.size)
-            assertEquals(geometry.total.right, rects.last().right, 0.01f)
-            assertEquals(0, SuggestionStrip.chipIndexAt(geometry, count, geometry.total.left, 10f))
-            assertEquals(count - 1, SuggestionStrip.chipIndexAt(geometry, count, geometry.total.right - 0.01f, 10f))
-            assertNull(SuggestionStrip.chipIndexAt(geometry, count, geometry.total.right, 10f))
-        }
+        assertEquals(0, SuggestionStrip.slotIndexAt(geometry, geometry.total.left, 10f))
+        assertEquals(0, SuggestionStrip.slotIndexAt(geometry, geometry.total.left + cellWidth - 0.01f, 10f))
+        assertEquals(1, SuggestionStrip.slotIndexAt(geometry, geometry.total.left + cellWidth, 10f))
+        assertEquals(1, SuggestionStrip.slotIndexAt(geometry, geometry.total.left + 2f * cellWidth - 0.01f, 10f))
+        assertEquals(2, SuggestionStrip.slotIndexAt(geometry, geometry.total.left + 2f * cellWidth, 10f))
+        assertEquals(2, SuggestionStrip.slotIndexAt(geometry, geometry.total.right - 0.01f, 10f))
+        assertNull(SuggestionStrip.slotIndexAt(geometry, geometry.total.right, 10f))
+        assertNull(SuggestionStrip.slotIndexAt(geometry, geometry.total.left + 1f, -1f))
+        assertNull(SuggestionStrip.slotIndexAt(geometry, geometry.total.left + 1f, geometry.total.bottom))
     }
 
     @Test
@@ -1197,35 +1453,75 @@ class KeyboardModelTest {
     }
 
     @Test
-    fun suggestionStripGeometryCoversUpToEightChips() {
-        val metrics = testMetrics
-        val geometry = SuggestionStrip.geometry(1080f, metrics.stripHeight)
-        assertEquals(metrics.stripHeight, geometry.total.height, 0.001f)
-        assertEquals(1080f, geometry.total.width, 0.001f)
-        for (count in 1..8) {
-            val cells = SuggestionStrip.chipRects(geometry, count)
-            assertEquals(count, cells.size)
-            assertTrue(cells.all { it.left >= geometry.total.left && it.right <= geometry.total.right + 0.001f })
-            assertEquals(geometry.total.right, cells.last().right, 0.01f)
+    fun suggestionStripSlotIndexMatchesSlotRectsAtBoundaries() {
+        val widths = (1..50).map { it.toFloat() } +
+            listOf(100f, 333f, 391f, 1000f, 1080f, 1280f)
+        for (w in widths) {
+            val geometry = SuggestionStrip.geometry(w, 126f)
+            val cells = SuggestionStrip.slotRects(geometry)
+            assertEquals("w=$w", 3, cells.size)
+            val midY = geometry.total.centerY
+            for (i in 0..2) {
+                assertEquals(
+                    "w=$w left[$i]",
+                    i,
+                    SuggestionStrip.slotIndexAt(geometry, cells[i].left, midY),
+                )
+                val atRight = SuggestionStrip.slotIndexAt(geometry, cells[i].right, midY)
+                val expected = when {
+                    i < 2 -> i + 1
+                    cells[2].right >= geometry.total.right -> null
+                    else -> 2
+                }
+                assertEquals("w=$w right[$i]", expected, atRight)
+                val justBefore = SuggestionStrip.slotIndexAt(geometry, Math.nextDown(cells[i].left), midY)
+                if (i > 0) {
+                    assertEquals("w=$w before[$i]", i - 1, justBefore)
+                } else {
+                    assertNull("w=$w before[0]", justBefore)
+                }
+            }
+            assertNull(SuggestionStrip.slotIndexAt(geometry, geometry.total.right, midY))
         }
     }
 
     @Test
-    fun suggestionStripGeometryHandlesNarrowAndZeroWidth() {
+    fun suggestionStripSlotsAreEqualAtCommonWidths() {
+        val metrics = testMetrics
+        val geometry = SuggestionStrip.geometry(1080f, metrics.stripHeight)
+        assertEquals(metrics.stripHeight, geometry.total.height, 0.001f)
+        assertEquals(1080f, geometry.total.width, 0.001f)
+        val cells = SuggestionStrip.slotRects(geometry)
+        assertEquals(3, cells.size)
+        assertEquals(360f, cells[0].width, 0.001f)
+        assertEquals(360f, cells[1].left, 0.001f)
+        assertEquals(720f, cells[2].left, 0.001f)
+        assertTrue(cells.all { it.left >= geometry.total.left && it.right <= geometry.total.right + 0.001f })
+        assertEquals(geometry.total.right, cells.last().right, 0.01f)
+    }
+
+    @Test
+    fun suggestionStripSlotsHandleNarrowAndZeroWidth() {
         val geometry = SuggestionStrip.geometry(100f, 126f)
         assertEquals(100f, geometry.total.width, 0.001f)
-        val cells = SuggestionStrip.chipRects(geometry, 3)
+        val cells = SuggestionStrip.slotRects(geometry)
         assertEquals(3, cells.size)
         assertEquals(0f, cells.first().left, 0.001f)
         assertEquals(100f, cells.last().right, 0.01f)
-        assertEquals(0, SuggestionStrip.chipIndexAt(geometry, 3, 1f, 10f))
-        assertEquals(2, SuggestionStrip.chipIndexAt(geometry, 3, 99f, 10f))
+        assertEquals(0, SuggestionStrip.slotIndexAt(geometry, 1f, 10f))
+        assertEquals(1, SuggestionStrip.slotIndexAt(geometry, 50f, 10f))
+        assertEquals(2, SuggestionStrip.slotIndexAt(geometry, 99f, 10f))
         val zeroWidth = SuggestionStrip.geometry(0f, 126f)
         assertEquals(0f, zeroWidth.total.width, 0.001f)
-        assertTrue(SuggestionStrip.chipRects(zeroWidth, 3).isEmpty())
-        assertNull(SuggestionStrip.chipIndexAt(zeroWidth, 3, 0f, 0f))
+        assertTrue(SuggestionStrip.slotRects(zeroWidth).isEmpty())
+        assertNull(SuggestionStrip.slotIndexAt(zeroWidth, 0f, 0f))
+        val zeroHeight = SuggestionStrip.geometry(100f, 0f)
+        assertTrue(SuggestionStrip.slotRects(zeroHeight).isEmpty())
+        assertNull(SuggestionStrip.slotIndexAt(zeroHeight, 10f, 0f))
         val negative = SuggestionStrip.geometry(-10f, -5f)
         assertEquals(0f, negative.total.width, 0.001f)
         assertEquals(0f, negative.total.height, 0.001f)
+        assertTrue(SuggestionStrip.slotRects(negative).isEmpty())
+        assertNull(SuggestionStrip.slotIndexAt(negative, 0f, 0f))
     }
 }
