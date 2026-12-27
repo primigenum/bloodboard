@@ -20,7 +20,21 @@ interface BloodBackend {
         maxEdits: Int,
         wantAutocorrect: Boolean,
     ): List<SuggestExItem>
+    fun suggestExCtx(
+        handle: Long,
+        word: String,
+        prev1: String,
+        prev2: String,
+        maxEdits: Int,
+        wantAutocorrect: Boolean,
+    ): List<SuggestExItem>
     fun close(handle: Long)
+    fun isKnown(handle: Long, word: String): Boolean
+    fun userAdd(handle: Long, word: String): Boolean
+    fun userClear(handle: Long): Boolean
+    fun learn(handle: Long, prev2: String, prev1: String, next: String, delta: Int): Boolean
+    fun learnClear(handle: Long): Boolean
+    fun setPersonalization(handle: Long, enabled: Boolean): Boolean
 }
 
 // JNI methods map to jni/blood_jni.c (Java_primigenum_blood_keyboard_BloodNative_*).
@@ -37,7 +51,27 @@ object BloodNative {
         maxEdits: Int,
         wantAutocorrect: Boolean,
     ): ByteArray?
+    external fun suggestExCtx(
+        handle: Long,
+        wordUtf8: ByteArray,
+        prev1Utf8: ByteArray,
+        prev2Utf8: ByteArray,
+        maxEdits: Int,
+        wantAutocorrect: Boolean,
+    ): ByteArray?
     external fun close(handle: Long)
+    external fun isKnown(handle: Long, wordUtf8: ByteArray): Int
+    external fun userAdd(handle: Long, wordUtf8: ByteArray): Int
+    external fun userClear(handle: Long): Int
+    external fun learn(
+        handle: Long,
+        prev2Utf8: ByteArray,
+        prev1Utf8: ByteArray,
+        nextUtf8: ByteArray,
+        delta: Int,
+    ): Int
+    external fun learnClear(handle: Long): Int
+    external fun setPersonalization(handle: Long, enabled: Boolean): Int
 }
 
 class JniBloodBackend : BloodBackend {
@@ -90,6 +124,25 @@ class JniBloodBackend : BloodBackend {
             )
         )
 
+    override fun suggestExCtx(
+        handle: Long,
+        word: String,
+        prev1: String,
+        prev2: String,
+        maxEdits: Int,
+        wantAutocorrect: Boolean,
+    ): List<SuggestExItem> =
+        WireDecoder.parseSuggestEx(
+            BloodNative.suggestExCtx(
+                handle,
+                word.toByteArray(Charsets.UTF_8),
+                prev1.toByteArray(Charsets.UTF_8),
+                prev2.toByteArray(Charsets.UTF_8),
+                maxEdits,
+                wantAutocorrect,
+            )
+        )
+
     override fun close(handle: Long) {
         try {
             BloodNative.close(handle)
@@ -97,6 +150,36 @@ class JniBloodBackend : BloodBackend {
             // Closing must never throw into the engine thread.
         }
     }
+
+    override fun isKnown(handle: Long, word: String): Boolean =
+        BloodNative.isKnown(handle, word.toByteArray(Charsets.UTF_8)) == 1
+
+    override fun userAdd(handle: Long, word: String): Boolean =
+        BloodNative.userAdd(handle, word.toByteArray(Charsets.UTF_8)) == 0
+
+    override fun userClear(handle: Long): Boolean =
+        BloodNative.userClear(handle) == 0
+
+    override fun learn(
+        handle: Long,
+        prev2: String,
+        prev1: String,
+        next: String,
+        delta: Int,
+    ): Boolean =
+        BloodNative.learn(
+            handle,
+            prev2.toByteArray(Charsets.UTF_8),
+            prev1.toByteArray(Charsets.UTF_8),
+            next.toByteArray(Charsets.UTF_8),
+            delta,
+        ) == 0
+
+    override fun learnClear(handle: Long): Boolean =
+        BloodNative.learnClear(handle) == 0
+
+    override fun setPersonalization(handle: Long, enabled: Boolean): Boolean =
+        BloodNative.setPersonalization(handle, enabled) == 0
 }
 
 /**
@@ -108,6 +191,8 @@ class BloodEngine(
     private val backend: BloodBackend = JniBloodBackend(),
     private val postToMain: (Runnable) -> Unit = { it.run() },
     private val clockNanos: () -> Long = { System.nanoTime() },
+    // Diagnostic sink: event code plus two integers, never text. Best effort only.
+    private val onDiag: (DiagEvent, Int, Int) -> Unit = { _, _, _ -> },
 ) {
     enum class Status { IDLE, LOADING, READY, UNAVAILABLE }
 
@@ -117,6 +202,10 @@ class BloodEngine(
 
     @Volatile
     private var handle: Long = 0L
+
+    // Desired personalization state, applied natively after init and on every change.
+    @Volatile
+    private var personalizationEnabled: Boolean = true
 
     private val generation = AtomicLong(0L)
     private val closeStarted = AtomicBoolean(false)
@@ -142,6 +231,7 @@ class BloodEngine(
         val prev: String,
         val wantAutocorrect: Boolean,
         val maxEdits: Int,
+        val prev2: String = "",
     )
 
     private data class CacheEntry(val result: EngineResult, val bytes: Long)
@@ -157,31 +247,65 @@ class BloodEngine(
 
     internal fun cacheStats(): CacheStats = CacheStats(cacheHits.get(), cacheMisses.get())
 
+    /** Keeps `start { packDir }` trailing-lambda callers working when no callback is needed. */
     fun start(packDirProvider: () -> String?) {
-        if (closed || status != Status.IDLE) return
+        start(packDirProvider, {})
+    }
+
+    /**
+     * Loads the backend and pack on the engine thread. [onReady] is invoked once via
+     * [postToMain] with whether the engine reached READY. Calling start on a closed
+     * engine reports false without touching the backend; a duplicate start while the
+     * engine is not IDLE is ignored without callback.
+     */
+    fun start(packDirProvider: () -> String?, onReady: (Boolean) -> Unit = {}) {
+        if (closed) {
+            postToMain { onReady(false) }
+            return
+        }
+        if (status != Status.IDLE) return
         status = Status.LOADING
         submit {
+            if (closed) {
+                postToMain { onReady(false) }
+                return@submit
+            }
             clearCacheInternal()
+            var exceptionStage = EXCEPTION_STAGE_LOAD
             try {
                 if (!backend.load()) {
                     status = Status.UNAVAILABLE
-                    return@submit
+                    emitDiag(DiagEvent.ENGINE_UNAVAILABLE_LOAD)
+                } else {
+                    exceptionStage = EXCEPTION_STAGE_PACK
+                    val packDir = packDirProvider()
+                    if (packDir.isNullOrEmpty()) {
+                        status = Status.UNAVAILABLE
+                        emitDiag(DiagEvent.ENGINE_UNAVAILABLE_PACK)
+                    } else {
+                        exceptionStage = EXCEPTION_STAGE_INIT
+                        val initialized = backend.init(packDir)
+                        if (initialized == 0L) {
+                            status = Status.UNAVAILABLE
+                            emitDiag(DiagEvent.ENGINE_UNAVAILABLE_INIT)
+                        } else {
+                            handle = initialized
+                            exceptionStage = EXCEPTION_STAGE_PERSONALIZATION
+                            if (!applyPersonalization(initialized, personalizationEnabled) && !personalizationEnabled) {
+                                status = Status.UNAVAILABLE
+                            } else {
+                                status = Status.READY
+                                emitDiag(DiagEvent.ENGINE_READY)
+                            }
+                        }
+                    }
                 }
-                val packDir = packDirProvider()
-                if (packDir.isNullOrEmpty()) {
-                    status = Status.UNAVAILABLE
-                    return@submit
-                }
-                val initialized = backend.init(packDir)
-                if (initialized == 0L) {
-                    status = Status.UNAVAILABLE
-                    return@submit
-                }
-                handle = initialized
-                status = Status.READY
             } catch (t: Throwable) {
                 status = Status.UNAVAILABLE
+                emitDiag(DiagEvent.ENGINE_UNAVAILABLE_EXCEPTION, exceptionStage)
             }
+            val ready = status == Status.READY && !closed
+            postToMain { onReady(ready) }
         }
     }
 
@@ -248,6 +372,143 @@ class BloodEngine(
         submit { clearCacheInternal() }
     }
 
+    fun userAdd(word: String, onDone: (Boolean) -> Unit = {}) {
+        mutate(onDone) { backend.userAdd(it, word) }
+    }
+
+    fun userClear(onDone: (Boolean) -> Unit = {}) {
+        mutate(onDone) { backend.userClear(it) }
+    }
+
+    fun learn(
+        prev2: String,
+        prev1: String,
+        next: String,
+        delta: Int = 1,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        mutate(onDone) { backend.learn(it, prev2, prev1, next, delta) }
+    }
+
+    fun learnClear(onDone: (Boolean) -> Unit = {}) {
+        mutate(onDone) { backend.learnClear(it) }
+    }
+
+    /**
+     * Replaces the engine's personalization state with the saved user lexicon and
+     * learning rows in one engine-thread task: clears both layers, then adds each word
+     * and learning row independently so one rejected item never aborts the rest. The
+     * cache is cleared once at the end. Callback receives false without touching the
+     * backend when the engine is closed or not READY, or when either clear throws.
+     */
+    fun replayPersonal(
+        words: List<String>,
+        entries: List<LearningEntry>,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        if (closed) {
+            postToMain { onDone(false) }
+            return
+        }
+        submit {
+            if (closed || status != Status.READY || handle == 0L) {
+                postToMain { onDone(false) }
+                return@submit
+            }
+            val activeHandle = handle
+            try {
+                backend.userClear(activeHandle)
+                backend.learnClear(activeHandle)
+            } catch (t: Throwable) {
+                postToMain { onDone(false) }
+                return@submit
+            }
+            for (word in words) {
+                try {
+                    backend.userAdd(activeHandle, word)
+                } catch (t: Throwable) {
+                    // One rejected word must not abort the rest of the replay.
+                }
+            }
+            for (entry in entries) {
+                try {
+                    backend.learn(
+                        activeHandle,
+                        entry.prev2,
+                        entry.prev1,
+                        entry.next,
+                        entry.count.coerceIn(1, LearningStore.MAX_COUNT),
+                    )
+                } catch (t: Throwable) {
+                    // One rejected learning row must not abort the rest of the replay.
+                }
+            }
+            clearCacheInternal()
+            postToMain { onDone(true) }
+        }
+    }
+
+    /**
+     * Stores the desired personalization flag and applies it on the engine thread. Failing to
+     * turn personalization off fails closed (UNAVAILABLE); failing to turn it on is ignored so
+     * an older native library without the personalization layer still serves predictions.
+     */
+    fun setPersonalization(enabled: Boolean) {
+        personalizationEnabled = enabled
+        if (closed) return
+        submit {
+            if (closed || status != Status.READY || handle == 0L) return@submit
+            applyPersonalization(handle, enabled)
+        }
+    }
+
+    private fun applyPersonalization(activeHandle: Long, enabled: Boolean): Boolean {
+        val ok = try {
+            backend.setPersonalization(activeHandle, enabled)
+        } catch (t: Throwable) {
+            false
+        }
+        if (ok) {
+            clearCacheInternal()
+        } else if (!enabled) {
+            status = Status.UNAVAILABLE
+            clearCacheInternal()
+            emitDiag(DiagEvent.ENGINE_UNAVAILABLE_PERSONALIZATION)
+        }
+        return ok
+    }
+
+    // A broken diagnostic sink must never abort or alter engine work.
+    private fun emitDiag(event: DiagEvent, value: Int = 0, detail: Int = 0) {
+        try {
+            onDiag(event, value, detail)
+        } catch (_: Throwable) {
+            // Diagnostics are best effort.
+        }
+    }
+
+    private fun mutate(onDone: (Boolean) -> Unit, action: (Long) -> Boolean) {
+        if (closed) {
+            postToMain { onDone(false) }
+            return
+        }
+        submit {
+            val ok = if (closed || status != Status.READY || handle == 0L) {
+                false
+            } else {
+                val activeHandle = handle
+                val result = try {
+                    action(activeHandle)
+                } catch (t: Throwable) {
+                    false
+                }
+                if (result) clearCacheInternal()
+                result
+            }
+            postToMain { onDone(ok) }
+        }
+    }
+
     private fun runRequest(request: SuggestionRequest): EngineResult {
         val activeHandle = handle
         if (activeHandle == 0L) return EngineResult()
@@ -264,19 +525,26 @@ class BloodEngine(
 
     private fun runWordRequest(activeHandle: Long, request: SuggestionRequest.ForWord): EngineResult {
         val maxEdits = maxEditsForWord(request.word)
-        val key = CacheKey(CacheKind.WORD, request.word, request.prev, request.autocorrect, maxEdits)
+        val key = CacheKey(CacheKind.WORD, request.word, request.prev, request.wantCorrections, maxEdits, request.prev2)
         return cached(key) {
-            val items = backend.suggestEx(
+            val items = backend.suggestExCtx(
                 activeHandle,
                 request.word,
                 request.prev,
+                request.prev2,
                 maxEdits,
-                request.autocorrect,
+                request.wantCorrections,
             )
+            val known = try {
+                backend.isKnown(activeHandle, request.word)
+            } catch (t: Throwable) {
+                false
+            }
             EngineResult(
                 corrections = items.filter { it.kind == SuggestionKind.CORRECTION },
                 splits = items.filter { it.kind == SuggestionKind.SPLIT },
                 prefixes = items.filter { it.kind == SuggestionKind.PREFIX },
+                known = known,
             )
         }
     }
@@ -320,6 +588,7 @@ class BloodEngine(
         splits = ArrayList(result.splits),
         prefixes = ArrayList(result.prefixes),
         nextWords = ArrayList(result.nextWords),
+        known = result.known,
     )
 
     private fun resultBytes(result: EngineResult): Long {
@@ -348,18 +617,25 @@ class BloodEngine(
 
     companion object {
         const val MAX_RESULT_AGE_NANOS = 500_000_000L
-        private const val WORD_SHORT_MAX_LETTERS = 5
+
+        // Stage codes carried in value on ENGINE_UNAVAILABLE_EXCEPTION.
+        internal const val EXCEPTION_STAGE_LOAD = 1
+        internal const val EXCEPTION_STAGE_PACK = 2
+        internal const val EXCEPTION_STAGE_INIT = 3
+        internal const val EXCEPTION_STAGE_PERSONALIZATION = 4
+
+        private const val WORD_LONG_MIN_LETTERS = 7
         private const val WORD_MAX_EDITS_SHORT = 1
         private const val WORD_MAX_EDITS_LONG = 2
         private const val CACHE_MAX_ENTRIES = 32
         private const val CACHE_MAX_BYTES = 64L * 1024L
 
         /**
-         * Adaptive edit budget: words up to 5 letters allow 1 edit, longer words allow 2 so
-         * typos in 6+ letter words still reach their candidate.
+         * Adaptive edit budget aligned with the core: fewer than 7 code points allow one
+         * edit (six-letter words stay conservative), 7 or more allow two.
          */
         internal fun maxEditsForWord(word: String): Int =
-            if (word.codePointCount(0, word.length) > WORD_SHORT_MAX_LETTERS) {
+            if (word.codePointCount(0, word.length) >= WORD_LONG_MIN_LETTERS) {
                 WORD_MAX_EDITS_LONG
             } else {
                 WORD_MAX_EDITS_SHORT

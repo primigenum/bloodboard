@@ -2,6 +2,7 @@ package primigenum.blood.keyboard
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -292,5 +293,191 @@ class BloodThemeTest {
             assertTrue(BloodTheme.contrastRatio(palette.textPrimary, palette.pageBackground) >= 7.0)
             assertTrue(BloodTheme.contrastRatio(palette.textSecondary, palette.pageBackground) >= 4.5)
         }
+    }
+
+    @Test
+    fun currencyKeyUsesOwnGoldTokensAndReadableTextInBothThemes() {
+        assertEquals(0xFFFFD166.toInt(), BloodTheme.CURRENCY_FILL)
+        assertEquals(0xFFFFF1C1.toInt(), BloodTheme.CURRENCY_BORDER)
+        assertEquals(0xFF0A0A0A.toInt(), BloodTheme.CURRENCY_TEXT)
+        assertEquals(0xFFE0A82E.toInt(), BloodTheme.CURRENCY_PRESSED_FILL)
+        assertEquals(0xFFFFF1C1.toInt(), BloodTheme.CURRENCY_PRESSED_BORDER)
+
+        for (palette in listOf(KeyboardPalettes.BLOOD, KeyboardPalettes.CLASSIC)) {
+            assertEquals(BloodTheme.CURRENCY_FILL, palette.currencyFill)
+            assertEquals(BloodTheme.CURRENCY_BORDER, palette.currencyBorder)
+            assertEquals(BloodTheme.CURRENCY_TEXT, palette.currencyText)
+            assertEquals(BloodTheme.CURRENCY_PRESSED_FILL, palette.currencyPressedFill)
+            assertEquals(BloodTheme.CURRENCY_PRESSED_BORDER, palette.currencyPressedBorder)
+            assertTrue(BloodTheme.contrastRatio(palette.currencyText, palette.currencyFill) >= 4.5)
+            assertTrue(
+                BloodTheme.contrastRatio(palette.currencyText, palette.currencyPressedFill) >= 4.5,
+            )
+        }
+    }
+
+    @Test
+    fun forSettingsWithoutOverrideReturnsBasePaletteWithCurrentRevealDefaults() {
+        assertEquals(BloodTheme.ACCENT, KeyboardPalettes.BLOOD.pressRevealStart)
+        assertEquals(BloodTheme.ACCENT_PRESSED, KeyboardPalettes.BLOOD.pressRevealEnd)
+        assertEquals(BloodTheme.ACCENT, KeyboardPalettes.CLASSIC.pressRevealStart)
+        assertEquals(BloodTheme.ACCENT_PRESSED, KeyboardPalettes.CLASSIC.pressRevealEnd)
+        for (theme in KeyboardTheme.entries) {
+            val base = KeyboardPalettes.forTheme(theme)
+            assertSame(base, KeyboardPalettes.forSettings(theme, null))
+            assertSame(base, KeyboardPalettes.forSettings(theme, ""))
+            assertSame(base, KeyboardPalettes.forSettings(theme, "not-a-color"))
+            assertSame(base, KeyboardPalettes.forSettings(theme, "#00FF00AA"))
+            assertSame(base, KeyboardPalettes.forSettings(theme, "00FF00"))
+            assertEquals(base, KeyboardPalettes.forSettings(theme, null))
+        }
+    }
+
+    @Test
+    fun bloodBorderOverrideDerivesPressedWhitenAndKeepsEverythingElse() {
+        val base = KeyboardPalettes.BLOOD
+        val color = 0xFF00FF00.toInt()
+        val pressed = BloodTheme.lerpColor(color, 0xFFFFFFFF.toInt(), 0.15f)
+        assertEquals(0xFF26FF26.toInt(), pressed)
+
+        val p = KeyboardPalettes.forSettings(KeyboardTheme.BLOOD, "#00ff00")
+        assertEquals(color, p.keyBorder)
+        for (border in listOf(
+            p.functionBorder,
+            p.layerBorder,
+            p.enterBorder,
+            p.shiftOnceBorder,
+            p.shiftOnBorder,
+            p.pressedBorder,
+        )) {
+            assertEquals(pressed, border)
+        }
+        assertEquals(color, p.popupBorder)
+        assertEquals(color, p.pressRevealStart)
+        assertEquals(pressed, p.pressRevealEnd)
+        assertEquals(
+            base.copy(
+                keyBorder = color,
+                functionBorder = pressed,
+                layerBorder = pressed,
+                enterBorder = pressed,
+                shiftOnceBorder = pressed,
+                shiftOnBorder = pressed,
+                pressedBorder = pressed,
+                popupBorder = color,
+                pressRevealStart = color,
+                pressRevealEnd = pressed,
+            ),
+            p,
+        )
+        assertEquals(base.stripBorder, p.stripBorder)
+        assertEquals(base.currencyBorder, p.currencyBorder)
+        assertEquals(base.currencyFill, p.currencyFill)
+        assertEquals(base.currencyPressedFill, p.currencyPressedFill)
+        assertEquals(base.keyFill, p.keyFill)
+        assertEquals(base.functionFill, p.functionFill)
+        assertEquals(base.keyText, p.keyText)
+
+        // Constants stay untouched after deriving any override.
+        assertEquals(BloodTheme.ACCENT, KeyboardPalettes.BLOOD.keyBorder)
+        assertEquals(BloodTheme.ACCENT_PRESSED, KeyboardPalettes.BLOOD.functionBorder)
+        assertEquals(BloodTheme.ACCENT_PRESSED, KeyboardPalettes.BLOOD.layerBorder)
+        assertEquals(BloodTheme.ACCENT_PRESSED, KeyboardPalettes.BLOOD.enterBorder)
+        assertEquals(BloodTheme.ACCENT_PRESSED, KeyboardPalettes.BLOOD.shiftOnceBorder)
+        assertEquals(BloodTheme.ACCENT_PRESSED, KeyboardPalettes.BLOOD.shiftOnBorder)
+        assertEquals(BloodTheme.ACCENT_PRESSED, KeyboardPalettes.BLOOD.pressedBorder)
+        assertEquals(BloodTheme.ACCENT, KeyboardPalettes.BLOOD.popupBorder)
+        assertEquals(BloodTheme.ACCENT, KeyboardPalettes.BLOOD.pressRevealStart)
+        assertEquals(BloodTheme.ACCENT_PRESSED, KeyboardPalettes.BLOOD.pressRevealEnd)
+    }
+
+    @Test
+    fun classicBorderOverrideDerivesOnlyPressedBorderAndKeepsEverythingElse() {
+        val base = KeyboardPalettes.CLASSIC
+        val color = 0xFF00FF00.toInt()
+        val pressed = BloodTheme.lerpColor(color, 0xFFFFFFFF.toInt(), 0.15f)
+        assertEquals(0xFF26FF26.toInt(), pressed)
+
+        val p = KeyboardPalettes.forSettings(KeyboardTheme.CLASSIC, "#00ff00")
+        assertEquals(color, p.keyBorder)
+        assertEquals(color, p.functionBorder)
+        assertEquals(color, p.layerBorder)
+        assertEquals(color, p.enterBorder)
+        assertEquals(color, p.shiftOnceBorder)
+        assertEquals(color, p.shiftOnBorder)
+        assertEquals(pressed, p.pressedBorder)
+        assertEquals(color, p.popupBorder)
+        assertEquals(base.pressRevealStart, p.pressRevealStart)
+        assertEquals(base.pressRevealEnd, p.pressRevealEnd)
+        assertEquals(
+            base.copy(
+                keyBorder = color,
+                functionBorder = color,
+                layerBorder = color,
+                enterBorder = color,
+                shiftOnceBorder = color,
+                shiftOnBorder = color,
+                pressedBorder = pressed,
+                popupBorder = color,
+            ),
+            p,
+        )
+        assertEquals(ClassicTheme.KEY_BORDER, p.stripBorder)
+        assertEquals(base.currencyBorder, p.currencyBorder)
+        assertEquals(base.currencyFill, p.currencyFill)
+        assertEquals(base.currencyPressedFill, p.currencyPressedFill)
+        assertEquals(base.keyFill, p.keyFill)
+        assertEquals(base.functionFill, p.functionFill)
+        assertEquals(base.pressedFill, p.pressedFill)
+
+        // Without an override Classic keeps its red pressed/popup borders.
+        assertSame(base, KeyboardPalettes.forSettings(KeyboardTheme.CLASSIC, null))
+        assertEquals(ClassicTheme.ACCENT, base.pressedBorder)
+        assertEquals(ClassicTheme.ACCENT, base.popupBorder)
+        assertEquals(ClassicTheme.KEY_BORDER, base.keyBorder)
+    }
+
+    @Test
+    fun borderOverridesDerivePerThemeForDistinctColorsWithoutMutatingBasePalettes() {
+        val bloodBase = KeyboardPalettes.BLOOD
+        val classicBase = KeyboardPalettes.CLASSIC
+        val colors = listOf("#00FF00", "#3366CC")
+        for (raw in colors) {
+            val color = HexColor.toArgb(raw)!!
+            val pressed = BloodTheme.lerpColor(color, 0xFFFFFFFF.toInt(), 0.15f)
+            val blood = KeyboardPalettes.forSettings(KeyboardTheme.BLOOD, raw.lowercase())
+            val classic = KeyboardPalettes.forSettings(KeyboardTheme.CLASSIC, raw.lowercase())
+            assertEquals(color, blood.keyBorder)
+            assertEquals(pressed, blood.functionBorder)
+            assertEquals(pressed, blood.pressedBorder)
+            assertEquals(color, blood.popupBorder)
+            assertEquals(color, blood.pressRevealStart)
+            assertEquals(pressed, blood.pressRevealEnd)
+            assertEquals(color, classic.keyBorder)
+            assertEquals(color, classic.functionBorder)
+            assertEquals(pressed, classic.pressedBorder)
+            assertEquals(color, classic.popupBorder)
+            assertEquals(classicBase.pressRevealStart, classic.pressRevealStart)
+            assertEquals(classicBase.pressRevealEnd, classic.pressRevealEnd)
+            assertEquals(bloodBase.stripBorder, blood.stripBorder)
+            assertEquals(classicBase.stripBorder, classic.stripBorder)
+            assertTrue(
+                blood.functionBorder != classic.functionBorder ||
+                    blood.pressRevealStart != classic.pressRevealStart,
+            )
+            for (palette in listOf(blood, classic)) {
+                assertEquals(bloodBase.currencyFill, palette.currencyFill)
+                assertEquals(bloodBase.currencyBorder, palette.currencyBorder)
+                assertEquals(bloodBase.currencyPressedFill, palette.currencyPressedFill)
+                assertEquals(bloodBase.currencyPressedBorder, palette.currencyPressedBorder)
+            }
+        }
+        assertEquals(KeyboardPalettes.BLOOD, bloodBase)
+        assertEquals(KeyboardPalettes.CLASSIC, classicBase)
+        assertEquals(BloodTheme.ACCENT, bloodBase.keyBorder)
+        assertEquals(BloodTheme.ACCENT_PRESSED, bloodBase.functionBorder)
+        assertEquals(ClassicTheme.KEY_BORDER, classicBase.keyBorder)
+        assertEquals(ClassicTheme.ACCENT, classicBase.pressedBorder)
+        assertEquals(ClassicTheme.ACCENT, classicBase.popupBorder)
     }
 }

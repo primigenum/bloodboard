@@ -22,6 +22,22 @@ enum class KeyShape(val storageValue: String) {
     }
 }
 
+enum class Currency(val symbol: String, val storageValue: String) {
+    EUR("€", "eur"),
+    USD("$", "usd"),
+    GBP("£", "gbp"),
+    JPY("¥", "jpy");
+
+    companion object {
+        val DEFAULT: Currency = EUR
+
+        fun fromStorage(raw: String?): Currency {
+            val normalized = raw?.trim()?.lowercase()
+            return entries.firstOrNull { it.storageValue == normalized } ?: DEFAULT
+        }
+    }
+}
+
 data class KeyboardSettings(
     val autocorrect: Boolean = DEFAULT_AUTOCORRECT,
     val suggestions: Boolean = DEFAULT_SUGGESTIONS,
@@ -29,6 +45,9 @@ data class KeyboardSettings(
     val keyShape: KeyShape = DEFAULT_KEY_SHAPE,
     val activePack: String? = null,
     val languageKey: Boolean = DEFAULT_LANGUAGE_KEY,
+    val currency: Currency = DEFAULT_CURRENCY,
+    val borderColorBlood: String? = null,
+    val borderColorClassic: String? = null,
 ) {
     companion object {
         const val PREFS_NAME = "bloodboard_settings"
@@ -38,13 +57,17 @@ data class KeyboardSettings(
         const val KEY_KEY_SHAPE = "key_shape"
         const val KEY_ACTIVE_PACK = "active_pack"
         const val KEY_LANGUAGE_KEY = "language_key"
+        const val KEY_CURRENCY = "currency"
+        const val KEY_BORDER_COLOR_BLOOD = "border_color_blood"
+        const val KEY_BORDER_COLOR_CLASSIC = "border_color_classic"
 
-        const val DEFAULT_AUTOCORRECT = true
+        const val DEFAULT_AUTOCORRECT = false
         const val DEFAULT_SUGGESTIONS = true
         val DEFAULT_THEME: KeyboardTheme = KeyboardTheme.BLOOD
         val DEFAULT_KEY_SHAPE: KeyShape = KeyShape.DEFAULT
         val DEFAULT_ACTIVE_PACK: String? = null
         const val DEFAULT_LANGUAGE_KEY = true
+        val DEFAULT_CURRENCY: Currency = Currency.EUR
         val DEFAULT = KeyboardSettings()
 
         fun fromRaw(
@@ -54,6 +77,9 @@ data class KeyboardSettings(
             keyShape: String? = null,
             activePack: String? = null,
             languageKey: Boolean? = null,
+            currency: String? = null,
+            borderColorBlood: String? = null,
+            borderColorClassic: String? = null,
         ): KeyboardSettings = KeyboardSettings(
             autocorrect = autocorrect ?: DEFAULT_AUTOCORRECT,
             suggestions = suggestions ?: DEFAULT_SUGGESTIONS,
@@ -61,11 +87,19 @@ data class KeyboardSettings(
             keyShape = parseKeyShape(keyShape),
             activePack = parseActivePack(activePack),
             languageKey = languageKey ?: DEFAULT_LANGUAGE_KEY,
+            currency = parseCurrency(currency),
+            borderColorBlood = parseBorderColor(borderColorBlood),
+            borderColorClassic = parseBorderColor(borderColorClassic),
         )
 
         fun parseTheme(raw: String?): KeyboardTheme = KeyboardTheme.fromStorage(raw)
 
         fun parseKeyShape(raw: String?): KeyShape = KeyShape.fromStorage(raw)
+
+        fun parseCurrency(raw: String?): Currency = Currency.fromStorage(raw)
+
+        /** Canonical `#RRGGBB` override or null (default theme border); see [HexColor]. */
+        fun parseBorderColor(raw: String?): String? = HexColor.normalize(raw)
 
         /** Pack ids share the catalog id shape; unknown or malformed values fall back to null. */
         fun parseActivePack(raw: String?): String? {

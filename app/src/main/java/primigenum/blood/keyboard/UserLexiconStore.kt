@@ -1,0 +1,136 @@
+package primigenum.blood.keyboard
+
+// Pure-JVM user dictionary persistence, kept separate from learning data.
+// Files live under <filesDir>/teclado_blood/user/<packId>/, outside the installed
+// pack tree so pack installs and removals never touch them. No Android imports.
+
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.Locale
+
+object UserLexiconStore {
+    const val FILE_NAME = "lexicon.txt"
+    const val HEADER = "blood-lexicon-v1"
+    const val MAX_WORDS = 2000
+    const val MAX_WORD_SCALARS = 32
+    const val MAX_WORD_BYTES = 128
+
+    fun fileFor(filesDir: File, packId: String): File? =
+        userDataFile(filesDir, packId, FILE_NAME)
+
+    fun isValidWord(word: String): Boolean {
+        if (word.isEmpty()) return false
+        if (word.codePointCount(0, word.length) > MAX_WORD_SCALARS) return false
+        if (word.toByteArray(Charsets.UTF_8).size > MAX_WORD_BYTES) return false
+        var index = 0
+        while (index < word.length) {
+            val codePoint = word.codePointAt(index)
+            if (Character.isWhitespace(codePoint) ||
+                Character.isSpaceChar(codePoint) ||
+                Character.isISOControl(codePoint)
+            ) {
+                return false
+            }
+            index += Character.charCount(codePoint)
+        }
+        return true
+    }
+
+    fun normalize(words: List<String>): List<String> {
+        val seen = HashSet<String>()
+        val result = ArrayList<String>()
+        for (word in words) {
+            if (!isValidWord(word)) continue
+            if (!seen.add(word.lowercase(Locale.ROOT))) continue
+            result.add(word)
+            if (result.size >= MAX_WORDS) break
+        }
+        return result
+    }
+
+    fun parse(text: String): List<String> {
+        val lines = text.split('\n')
+        if (lines.isEmpty() || lines[0] != HEADER) return emptyList()
+        return normalize(lines.drop(1))
+    }
+
+    fun format(words: List<String>): String {
+        val normalized = normalize(words)
+        val builder = StringBuilder()
+        builder.append(HEADER).append('\n')
+        for (word in normalized) builder.append(word).append('\n')
+        return builder.toString()
+    }
+
+    fun withWord(words: List<String>, word: String): List<String> {
+        val current = normalize(words)
+        if (!isValidWord(word)) return current
+        if (current.size >= MAX_WORDS) return current
+        val key = word.lowercase(Locale.ROOT)
+        if (current.any { it.lowercase(Locale.ROOT) == key }) return current
+        return current + word
+    }
+
+    fun withoutWord(words: List<String>, word: String): List<String> {
+        val current = normalize(words)
+        val key = word.lowercase(Locale.ROOT)
+        if (current.none { it.lowercase(Locale.ROOT) == key }) return current
+        return current.filter { it.lowercase(Locale.ROOT) != key }
+    }
+
+    fun load(filesDir: File, packId: String): List<String> {
+        val file = fileFor(filesDir, packId) ?: return emptyList()
+        return try {
+            if (!file.isFile) emptyList() else parse(file.readText(Charsets.UTF_8))
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    // Clearing the lexicon is saving an empty list; the file keeps only its header.
+    fun save(filesDir: File, packId: String, words: List<String>): Boolean {
+        val file = fileFor(filesDir, packId) ?: return false
+        return writeAtomically(file, format(words))
+    }
+}
+
+// Shared pack-scoped user data path; pack ids are validated exactly like the catalog
+// ([a-z]{2,8}) so traversal attempts never resolve to a file.
+internal fun userDataFile(filesDir: File, packId: String, fileName: String): File? {
+    if (!PackCatalog.ID_PATTERN.matches(packId)) return null
+    val userDir = File(File(filesDir, PackStore.ROOT_DIR), "user")
+    return File(File(userDir, packId), fileName)
+}
+
+// Temp file in the same directory + atomic rename, with a non-atomic fallback on file
+// systems that reject ATOMIC_MOVE; the temp file is removed on any failure.
+internal fun writeAtomically(target: File, text: String): Boolean {
+    val dir = target.parentFile ?: return false
+    if (!dir.isDirectory && !dir.mkdirs()) return false
+    val tmp = File(dir, target.name + ".tmp")
+    tmp.delete()
+    return try {
+        FileOutputStream(tmp).use { out ->
+            out.write(text.toByteArray(Charsets.UTF_8))
+            out.flush()
+            out.fd.sync()
+        }
+        try {
+            Files.move(
+                tmp.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (e: AtomicMoveNotSupportedException) {
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+        true
+    } catch (e: Exception) {
+        tmp.delete()
+        false
+    }
+}

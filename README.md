@@ -14,66 +14,83 @@ la app no tiene permiso `INTERNET` ni codigo de red.
 |---|---|
 | Paquete | `primigenum.blood.keyboard` |
 | Servicio IME | `primigenum.blood.keyboard/.TecladoBloodService` |
-| Version | `0.1.12-blood` (versionCode `13`) |
+| Version | `0.1.26-blood` (versionCode `27`) |
 | ABI de la release | `arm64-v8a` |
 | Android | minSdk 28 (Android 9), targetSdk 35, compileSdk 35 |
 | Permisos | ninguno (sin `INTERNET`) |
-| APK release | `bloodboard-0.1.12-blood.apk`, 985653 bytes |
-| SHA-256 del APK | `e3278cf47f211f2ba23f51992fe1508f2a4c2180b1ea4d206a26b333eedb8310` |
+| APK release | `bloodboard-0.1.26-blood.apk`, 1206673 bytes |
+| SHA-256 del APK | `4dc37c55d82260696fadfd125e48a99be0f6251cfae93b0bc184e1fb28b56315` |
+| APK debug | `bloodboard-0.1.26-blood-debug.apk`, 4424680 bytes, SHA-256 `c5b82daa95c6e95052fe28ae7fd8ccce3918530c19cb68672b4d96bea21ecfe3` |
+| `mapping.txt` release | 1903123 bytes, SHA-256 `15246b939e640f2d2991757adcbe8fd76d9b13d9cdf3f0e033bc7b39319874d4` |
+| Pack ES del catalogo | `0.2.3` (`es-0.2.3.zip`, 727687 bytes) |
 | Licencia | MIT-0 (ver `LICENSE` y `NOTICE`) |
 
 ## Descargas
 
-La distribucion son dos releases de GitHub en `primigenum/bloodboard`. Hacen falta
-dos porque las URLs de los packs llevan la version del pack y estan fijadas dentro
-del catalogo embebido en el APK:
+La distribucion son releases de GitHub en `primigenum/bloodboard`. Hacen falta
+varias porque las URLs de los packs llevan la version del pack y estan fijadas
+dentro del catalogo embebido en el APK:
 
-- `v0.1.0`: APK release, packs EN/RU, `catalog.json` y `SHA256SUMS`.
+- `v0.1.0`: APK release `0.1.26-blood`, packs EN/RU 0.1.0, `catalog.json` y `SHA256SUMS` (pendiente de publicar).
 - `v0.2.1`: historico, pack ES 0.2.1, `catalog.json` y `SHA256SUMS`.
-- `v0.2.2`: pack ES 0.2.2, `catalog.json` y `SHA256SUMS` (assets pendientes de publicar).
+- `v0.2.2`: historico, pack ES 0.2.2, `catalog.json` y `SHA256SUMS`.
+- `v0.2.3`: pack ES 0.2.3, `catalog.json` y `SHA256SUMS` (pendiente de publicar).
 
 Paginas de release:
 
 - `https://github.com/primigenum/bloodboard/releases/tag/v0.1.0`
 - `https://github.com/primigenum/bloodboard/releases/tag/v0.2.1`
 - `https://github.com/primigenum/bloodboard/releases/tag/v0.2.2`
+- `https://github.com/primigenum/bloodboard/releases/tag/v0.2.3`
 
 ### Assets de `v0.1.0`
 
 | Fichero | Bytes | SHA-256 | URL |
 |---|---|---|---|
-| `bloodboard-0.1.12-blood.apk` | 985653 | `e3278cf47f211f2ba23f51992fe1508f2a4c2180b1ea4d206a26b333eedb8310` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.12-blood.apk` |
+| `bloodboard-0.1.26-blood.apk` | 1206673 | `4dc37c55d82260696fadfd125e48a99be0f6251cfae93b0bc184e1fb28b56315` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.26-blood.apk` |
 | `en-0.1.0.zip` | 273436 | `725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip` |
 | `ru-0.1.0.zip` | 307024 | `ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip` |
-| `catalog.json` | 1848 | `4a12374d005debf6abb9b47a59936984b30a2f2121b71b59a018ffcd7d9bb14c` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/catalog.json` |
+| `catalog.json` | 1848 | `240d2af26446bea2c6a4c8608388c931d8e31571d9855a42a3c8f8f2c97c1d28` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/catalog.json` |
 | `SHA256SUMS` | pendiente | pendiente de publicar | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/SHA256SUMS` |
 
-### Assets de `v0.2.2`
+### Assets de `v0.2.2` (historico)
 
 | Fichero | Bytes | SHA-256 | URL |
 |---|---|---|---|
 | `es-0.2.2.zip` | 253027 | `54d4d16c769fd51f9895afe5a84631fa275f7042002494622bf887f271b820ee` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.2/es-0.2.2.zip` |
-| `catalog.json` | 1848 | `4a12374d005debf6abb9b47a59936984b30a2f2121b71b59a018ffcd7d9bb14c` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.2/catalog.json` |
 | `SHA256SUMS` | pendiente | pendiente de publicar | `https://github.com/primigenum/bloodboard/releases/download/v0.2.2/SHA256SUMS` |
 
-`catalog.json` es el mismo fichero en los releases de assets (y el mismo que va
+### Assets de `v0.2.3`
+
+| Fichero | Bytes | SHA-256 | URL |
+|---|---|---|---|
+| `es-0.2.3.zip` | 727687 | `cd5b68bc183f13e5ec8e71d0996a380953de4f8883dbaf94707397902652504b` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.3/es-0.2.3.zip` |
+| `catalog.json` | 1848 | `240d2af26446bea2c6a4c8608388c931d8e31571d9855a42a3c8f8f2c97c1d28` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.3/catalog.json` |
+| `SHA256SUMS` | pendiente | pendiente de publicar | `https://github.com/primigenum/bloodboard/releases/download/v0.2.3/SHA256SUMS` |
+
+`catalog.json` es el mismo fichero en los releases vigentes (y el mismo que va
 embebido en el APK): lista los tres packs con id, version, layout, tamano,
-SHA-256, licencia y URL de descarga. La app no descarga nada: los zips se bajan
-con el navegador o con `gh`/`curl` y se importan desde Ajustes. Los assets de
-`v0.2.2` y la APK `0.1.12` estan pendientes de publicacion; hasta entonces sus
-URLs devuelven 404.
+SHA-256, licencia y URL de descarga; el pack ES vigente es `0.2.3` (lexico de
+25509 palabras, 135081 n-gramas, 2096687 bytes de `ngrams.txt`). La app no
+descarga nada: los zips se bajan con el navegador o con `gh`/`curl` y se importan
+desde Ajustes. Los assets de `v0.1.0` y de `v0.2.3` estan pendientes de
+publicacion; hasta entonces sus URLs devuelven 404 y los ficheros se entregan en
+local (`teclado_blood_core/build/packs/es-0.2.3.zip`,
+`teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.1.26-blood.apk` y
+`teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.1.26-blood-debug.apk`). Las
+filas de `v0.2.1`/`v0.2.2` son historicas y se conservan como referencia.
 
 ### Verificar integridad
 
 Con GitHub CLI (`gh` autenticado o no, los repos son publicos):
 
 ```sh
-mkdir -p bloodboard-v0.1.0 bloodboard-v0.2.2
+mkdir -p bloodboard-v0.1.0 bloodboard-v0.2.3
 gh release download v0.1.0 -R primigenum/bloodboard -D bloodboard-v0.1.0
-gh release download v0.2.2 -R primigenum/bloodboard -D bloodboard-v0.2.2
+gh release download v0.2.3 -R primigenum/bloodboard -D bloodboard-v0.2.3
 cd bloodboard-v0.1.0
 sha256sum -c SHA256SUMS
-cd ../bloodboard-v0.2.2
+cd ../bloodboard-v0.2.3
 sha256sum -c SHA256SUMS
 ```
 
@@ -81,19 +98,19 @@ Salida esperada: todas las lineas indican coincidencia (en locale ingles
 `OK`; en espanol `La suma coincide`):
 
 ```text
-bloodboard-0.1.12-blood.apk: OK
+bloodboard-0.1.26-blood.apk: OK
 catalog.json: OK
 en-0.1.0.zip: OK
 ru-0.1.0.zip: OK
 catalog.json: OK
-es-0.2.2.zip: OK
+es-0.2.3.zip: OK
 ```
 
 Alternativa con `curl` para un fichero concreto:
 
 ```sh
-curl -fL -O https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.12-blood.apk
-sha256sum bloodboard-0.1.12-blood.apk
+curl -fL -O https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.26-blood.apk
+sha256sum bloodboard-0.1.26-blood.apk
 ```
 
 El SHA-256 debe ser exactamente el de la tabla. Si no coincide, borra el fichero y
@@ -105,7 +122,7 @@ Requisito: Android 9 o superior en un dispositivo `arm64-v8a` y `adb` con el
 dispositivo autorizado (`adb devices` debe mostrar `<serial> device`).
 
 ```sh
-adb install -r bloodboard-0.1.12-blood.apk
+adb install -r bloodboard-0.1.26-blood.apk
 # Success
 adb shell ime enable primigenum.blood.keyboard/.TecladoBloodService
 adb shell ime set primigenum.blood.keyboard/.TecladoBloodService
@@ -117,7 +134,7 @@ Para llevar el pack ES al dispositivo (opcional; solo si se va a importar por el
 selector de archivos del sistema):
 
 ```sh
-adb push es-0.2.2.zip /sdcard/Download/es-0.2.2.zip
+adb push es-0.2.3.zip /sdcard/Download/es-0.2.3.zip
 ```
 
 Despues abre Ajustes de BloodBoard en el teclado y elige **Importar pack** (ver
@@ -129,7 +146,7 @@ en un dispositivo limpio.
 
 ## Instalacion manual (personas)
 
-1. Descarga `bloodboard-0.1.12-blood.apk` desde la pagina del release `v0.1.0`
+1. Descarga `bloodboard-0.1.26-blood.apk` desde la pagina del release `v0.1.0`
    (`https://github.com/primigenum/bloodboard/releases/tag/v0.1.0`) en el navegador
    del movil.
 2. Toca el `.apk` descargado. Si Android pide permiso para instalar apps
@@ -142,11 +159,11 @@ en un dispositivo limpio.
 4. Abre Ajustes de BloodBoard: manten pulsado **Intro** unos 0.5 s y toca la
    opcion **Ajustes** del popup.
 5. Importa un pack: descarga en el navegador el zip que quieras
-   (`es-0.2.2.zip` para espanol; `en-0.1.0.zip` o `ru-0.1.0.zip` para ingles o
+   (`es-0.2.3.zip` para espanol; `en-0.1.0.zip` o `ru-0.1.0.zip` para ingles o
    ruso), abre Ajustes de BloodBoard -> **DICCIONARIOS** -> **Importar pack** y elige
    el zip descargado en el selector de archivos del sistema. La app comprueba
    tamano y SHA-256 contra el catalogo; si no coinciden rechaza el archivo y
-   conserva el pack anterior. Al terminar aparece `Pack es 0.2.2 instalado` (o el
+   conserva el pack anterior. Al terminar aparece `Pack es 0.2.3 instalado` (o el
    idioma correspondiente); si no estaba activo, pulsa **Activo** en ese pack para
    seleccionarlo.
 6. Cambia de idioma con la tecla `ES`/`EN`/`RU` (si esta visible) o desde Ajustes;
@@ -159,10 +176,205 @@ en un dispositivo limpio.
 
 ## Uso y ajustes
 
-- **Autocorreccion** y **Sugerencias**: se activan o desactivan en Ajustes.
+- **Aplicar corrección automática** y **Sugerencias**: se activan o desactivan en
+  Ajustes. Por defecto **Sugerencias** está activo y **Aplicar corrección
+  automática** desactivado: al escribir `bken` aparecen arriba los chips `bien` y
+  `buen` sin cambiar el texto; espacio, signo y Enter dejan `bken` tal cual, y tocar
+  un chip reemplaza solo esa palabra. Si se activa la corrección automática,
+  espacio y signo aplican la corrección; Enter nunca autocorrige.
+- **Sugerencias contextuales**: el motor usa las dos palabras anteriores
+  (`prev1`/`prev2`, `suggest_ex_ctx`): tras `hola` + `q` el chip superior es
+  `qué`, tras `hola que` + `t` es `tal`, y la prediccion de siguiente palabra
+  propone `qué` tras `hola` y `tal` tras `hola que`. La franja tiene 3 huecos
+  fijos e iguales (izquierda, centro, derecha): muestra como maximo 3 chips con
+  prioridad correccion > split > prefijo y es estatica (no revisa ni cambia texto
+  en segundo plano).
+- **Correccion contextual de palabras cortas**: para palabras desconocidas de
+  2–3 caracteres el motor propone una `C` (chip) si hay una palabra del lexico a
+  1 edicion que continue el bigrama (`prev1`) o el trigrama (`prev2`/`prev1`),
+  con margen de 1.5 sobre la segunda candidata; siempre `auto=false` (el chip
+  nunca se aplica solo con espacio o signo). Ejemplos: `Hola que tsl` -> chip
+  `tal` (`Tsl` -> `Tal`), `no entiendo por qe` -> `que`, `eso es mu raro` ->
+  `muy`, `me boy a casa` -> `voy`. Excepcion real: `boy` tras `yo` devuelve
+  `soy` y `voy` (`yo soy` pesa 414 en el corpus frente a `yo voy` 62). Sin
+  contexto (`tsl` suelto o `tsl zzz`) no hay `C`, y las palabras conocidas no
+  reciben `C`. La app pide correcciones desde 2 caracteres
+  (`MIN_CORRECTION_SCALARS = 2`), pero la autocorreccion automatica en frontera
+  sigue exigiendo al menos 4 (`MIN_AUTOCORRECT_LENGTH = 4`): una palabra corta
+  muestra chip y nunca se autocorrige al pulsar espacio o signo.
+- **Cursor, seleccion y edicion segura**: una seleccion de texto limpia los chips
+  y la composicion; tocar un chip obsoleto no cambia el texto. Mover el cursor a
+  mitad de palabra limpia los chips y no sustituye nada; al volver al final se
+  recalculan. Un chip `Replace` valida la palabra anterior real, no reemplaza si
+  hay seleccion ni a mitad de palabra, evita doblar el espacio cuando ya hay un
+  espacio o signo detras y no sustituye palabras de mas de 32 caracteres. Las
+  peticiones se deduplican por posicion (ocurrencias identicas) y los resultados
+  tardios tras cambiar la seleccion se descartan.
+- **Chip de prefijo y composicion**: si escribes `deber`, borras una letra y la
+  vuelves a teclear, la palabra sigue siendo contexto de las sugerencias: al
+  teclear al final de una palabra confirmada la app readopta la palabra completa
+  (no solo la letra nueva) para que el motor proponga `deberías` como prefijo. Al
+  tocar un chip `PREFIX` sin composicion activa la app reemplaza la palabra
+  anterior por el chip (por ejemplo `deber` + `deberías` deja `deberías `) en vez
+  de insertarlo detras; solo reemplaza si el chip extiende la palabra (sin
+  distinguir mayusculas), la palabra tiene 32 escalares o menos y el texto previo
+  coincide, y no hace nada si hay seleccion o el cursor esta a mitad de palabra.
+  Antes de aplicar el chip se comprueba que el texto real antes del cursor
+  (`textBeforeCursor(composition.length)`) coincide con la composicion local: si
+  coincide, aunque el host haya perdido la region de composicion, el chip sigue
+  por la rama de insercion con commit determinista (borra la composicion con
+  `deleteSurroundingText` y luego escribe con `commitText`, con respaldo al
+  `commitText` actual si el borrado falla), de modo que no duplica la palabra;
+  solo si el texto real ya no coincide se limpia la composicion local y el chip
+  se decide como sobre palabra confirmada. Si el campo rechaza la escritura
+  final, se restaura la palabra anterior o la composicion borrada para no perder
+  texto; al borrar con
+  composicion un rechazo de `setComposingText` no avanza el estado local. Si el
+  campo se reinicia con `restarting` y la misma conexion, la composicion no se
+  descarta.
+- **Splits y errata unica**: ademas de los splits exactos (`holamundo` ->
+  `hola mundo`), si la pasada exacta no da split el motor tolera 1 errata en la
+  palabra: 2 piezas con 1 edicion total (letra que falta, sobra, cambia o se
+  transpone) en una pieza y la otra exacta, palabra de 5 a 16 caracteres, pieza
+  aproximada de 3 o mas. Ejemplos: `Holanque`/`holanque`/`HOLANQUE` ->
+  `Hola que`/`hola que`/`HOLA QUE`, `holque`, `holsque`, `holaquw` y `holaqeu`
+  -> `hola que`. Palabras conocidas, `Mixed`, digitos, simbolos, `holaqu` y
+  `holaq` no dan split. El split nunca autocorrige (`auto=false`): solo cambia el
+  texto al tocar su chip.
+- **Franja de 3 huecos**: la sugerencia mas probable (`chips[0]`) va al centro,
+  aunque sea `+ Añadir` o una prediccion de siguiente palabra si es el unico chip o
+  el primero. Para el resto, en orden: los chips de palabra nueva (siguiente
+  palabra y `+ Añadir`) prefieren la derecha y los demas (correcciones, splits y
+  prefijos) la izquierda; si el hueco preferido esta ocupado usan el otro y los
+  desbordes se descartan. Tocar un hueco vacio no hace nada; solo responden los
+  chips visibles, sin cambiar texto en segundo plano.
+- **Chip `+ Añadir` / diccionario de usuario**: con **Sugerencias** activo, motor
+  listo (`READY`) y pack activo, al escribir una palabra valida de al menos 2
+  caracteres que el motor no conoce, la franja añade al final `+ Añadir «palabra»`
+  solo si queda hueco: los chips del motor (correccion > split > prefijo, hasta 3)
+  nunca se desplazan; con 3 chips del motor no cabe `+ Añadir`; con 0-2 entra en el
+  hueco libre (centro si es el unico chip; derecha junto a 1-2 chips del motor, por
+  ejemplo `Hola que` al centro y `+ Añadir «Holanque»` a la derecha). Un prefijo
+  `P` ya no suprime `+ Añadir` y no se duplica el texto tecleado. Tocarlo solo
+  añade la palabra al diccionario de usuario del pack activo,
+  sin cambiar el texto ni el cursor: a partir de ahi el motor la trata como conocida
+  (sin autocorreccion ni chips de correccion) y la ofrece como prefijo. Si
+  **Sugerencias** esta desactivado, el sistema pide
+  `noSuggestions`/`noPersonalizedLearning` o no hay motor `READY`, el chip no
+  aparece; sin pack activo no hay chips y se muestra el aviso `NO_DICTIONARY`,
+  mientras que con pack activo y motor no listo la franja queda vacia sin aviso.
+- **Aprendizaje local**: con **Sugerencias** activo, la app aprende de la escritura
+  (pares y trigramas de palabras confirmadas, delta 1) y refuerza las predicciones
+  que tocas (delta 4) usando las dos palabras anteriores; mejora la siguiente
+  palabra y el ranking contextual, nunca añade palabras al diccionario por su
+  cuenta. Solo aprende palabras formadas por letras Unicode de 1 a 32 escalares
+  (`LearningStore.isLearnableWord`), no aprende en seleccion, borrados, cursor ni
+  con sugerencias apagadas. Los datos se guardan en el almacen privado de la app
+  con un debounce de 750 ms y se vuelcan al cambiar de campo o de pack. El formato
+  es `learning.tsv` v2 (`blood-learning-v2`, columnas
+  `prev2/prev1/next/count/lastSeenEpochDay`, maximo 4000 filas, contador
+  <= 1 000 000); las filas caducan tras 90 dias sin uso y se poda por contador,
+  ultimo uso y clave; un `learning.tsv` v1 se lee fechandolo con el dia actual y se
+  reescribe en v2. Las palabras borradas se guardan en `learning_blocklist.txt`
+  (`blood-learning-blocklist-v1`, minusculas, maximo 2000 FIFO) y dejan de
+  aprenderse; la lista negra no se exporta.
+- **Tarjetas MI DICCIONARIO y APRENDIZAJE LOCAL**: en Ajustes, separadas entre si,
+  muestran el contenido del pack activo. MI DICCIONARIO lista las palabras y tiene
+  `Borrar` por palabra, `Borrar todo` con confirmacion, **Exportar** e **Importar**.
+  APRENDIZAJE LOCAL muestra el resumen (`N palabras · M contextos · 4000 máximo ·
+  se limpian solas tras 90 días sin uso`) y el interruptor **Mostrar palabras
+  aprendidas**, desactivado por defecto y no persistente; con un pack activo
+  **Exportar** e **Importar** estan siempre visibles y `Borrar todo` mientras hay
+  filas, independientemente del interruptor, y la lista con `Borrar` por palabra
+  aparece solo al activarlo (sin pack activo se ocultan resumen, interruptor,
+  acciones y lista). `Borrar` sobre una palabra
+  aprendida la anade a la lista negra y elimina sus filas (no vuelve a
+  aprenderse); `Borrar todo` limpia filas y lista negra. Borrar el diccionario no
+  toca el aprendizaje (ni al reves). Limites: diccionario de usuario 2000 palabras
+  (maximo 32 escalares Unicode y 128 bytes UTF-8); aprendizaje 4000 filas con
+  contador <= 1 000 000. **Exportar/Importar** usan el selector SAF del sistema
+  (sin permisos de almacenamiento): exportar pide aceptar el aviso de que el
+  fichero es texto plano sin cifrar (la ubicacion elegida puede ser una nube) y
+  escribe directo al URI elegido, sin recuentos previos; importar muestra una
+  confirmacion con recuentos (añadidas / ya existentes / no validas / total, o
+  filas nuevas / actualizadas / total), escribe en local solo al confirmar y no
+  cambia nada si se cancela. Diccionario: `blood-lexicon-v1`, merge
+  case-insensitive conservando la grafia existente, rechaza un resultado de mas de
+  2000 palabras sin recortar; aprendizaje: `.tsv` v2 (acepta v1 y lo convierte a
+  v2), suma contadores con tope 1 000 000, conserva el ultimo uso mas reciente,
+  poda a 4000 filas y aplica filtro de letras, caducidad y lista negra; rechaza
+  ficheros de mas de 4 MiB o mas de 20 000 lineas o con UTF-8 no estricto. La
+  escritura local de la importacion es atomica y solo ocurre tras confirmar; la
+  exportacion escribe directo al URI elegido.
+- **DIAGNÓSTICO**: tras **APRENDIZAJE LOCAL** y antes de **CREDITOS**, la tarjeta
+  **DIAGNÓSTICO** reúne el registro técnico local y las trazas de escritura:
+  explica que nada se envía y que se pueden exportar o borrar, y muestra el resumen
+  (`Diagnóstico: N eventos / B` y `Trazas: activadas|desactivadas · N eventos / B`).
+  **Exportar diagnóstico** pide aceptar el aviso de texto plano sin cifrar (solo
+  códigos e importes técnicos, sin tu texto) y abre el selector SAF
+  (`bloodboard-diagnostico.txt`, cabecera `bloodboard-diag-v1`). El interruptor
+  **Grabar trazas de escritura (incluye lo que escribes)** está desactivado por
+  defecto; al activarlo pide confirmación de que se guardarán en el móvil, en texto
+  plano sin cifrar, los caracteres, palabras, composiciones, sugerencias y
+  predicciones (en campos de contraseña no se graba), y se aplica al instante en el
+  teclado; desactivarlo detiene la grabación sin confirmación. **Exportar trazas**
+  pide el mismo aviso (cualquiera podrá leer lo escrito) y, si no hay eventos, avisa
+  sin crear fichero; si hay, abre SAF (`bloodboard-trazas.jsonl`, JSONL
+  `bloodboard-traces-v1`). **Borrar** pide confirmación y borra el diagnóstico y las
+  trazas guardados en el móvil (también la memoria del teclado) sin tocar
+  diccionarios, aprendizaje ni ajustes. Los datos viven solo en
+  `filesDir/teclado_blood/diag/events.tsv` (diagnóstico: códigos `DiagEvent` e
+  enteros, máximo 500 eventos / 64 KiB) y
+  `filesDir/teclado_blood/traces/traces.jsonl` (trazas opt-in: máximo 10 000
+  eventos / 4 MiB, campos de texto truncados; `START`, `LETTER`, `BOUNDARY`,
+  `BACKSPACE`, `CHIP`, `ADD_WORD`, `COMMIT`, `SELECTION`, `STOP`).
+- **Toque y simbolos**: cada tecla captura tambien el hueco hasta la mediatriz con
+  la vecina (sin zonas muertas) y las teclas de borrar y de cambio de simbolos
+  conservan su ancho al pasar a simbolos. El teclado de simbolos tiene 2 paginas:
+  la pag. 1 (`?123`) muestra digitos `0-9`, `@ # & - _ + ( ) / <moneda>`,
+  `=\< * " ' : ; ! ? Borrar` y la fila inferior; la pag. 2 (`=\<`) muestra
+  `% [ ] { } < > = \`, ``~ ` | ^ ° •``, `123 ÷ × √ π ¿ ¡ Borrar` y la fila
+  inferior. Mantener pulsado `?` o `!` ofrece `¿` y `¡`; al volver a letras se
+  reinicia a la pag. 1.
+- **Moneda**: la pag. 1 tiene una sola tecla de moneda al final de la fila 1
+  (`@ # & - _ + ( ) / <moneda>`, junto al borde derecho; etiqueta e inserción de la
+  moneda predeterminada: `€` EUR por defecto, `$` USD, `£` GBP o `¥` JPY). Se ve
+  como tecla dorada propia en ambos temas (`#FFD166` con texto oscuro `#0A0A0A` y
+  borde `#FFF1C1`; pulsada en ámbar oscuro `#E0A82E`, fondo sólido sin revelado
+  rojo) para que se note que es de monedas, sin alterar el estilo del resto de
+  teclas. Al pulsarla inserta la moneda predeterminada; al mantenerla pulsada abre
+  un popup con las 4 monedas (`€`, `$`, `£`, `¥`) con la activa primera y cabe
+  desde 320dp aunque la tecla esté en el borde derecho; deslizar y soltar una
+  alternativa inserta esa moneda sin cambiar la predeterminada, y soltar sin
+  deslizar inserta la predeterminada. La pag. 2 ya no muestra `$`, `£` ni `¥`.
+  En Ajustes -> **TECLADO**, tras **Tecla de idioma** (la tarjeta queda:
+  corrección automática, sugerencias, tecla de idioma y moneda), el desplegable
+  **Moneda predeterminada** (`Spinner` de plataforma con las 4 opciones) guarda la
+  elección en `shared_prefs/bloodboard_settings.xml` (clave `currency`, valores
+  `eur`/`usd`/`gbp`/`jpy`) y actualiza el teclado en vivo sin recrear Ajustes;
+  datos antiguos sin la clave o con valores desconocidos usan `€`.
 - **Tecla de idioma**: muestra u oculta la tecla ES/EN/RU de la fila inferior.
-- **Tema**: Blood (oscuro) o Clasico.
-- **Forma de teclas**: Gota, Cuadrado o Redondo (compartida por ambos temas).
+- **APARIENCIA**: tras **TECLADO**, esta tarjeta reúne **Tema** (Blood oscuro o
+  Clásico), **Personalización de «<Tema>»** y **Forma de teclas** (Gota, Cuadrado
+  o Redondo, compartida por ambos temas); TECLADO ya no muestra Tema ni Forma. La
+  fila **Color del borde** de la personalización muestra una muestra y el hex
+  guardado del tema activo, o «Por defecto» si no tiene override; el botón
+  **Elegir color** abre el diálogo **Color del borde**: preview en vivo, rueda de
+  color, deslizador **Brillo** (0-100), muestra con el hex, **Restablecer** (borra
+  solo el color del tema activo y vuelve a su borde por defecto) y **Hecho**.
+  Cada tema recuerda su propio color al alternar Tema (`border_color_blood` y
+  `border_color_classic` en `bloodboard_settings`, `#RRGGBB` en mayúsculas; sin
+  clave o inválido se usa el color del tema). El cambio se guarda al soltar la
+  rueda o el brillo, al Restablecer y al cerrar; abrir y cerrar el diálogo con
+  BACK o tocando fuera sin cambiar nada no crea claves. Los botones Restablecer y
+  Hecho quedan siempre visibles, también en pantallas cortas u horizontales, con
+  el cuerpo desplazable. El override cambia los bordes de teclas (letras,
+  funcionales, capas, Enter, Shift), las pulsadas y el borde de los popups; en
+  Blood los bordes derivados se aclaran un 15% hacia blanco y el revelado va del
+  color elegido al aclarado; en Clásico solo se aclara la pulsada; sin override
+  la paleta base no cambia (Clásico conserva pressed/popup rojos). No cambian
+  rellenos, textos, la tecla de moneda dorada ni la línea de la franja de
+  sugerencias; el teclado aplica el nuevo borde en vivo.
 - **DICCIONARIOS**: lista los packs del catalogo, muestra `Instalado`, `No
   instalado` o `Actualizable`, permite activar, importar con el selector SAF,
   borrar el pack instalado y abrir la pagina del pack en el navegador.
@@ -174,15 +386,255 @@ en un dispositivo limpio.
 - **Ajustes**: se abre solo desde el popup de **Intro** (mantener pulsado); la
   franja de sugerencias no tiene boton de engranaje y los chips usan todo el ancho.
 
+### Prueba en movil (0.1.26-blood)
+
+Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+):
+
+1. Instala `bloodboard-0.1.26-blood.apk` (con ADB o manualmente) y activa
+   BloodBoard como teclado. En Ajustes -> pack ES debe aparecer `Instalado 0.2.3`.
+2. Escribe `hol` en un campo de texto y comprueba que la franja muestra `hola` en
+   el hueco central; escribe `hola q` y `hola que t` para ver los prefijos de la
+   palabra actual (`qué`/`tal` y demas) en el centro y a la izquierda segun
+   `placeInSlots` (no son chips de palabra nueva). Toca un hueco vacio: no debe
+   cambiar nada.
+3. Pulsa `?123`: la pag. 1 muestra digitos, `@ # & - _ + ( ) /` y al final de la
+   fila (junto al borde derecho) la tecla de moneda dorada con `€` por defecto, y
+   `=\< * " ' : ; ! ? Borrar`; pulsa `=\<` y comprueba la pag. 2
+   (`% [ ] { } < > = \`, ``~ ` | ^ ° •``, `123 ÷ × √ π ¿ ¡ Borrar`) sin `$`, `£`
+   ni `¥`. Mantener pulsado `?` y `!` debe ofrecer `¿` y `¡`. Pulsa `ABC` y vuelve
+   a `?123`: debe abrirse de nuevo en la pag. 1.
+4. Con la moneda predeterminada `€`, la tecla de moneda del final de la fila 1
+   debe verse dorada con simbolo oscuro en los temas Blood y Clasico (fondo
+   solido, borde dorado claro, sin el revelado rojo de las demas teclas en Blood)
+   y, al pulsarla, cambiar a ambar oscuro e insertar `€` (la moneda
+   predeterminada); el resto de teclas conserva su estilo.
+5. Mantén pulsada la tecla de moneda (en el borde derecho): debe abrirse un popup
+   con `€`, `$`, `£` y `¥`, con la moneda activa (`€`) en primera posicion y dentro
+   de la pantalla en un ancho de 320dp.
+6. Sin levantar el dedo, desliza hasta otra moneda del popup (por ejemplo `$`) y
+   suelta: debe insertar `$` sin cambiar la moneda predeterminada (la tecla sigue
+   mostrando `€`).
+7. Mantén pulsada la tecla de moneda y suelta sin deslizar: debe insertar la
+   moneda predeterminada (`€`).
+8. Abre Ajustes -> **TECLADO** -> **Moneda predeterminada** (tras **Tecla de
+   idioma**; Tema está en **APARIENCIA**) y elige otra moneda (por ejemplo
+   `Dólar ($)`): la etiqueta
+   e inserción de la tecla de moneda y su popup deben cambiar en vivo sin cerrar
+   Ajustes; cierra Ajustes y reinicia la app o el IME (por ejemplo cambia de app y
+   vuelve): la moneda elegida sigue seleccionada y persiste.
+9. Con datos antiguos sin la clave `currency` (o un valor desconocido) la moneda
+   predeterminada debe ser `€`; comprueba que la pag. 2 ya no muestra `$`, `£` ni
+   `¥`.
+10. Escribe `Xkopr` en un campo de texto: la franja debe mostrar `+ Añadir «Xkopr»`
+    en el hueco central cuando es el unico chip (o en el hueco libre si comparte
+    franja con el motor), si el motor no lo conoce y hay sitio. Tocalo y comprueba
+    que el texto y el cursor no cambian; despues de añadirlo, la palabra deja de
+    ofrecer correccion y aparece como prefijo al teclearla.
+11. Escribe `Holanque`: deben verse a la vez el chip `Hola que` (split, al centro)
+    y `+ Añadir «Holanque»` (a la derecha), sin desplazar ninguno. Toca `Hola que`
+    y comprueba que reemplaza la palabra por `Hola que`.
+12. Prueba errores de una letra antes de añadir `Holanque` al diccionario:
+    `holanque` -> chip `hola que`, `HOLANQUE` -> `HOLA QUE`, `holque` y `holsque`
+    (y `holaquw`, `holaqeu`) -> `hola que`. Prueba los negativos `holaqu`, `holaq`,
+    `HolaNque` y `holanque1`: no deben mostrar chip de split `Hola que`. Tocar un
+    chip de split no autocorrige al pulsar espacio.
+13. Vuelve a escribir `Holanque`, toca `+ Añadir «Holanque»` y comprueba que el
+    texto y el cursor no cambian; la palabra queda en MI DICCIONARIO y ya no
+    ofrece split al teclearla.
+14. Comprueba la convivencia con el motor: con 2 chips del motor (correccion,
+    split o prefijo) el primero va al centro, el segundo a la izquierda y
+    `+ Añadir` ocupa la derecha sin mover los existentes; con 0 chips del motor
+    `+ Añadir` queda en el centro. Un prefijo `P` ya no suprime `+ Añadir`. Con 3
+    chips del motor se conservan los 3 y no aparece `+ Añadir`.
+15. Sin pack activo, teclear una palabra desconocida no debe mostrar `+ Añadir`
+    (ni chip muerto) y debe verse el aviso `NO_DICTIONARY`; con pack activo y el
+    motor no listo (`READY` falso) la franja queda vacia, sin chips ni aviso.
+16. Abre Ajustes -> **MI DICCIONARIO**: debe listar `Xkopr` y `Holanque`; prueba
+    `Borrar` sobre `Xkopr` (desaparece) y conserva `Holanque` para los pasos
+    siguientes (no pulses `Borrar todo` todavia).
+17. Escribe frases normales (por ejemplo `hola que tal`), pulsa un chip de
+    prediccion y despues abre Ajustes -> **APRENDIZAJE LOCAL**: el resumen debe
+    mostrar `N palabras · M contextos · 4000 máximo · se limpian solas tras 90 días
+    sin uso`; la lista de palabras aprendidas debe estar oculta y el interruptor
+    **Mostrar palabras aprendidas** desactivado por defecto, con **Exportar** e
+    **Importar** siempre visibles y `Borrar todo` visible porque hay filas.
+18. Activa **Mostrar palabras aprendidas**: debe aparecer la lista con `Borrar` por
+    palabra; cierra y reabre Ajustes y comprueba que vuelve desactivado (no
+    persiste) mientras el aprendizaje sigue activo.
+19. Con palabras en MI DICCIONARIO pulsa **Exportar**, acepta el aviso de texto
+    plano sin cifrar y elige Descargas en el selector del sistema: debe guardarse
+    `bloodboard-es-diccionario.txt` (pack ES) y verse `Diccionario exportado: N
+    palabras`, sin pedir permisos de almacenamiento.
+20. Pulsa **Importar** en MI DICCIONARIO y elige `bloodboard-es-diccionario.txt`:
+    debe mostrar una confirmacion con recuentos (añadidas / ya existentes / no
+    validas / total). Cancela y comprueba que no cambia nada; repite aceptando y
+    comprueba que el total no se duplica ni se recorta.
+21. En APRENDIZAJE LOCAL pulsa **Exportar**, acepta el aviso y guarda
+    `bloodboard-es-aprendizaje.tsv` (TSV con cabecera `blood-learning-v2`);
+    despues **Importar** ese mismo fichero: confirmacion con recuentos (filas
+    nuevas / actualizadas / total) y sin cambios si cancelas; al aceptar no debe
+    duplicar filas.
+22. Importa un `.tsv` de aprendizaje con cabecera incorrecta, mas de 4 MiB o mas de
+    20 000 lineas: debe fallar con error y dejar los datos del pack sin cambios.
+23. Con **Mostrar palabras aprendidas** activo, pulsa `Borrar` en una palabra
+    aprendida: desaparece y deja de aprenderse (vuelve a escribirla en contexto y
+    comprueba que no reaparece); `Borrar todo` limpia filas y lista negra y la
+    palabra puede volver a aprenderse.
+24. Con `Holanque` en MI DICCIONARIO, escribe frases normales y pulsa un chip de
+    prediccion para tener filas en APRENDIZAJE LOCAL; pulsa
+    `Borrar todo` en MI DICCIONARIO con confirmacion: se vacia solo el diccionario
+    y APRENDIZAJE LOCAL conserva sus filas; vuelve a anadir una palabra con
+    `+ Añadir` (por ejemplo `Xkopr`), pulsa `Borrar todo` en APRENDIZAJE LOCAL y
+    comprueba que el diccionario la conserva. Desactiva **Sugerencias** y comprueba
+    que desaparecen los chips (incluido `+ Añadir`) y el aprendizaje; tras
+    desinstalar la app deben desaparecer `lexicon.txt`, `learning.tsv` y
+    `learning_blocklist.txt`.
+25. Ninguna operacion de Exportar/Importar debe pedir permisos de almacenamiento
+    (usa el selector SAF) y `aapt2 dump permissions` sigue mostrando solo
+    `package: primigenum.blood.keyboard` (0 permisos).
+26. Correccion contextual corta (pack ES 0.2.3): escribe `Hola que tsl`; la franja
+    debe mostrar `tal` (centro) y `+ Añadir «tsl»` (derecha) si `tsl` es
+    desconocida y hay hueco. Toca `tal`: el texto queda `Hola que tal ` con el
+    cursor al final. Repite con `Hola que Tsl` -> chip `Tal`; `no entiendo por qe`
+    -> chip `que`; `eso es mu raro` -> chip `muy`; `me boy a casa` -> chip `voy`.
+27. Contexto real y negativos: escribe `boy` tras `yo`: la franja muestra `soy` y
+    `voy` (`soy` primero por el peso del corpus `yo soy` 414 frente a `yo voy`
+    62); tras `me`, `boy` muestra `voy` como top. Teclea `tsl` sin contexto o
+    `tsl zzz`: no debe aparecer `C`. Con `hola si que tal` no hay chips `C`.
+28. Umbral y autocorreccion: activa **Aplicar corrección automática** y escribe
+    `Hola que tsl`: al pulsar espacio o signo la palabra corta con chip `tal` no
+    se autocorrige (estas correcciones llegan con `auto=false`; la autocorreccion
+    automatica en frontera exige 4 caracteres).
+29. Espacio o signo sin doble espacio: escribe `Holanque,` y coloca el cursor
+    justo antes de la coma; toca el chip de split `Hola que`: el texto queda
+    `Hola que,` (sin espacio doble). Al final de `Holanque`, el chip deja
+    `Hola que ` con un unico espacio final.
+30. Cursor a mitad de palabra: escribe `Hola que tsl`, mueve el cursor con las
+    flechas o deslizando el espacio a mitad de `tsl`: los chips desaparecen y el
+    texto no cambia; vuelve al final y comprueba que reaparecen `tal` y
+    `+ Añadir «tsl»`, y que tocar `tal` deja `Hola que tal `.
+31. Seleccion: selecciona `Hola` en `Hola que tsl`: los chips desaparecen; toca la
+    zona donde estaba un chip y el texto y la seleccion no deben cambiar. Colapsa
+    la seleccion al final de `tsl`: la franja recalcula `tal` y `+ Añadir «tsl»`.
+32. Rollback: instala la APK de una version anterior (mismo certificado) con
+    `adb install -r -d` si necesitas volver atras; desinstalar borra ajustes, packs
+    y datos de usuario.
+33. Prefijo sin composicion: escribe `deber`, borra una letra (por ejemplo `r` con
+    Borrar) y vuelve a teclearla; con el pack ES activo la franja debe ofrecer
+    `deberías` como prefijo. Tocalo y comprueba que el campo queda `deberías `
+    (con un espacio final) y no `deberdeberías`.
+34. Repite la secuencia tras perder la region de composicion (cambia de campo y
+    vuelve, o mueve el cursor al final y teclea): al tocar el chip `deberías` el
+    resultado sigue siendo `deberías ` sin duplicar la palabra, y al teclear la
+    letra nueva las sugerencias siguen partiendo de la palabra completa.
+35. Prefijo en palabra corta conocida: escribe `hol`, comprueba el chip `hola` y
+    tocalo: debe reemplazar `hol` por `hola ` (sin `holhola`). Escribe `hola` y
+    toca otro chip de prefijo si aparece (por ejemplo `holanda` tras contexto):
+    tampoco debe duplicar la palabra.
+36. Casos que no reemplazan: con `hola` confirmado, coloca el cursor a mitad de
+    palabra y comprueba que desaparecen los chips y no se sustituye nada; con una
+    seleccion activa, tocar cualquier zona de chip no cambia el texto.
+37. Foco y `restarting`: con una palabra en composicion cambia de aplicacion y
+    vuelve al mismo campo: la palabra y las sugerencias deben seguir disponibles
+    (si el campo cambia, la composicion se reinicia y no se mezcla con la
+    anterior).
+38. Abre Ajustes y baja a **APARIENCIA**: comprueba Tema (Blood activo /
+    Clásico), «Personalización de «Blood»» con Color del borde «Por defecto»
+    (muestra roja) y botón Elegir color, y Forma de teclas
+    (Gota/Cuadrado/Redondo). TECLADO no muestra Tema ni Forma; Moneda
+    predeterminada sigue en TECLADO tras Tecla de idioma.
+39. Toca **Elegir color**: se abre el diálogo Color del borde con preview en
+    vivo, rueda de color, Brillo, muestra y hex, y los botones Restablecer y
+    Hecho visibles sin hacer scroll (prueba también con el teclado visible o en
+    horizontal). Cambia el color con la rueda y/o Brillo: la preview y el hex
+    deben cambiar en vivo y guardarse al soltar; toca Hecho y comprueba que la
+    fila muestra el hex y la muestra nueva, y que el teclado Blood usa ese color
+    de borde en letras, funcionales, Enter, Shift y popups sin cambiar rellenos,
+    textos, la tecla de moneda dorada ni la línea de la franja.
+40. Cambia a Tema **Clásico**: la fila de personalización pasa a «Clásico» con
+    Color del borde «Por defecto» (el color de Blood se conserva). Abre su
+    diálogo, elige otro color y toca Hecho: el teclado Clásico aplica ese borde
+    (pulsada aclarada; sin override la paleta base no cambia).
+41. En el diálogo de Clásico toca **Restablecer**: la fila vuelve a «Por
+    defecto», desaparece `border_color_classic` de
+    `shared_prefs/bloodboard_settings.xml` y se conserva `border_color_blood`;
+    toca Hecho y comprueba el teclado Clásico con su borde por defecto.
+42. Vuelve a Tema **Blood**: la fila sigue mostrando el hex guardado
+    (persistencia por tema) y el teclado lo aplica; abre su diálogo y toca
+    **Restablecer**: se borra `border_color_blood`, la fila vuelve a «Por
+    defecto» y el teclado Blood recupera su borde rojo por defecto.
+43. Abre el diálogo y ciérralo con BACK (o tocando fuera) sin tocar rueda ni
+    Brillo: no se crean claves `border_color_*` ni cambia la apariencia.
+    Comprueba que cada tema recuerda su color al alternar Tema y que ningún
+    cambio de borde altera la tecla de moneda ni la franja.
+44. Abre Ajustes y comprueba que tras **APRENDIZAJE LOCAL** y antes de **CREDITOS**
+    aparece la tarjeta **DIAGNÓSTICO** con su introducción, el resumen
+    `Diagnóstico: N eventos / B` y `Trazas: desactivadas · N eventos / B`, el botón
+    **Exportar diagnóstico**, el interruptor **Grabar trazas de escritura (incluye
+    lo que escribes)** desactivado, y los botones **Exportar trazas** y **Borrar**.
+45. Pulsa **Exportar diagnóstico**, acepta el aviso de texto plano y elige Descargas
+    en el selector SAF: debe guardarse `bloodboard-diagnostico.txt` con cabecera
+    `bloodboard-diag-v1` (líneas de versión/API/ABI/pack/motor y eventos TSV con
+    código enum e importes), sin ningún texto tecleado, y verse `Diagnóstico
+    exportado: N eventos`. Cancela el aviso y comprueba que no se crea fichero.
+46. Con las trazas desactivadas, escribe algo y pulsa **Exportar trazas**: debe
+    avisar de que no hay trazas que exportar sin abrir el selector. Activa
+    **Grabar trazas de escritura**: debe pedir confirmación de texto plano; cancela
+    y comprueba que el interruptor vuelve a desactivado; vuelve a activarlo y acepta
+    (cambia a `Trazas: activadas`). Escribe unas palabras y toca un chip, abre un
+    campo de contraseña y escribe, vuelve a un campo normal y escribe algo más.
+47. Pulsa **Exportar trazas**, acepta el aviso y guarda
+    `bloodboard-trazas.jsonl`: debe ser JSONL con primera línea `format`
+    `bloodboard-traces-v1` y eventos con `START`, `LETTER`, `CHIP`, `COMMIT`, etc.;
+    el texto del campo normal aparece en las trazas, pero nada escrito en el campo
+    de contraseña debe aparecer (en campos de contraseña o con
+    `IME_FLAG_NO_PERSONALIZED_LEARNING` no se graba ni se emite `START`/`STOP`).
+    Desactiva el interruptor y comprueba que la grabación se detiene sin
+    confirmación.
+48. Pulsa **Borrar**, cancela y comprueba que los resúmenes no cambian; repite
+    aceptando: deben quedar a cero `events.tsv`/`traces.jsonl` sin tocar
+    diccionarios, aprendizaje ni ajustes, y tras teclear de nuevo los resúmenes
+    vuelven a crecer sin recuperar los datos borrados. Desinstala la app y
+    comprueba que también desaparecen `diag/events.tsv` y `traces/traces.jsonl`.
+
 ## Privacidad
 
 - El manifiesto no declara ningun permiso; `aapt2 dump permissions` solo muestra
   `package: primigenum.blood.keyboard`. No existe `INTERNET`, asi que el sandbox de
   Android impide cualquier conexion de red de la app.
-- No hay telemetria, analitica ni informes de fallos, y el texto tecleado no sale
-  del dispositivo. BloodBoard no guarda logs de lo que escribes.
-- Los ajustes (`shared_prefs/bloodboard_settings.xml`) y los packs importados
-  (`filesDir/teclado_blood/lang/<id>/`) son locales. `allowBackup=false`.
+- No hay telemetria, analitica, informes de fallos ni subida automatica de datos:
+  todo lo que sale del dispositivo (packs, exportaciones) lo decides tu por el
+  navegador o el selector SAF. BloodBoard no usa red.
+- El diagnóstico técnico local está siempre activo y **no guarda tu texto**: solo
+  códigos de evento (`DiagEvent`: inicio de app, motor no disponible, fallo de
+  callback del editor, fallo de importación/exportación, etc.) e importes enteros,
+  en `filesDir/teclado_blood/diag/events.tsv` (`bloodboard-diag-v1`, máximo 500
+  eventos / 64 KiB). No contiene rutas ni mensajes de excepción.
+- Las trazas de escritura son **opt-in y están apagadas por defecto** (interruptor
+  en Ajustes -> **DIAGNÓSTICO**, clave `diag_traces_enabled`). Al activarlas se pide
+  confirmación y se guardan solo en el móvil, en texto plano sin cifrar, lo que
+  escribes (texto antes/después del cursor, palabra y composición en curso) junto con
+  el estado de sugerencias y las predicciones mostradas, en
+  `filesDir/teclado_blood/traces/traces.jsonl` (`bloodboard-traces-v1`, máximo
+  10 000 eventos / 4 MiB, truncado de campos). En campos de contraseña o con
+  `IME_FLAG_NO_PERSONALIZED_LEARNING` la grabación se suprime por completo (sin
+  eventos ni flush mientras el campo siga enfocado). Las trazas se exportan solo a
+  mano por el selector SAF (`bloodboard-trazas.jsonl`, con aviso de texto plano),
+  se borran desde Ajustes (también la memoria del teclado) y nunca se suben.
+- Los ajustes (`shared_prefs/bloodboard_settings.xml`), los packs importados
+  (`filesDir/teclado_blood/lang/<id>/`), el diccionario de usuario
+  (`lexicon.txt`), el aprendizaje local (`learning.tsv`) y la lista negra de
+  aprendizaje (`learning_blocklist.txt`) son locales; los tres ultimos viven en
+  `filesDir/teclado_blood/user/<packId>/` (almacen privado de la app, por pack
+  activo). `allowBackup=false`.
+- La app no escribe en el diccionario personal de Android: no usa
+  `WRITE_USER_DICTIONARY` ni ningun ContentProvider ajeno. El diccionario de
+  usuario, el aprendizaje y la lista negra se borran desde Ajustes (por palabra o
+  por completo) y al desinstalar la app; no se comparten entre packs.
+- Exportar diccionario, aprendizaje, diagnóstico o trazas escribe texto plano sin
+  cifrar en la ubicacion que elijas con el selector SAF del sistema (puede estar en
+  una nube o en otro dispositivo); la app muestra un aviso antes y solo escribe tras
+  confirmar, sin usar red propia. La lista negra no se exporta.
 - La app solo abre URLs en el navegador cuando tu tocas **Pagina** o **Abrir web** en
   Ajustes. Las descargas de packs y las actualizaciones las hace tu navegador o
   Obtainium, nunca BloodBoard.
@@ -203,11 +655,26 @@ en un dispositivo limpio.
   gestor de archivos y confirma.
 - **Error al importar un pack**: solo se aceptan los zips oficiales cuyo tamano y
   SHA-256 coinciden con el catalogo; descargalo de la URL exacta de la tabla
-  (ES: release `v0.2.2`; EN/RU: release `v0.1.0`). Un import fallido no rompe el
+  (ES: release `v0.2.3`; EN/RU: release `v0.1.0`). Un import fallido no rompe el
   pack que ya estuviera instalado.
 - **No hay sugerencias**: importa el pack ES (u otro); sin pack el teclado funciona
   para escribir pero sin sugerencias. Comprueba que **Sugerencias** esta activo y
-  que hay un pack instalado en Ajustes.
+  que hay un pack instalado en Ajustes. Con **Sugerencias** desactivado tampoco hay
+  chips, chip `+ Añadir` ni aprendizaje local.
+- **No aparece `+ Añadir` o no crece APRENDIZAJE LOCAL**: el chip solo aparece si
+  el token es valido (>=2 caracteres), el motor no lo conoce, hay motor listo
+  (`READY`) y pack activo, **Sugerencias** esta activo, no llega
+  `noSuggestions`/`noPersonalizedLearning` del campo y queda hueco entre los 3
+  chips (los 3 chips del motor tienen prioridad y no se desplazan; un prefijo `P`
+  ya no suprime `+ Añadir`). El aprendizaje solo
+  actua con **Sugerencias** activo y fuera de seleccion, borrados y
+  movimiento de cursor. Los datos son por pack activo y se ven en las tarjetas
+  MI DICCIONARIO / APRENDIZAJE LOCAL de Ajustes.
+- **Chip de prefijo que duplicaba la palabra**: corregido en `0.1.23-blood`; tocar
+  un chip de prefijo sobre una palabra confirmada la reemplaza (no la duplica) y
+  la readopcion de la palabra completa evita perder el contexto tras un callback
+  atrasado del campo. Si ves `deberdeberías`, comprueba que la version instalada
+  es `0.1.26-blood` (`versionCode 27`).
 - **Emulador x86_64**: la prediccion real solo funciona en `arm64-v8a`; la APK
   release es `arm64-v8a` y el emulador x86_64 usa un stub sin prediccion. Para
   desarrollo usa la APK debug.
@@ -215,11 +682,17 @@ en un dispositivo limpio.
   `adb shell ime disable primigenum.blood.keyboard/.TecladoBloodService`.
 - **Rollback**: no hay version anterior publicada; las actualizaciones futuras se
   instalan con `adb install -r -d <apk-anterior>` si el versionCode es menor.
-  Desinstalar (`adb uninstall primigenum.blood.keyboard`) borra ajustes y packs
-  importados; avisa antes si lo haces en un dispositivo ajeno.
+  Desinstalar (`adb uninstall primigenum.blood.keyboard`) borra ajustes, packs
+  importados, diccionario de usuario y aprendizaje local; avisa antes si lo haces
+  en un dispositivo ajeno.
 - **Limites conocidos**: no hay idiomas CJK (sin espacios) ni RTL; la latencia solo
   se ha medido en host x86_64, no en un dispositivo arm64 real; el teclado no
-  predice en el emulador x86_64 (stub).
+  predice en el emulador x86_64 (stub). El split tolerante a 1 errata solo actua
+  sobre palabras desconocidas de 5 a 16 caracteres, 2 piezas y no autocorrige
+  (`auto=false`), por lo que puede proponer splits en nombres propios o palabras
+  extranjeras; las palabras conocidas no pasan. `ha funciona` no se corrige a
+  `ha funcionado`: `funciona` es una palabra valida y el motor solo corrige palabras
+  desconocidas; el pack actual no trae ese n-grama curado.
 
 ## Compilar desde fuente
 
@@ -234,32 +707,79 @@ export ANDROID_HOME=/opt/android-sdk   # o crea local.properties con sdk.dir=...
 
 La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 4.13.2; despues puedes anadir `--offline`. Resultado esperado: `BUILD SUCCESSFUL`,
-17 suites y 250 tests por variante (los mismos en Debug y Release), y
-`app/build/outputs/apk/debug/bloodboard-0.1.12-blood-debug.apk` (incluye
+31 suites y 550 tests por variante (los mismos en Debug y Release), y
+`app/build/outputs/apk/debug/bloodboard-0.1.26-blood-debug.apk` (incluye
 `arm64-v8a` y un stub x86_64 para emulador).
 
 `assembleRelease` aplica R8 y shrink de recursos y exige la configuracion de firma
 (4 propiedades de Gradle con la ruta al keystore y sus credenciales, declaradas en
 `app/build.gradle.kts`; los valores viven fuera del repositorio). Sin ellas la
-tarea falla a proposito para no publicar un APK sin firmar. La APK release publicada
-esta firmada con v2/v3 por el mantenimiento del proyecto; no se incluye keystore ni
-contrasena en el repositorio. El APK publicado corresponde a este codigo
-(`versionName 0.1.12-blood`, `versionCode 13`) y se verifico reproducible byte a
-byte en una copia limpia antes de publicar.
+tarea falla a proposito para no publicar un APK sin firmar. La APK release se firma
+con v2/v3 por el mantenimiento del proyecto; no se incluye keystore ni contrasena
+en el repositorio. El APK 0.1.26-blood (`versionCode 27`) se verifico reproducible
+byte a byte en una copia limpia (`./gradlew clean :app:assembleDebug
+:app:assembleRelease --offline --no-build-cache --rerun-tasks`) y esta pendiente de
+publicar.
+
+### Reconstruir `libblood_jni.so` (NDK)
+
+Gradle no compila codigo nativo: `libblood_jni.so` se reconstruye a mano con el NDK
+r28c y la receta comentada en `jni/Android.mk`. Desde `teclado_blood_app/` con
+`ANDROID_NDK_HOME` apuntando al NDK:
+
+```sh
+"$ANDROID_NDK_HOME/ndk-build" \
+  NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=jni/Android.mk APP_ABI=arm64-v8a \
+  APP_PLATFORM=android-28 NDK_LIBS_OUT=<tmp>/arm64-libs-out \
+  NDK_OUT=<tmp>/ndk-obj-arm64
+cp <tmp>/arm64-libs-out/arm64-v8a/libblood_jni.so app/src/main/jniLibs/arm64-v8a/
+```
+
+`NDK_LIBS_OUT` debe quedar fuera de `app/src/main/jniLibs`: `ndk-build` r28c ejecuta
+`clean-installed-binaries`, que borra `NDK_LIBS_OUT/<abi>/*` antes de instalar, y
+eso eliminaria el prebuilt `libteclado_blood.so` que `LOCAL_SRC_FILES` lee de esa
+carpeta. Se copia solo `libblood_jni.so`; la copia instalada de `libteclado_blood.so`
+la reescribe `ndk-build` y no debe sustituir al prebuilt K22a.
 
 ## Estructura del repositorio
 
 ```text
 app/src/main/java/primigenum/blood/keyboard/   IME, vista del teclado, modelo de layout,
-                                               temas, ajustes, importador de packs, JNI
+                                               temas, ajustes, importador de packs, JNI,
+                                               edicion/cursor/seleccion (EditorSession.kt),
+                                               diccionario de usuario y aprendizaje local
+                                               (SuggestionPolicy.kt, LearningPolicy.kt,
+                                               UserLexiconStore.kt, LearningStore.kt,
+                                               LearningBlocklistStore.kt, UserDataManager.kt,
+                                               UserDataTransfer.kt)
+                                               apariencia y color del borde por tema
+                                               (BorderColorUi.kt, BorderPreviewView.kt,
+                                               ColorWheelMath.kt, ColorWheelView.kt,
+                                               DialogLayout.kt)
+                                               diagnostico y trazas (DiagnosticLog.kt,
+                                               TypingTrace.kt, TracePrivacy.kt)
 app/src/main/res/                               recursos, fuentes OFL, method.xml
 app/src/main/assets/catalog.json                catalogo de packs embebido
 app/src/main/assets/licenses/                   textos OFL y CC BY 2.0 FR
 app/src/main/jniLibs/arm64-v8a/                 libteclado_blood.so (motor) y libblood_jni.so
 app/src/debug/                                  DebugActivity y stub x86_64 para emulador
-app/src/test/                                   tests JVM (JUnit 4), 17 suites / 250 tests
-jni/                                            blood_jni.c, teclado_blood.h y Android.mk
-                                                (reconstruccion manual de libblood_jni.so con NDK)
+app/src/test/                                   tests JVM (JUnit 4), 31 suites / 550 tests
+                                                (incluye EditorSessionTest.kt,
+                                                SentenceTypingTest.kt,
+                                                UserDataManagerTest.kt,
+                                                UserDataTransferTest.kt,
+                                                LearningBlocklistStoreTest.kt,
+                                                DiagnosticLogTest.kt,
+                                                TypingTraceTest.kt,
+                                                TracePrivacyTest.kt,
+                                                ColorWheelMathTest.kt,
+                                                BorderColorUiTest.kt,
+                                                DialogLayoutTest.kt)
+jni/                                            blood_jni.c, teclado_blood.h (C ABI con
+                                                suggest_ex_ctx y las 6 funciones K14 de
+                                                usuario/aprendizaje) y Android.mk
+                                                (reconstruccion manual de libblood_jni.so con NDK
+                                                y NDK_LIBS_OUT temporal)
 .github/workflows/ci.yml                        tests + build debug + comprobacion de permisos
 ```
 
@@ -287,23 +807,23 @@ almacenamiento.
 
 1. **Descargar los artefactos** en un directorio de trabajo vacio:
    `gh release download v0.1.0 -R primigenum/bloodboard -D bloodboard-v0.1.0` y
-   `gh release download v0.2.2 -R primigenum/bloodboard -D bloodboard-v0.2.2`
-   (los assets de `v0.2.2` estan pendientes de publicar; hasta entonces el
-   comando devuelve 404).
+   `gh release download v0.2.3 -R primigenum/bloodboard -D bloodboard-v0.2.3`
+   (los assets de `v0.1.0`/`v0.2.3` estan pendientes de publicar; hasta
+   entonces el comando devuelve 404 y los ficheros se usan en local).
    Si no hay `gh`, descarga con `curl -fL -O <url>` las URLs de las tablas de
    arriba. Salida esperada: los ficheros existen con los tamanos exactos de las
    tablas.
 2. **Verificar integridad**: `cd bloodboard-v0.1.0 && sha256sum -c SHA256SUMS`
-   (salida esperada: las cuatro lineas `OK`) y en `../bloodboard-v0.2.2` las dos
+   (salida esperada: las cuatro lineas `OK`) y en `../bloodboard-v0.2.3` las dos
    lineas `OK`. Si algun hash falla, detente y reporta el fichero; no instales.
 3. **Comprobar metadatos del APK** (opcional, sin dispositivo):
-   `aapt2 dump permissions bloodboard-0.1.12-blood.apk` debe imprimir solo
+   `aapt2 dump permissions bloodboard-0.1.26-blood.apk` debe imprimir solo
    `package: primigenum.blood.keyboard`;
-   `aapt2 dump badging bloodboard-0.1.12-blood.apk` debe contener
-   `versionCode='13' versionName='0.1.12-blood'`, `minSdkVersion:'28'` y
-   `native-code: 'arm64-v8a'`.
+   `aapt2 dump badging bloodboard-0.1.26-blood.apk` debe contener
+   `versionCode='27' versionName='0.1.26-blood'`, `minSdkVersion:'28'`,
+   `targetSdkVersion:'35'` y `native-code: 'arm64-v8a'`.
 4. **Si hay ADB y dispositivo arm64 autorizado** (`adb devices` muestra
-   `<serial> device`): instala con `adb install -r bloodboard-0.1.12-blood.apk`
+   `<serial> device`): instala con `adb install -r bloodboard-0.1.26-blood.apk`
    (esperado `Success`), activa y selecciona el IME con `adb shell ime enable
    primigenum.blood.keyboard/.TecladoBloodService` y `adb shell ime set
    primigenum.blood.keyboard/.TecladoBloodService`, y confirma con
@@ -313,12 +833,14 @@ almacenamiento.
 5. **Guiar al usuario en los pasos manuales** de la seccion "Instalacion manual":
    descargar la APK, permitir instalar apps desconocidas una vez, activar
    BloodBoard en Ajustes de Android y elegir BloodBoard como teclado, importar el
-   pack ES desde Ajustes de BloodBoard -> Importar pack eligiendo `es-0.2.2.zip` y
+   pack ES desde Ajustes de BloodBoard -> Importar pack eligiendo `es-0.2.3.zip` y
    pulsar **Activo** en ese pack si no estaba activo. Comprobacion esperada: en
-   Ajustes -> DICCIONARIOS aparece `Instalado 0.2.2` para Espanol, y al escribir
-   `hol` en un campo de texto aparece `hola` en la franja de sugerencias.
+   Ajustes -> DICCIONARIOS aparece `Instalado 0.2.3` para Espanol, y al escribir
+   `hol` en un campo de texto aparece `hola` en la franja de sugerencias. Escribe
+   `Hola que tsl`: deben verse los chips `tal` y `+ Añadir «tsl»`; tocar `tal`
+   deja `Hola que tal ` con el cursor al final.
 6. **Importar el pack en el dispositivo** (si se opta por ADB): `adb push
-   es-0.2.2.zip /sdcard/Download/es-0.2.2.zip` solo con confirmacion del usuario,
+   es-0.2.3.zip /sdcard/Download/es-0.2.3.zip` solo con confirmacion del usuario,
    y despues seguir el paso manual de importacion. La app verifica tamano y
    SHA-256; un fallo muestra `Error: ...` y conserva el pack previo.
 7. **Nunca**: no ejecutes `adb uninstall`, no desactives el IME activo, no escribas
@@ -340,9 +862,54 @@ La prediccion es un motor generico y data-driven escrito en Blood
 externos al APK: `manifest.json`, `rules.json`, `lexicon.txt`, `ngrams.txt`. La
 app lo carga a traves de JNI (`libblood_jni.so` + `libteclado_blood.so`) y expone
 `suggest_ex` (correcciones, splits y prefijos en chips, maximo 3 con prioridad
-correccion > split > prefijo; autocorreccion automatica solo al pulsar espacio si
-el top de correccion trae `auto=1`) y prediccion de siguiente palabra. Los
-packs se descargan fuera de la app (navegador/`gh`/`curl`), se validan por tamano y
+correccion > split > prefijo; con `Sugerencias` activo los chips se muestran sin
+cambiar el texto y la autocorreccion automatica solo se aplica al pulsar espacio si
+el usuario la activa, con `auto=1` en el top de correccion; Enter nunca autocorrige),
+`suggest_ex_ctx` (variante contextual que recibe las dos palabras anteriores,
+`prev1`/`prev2` en `SuggestionPolicy.ForWord` y en la clave de cache de
+`BloodEngine`, fusiona prefijos por frecuencia con continuaciones de
+bigrama/trigrama y anade correccion contextual `C` de palabras cortas de 2–3
+escalares a 1 edicion con `auto=false`, p. ej. `Hola que tsl` -> `tal`, `qe`
+tras `por` -> `que`, `mu` tras `es` -> `muy`, `boy` tras `me` -> `voy`; tras `yo`,
+`boy` devuelve `soy`/`voy` por pesos del corpus) y prediccion de siguiente
+palabra: por ejemplo `hola` + `q` -> chip `qué`, `hola que` + `t` -> `tal`,
+next-word `hola` -> `qué` y `hola que` -> `tal`. La app pide correcciones desde 2
+escalares (`MIN_CORRECTION_SCALARS`) y mantiene `MIN_AUTOCORRECT_LENGTH = 4`
+para aplicar autocorreccion en frontera. El cursor, la seleccion, la composicion
+y los taps de chip se resuelven en `EditorSession` (logica pura con interfaces
+`Editor`/`SuggestionEngine`): seleccion limpia chips, taps obsoletos no mutan
+texto, `Replace` valida palabra anterior y no reemplaza con seleccion o a mitad
+de palabra, evita doble espacio ante espacio/puntuacion y no sustituye palabras
+de mas de 32 escalares. Un chip `PREFIX` sin composicion activa sobre una palabra
+confirmada decide `Replace` validado (cursor a fin de palabra, texto previo
+coincide, extension case-insensitive mas larga que la palabra y
+`codePointCount <= 32`) y nunca `Insert`; la composicion local solo cuenta si
+`textBeforeCursor(composition.length) == composition` y, verificada, el chip se
+aplica de forma determinista borrando la composicion y llamando a `commitText`
+(con fallback si el borrado falla); si `commitText` falla tras borrar, `Replace`
+restaura la palabra original e `Insert` la composicion borrada. `commitLetter` con
+composicion vacia al final de una palabra real la readopta completa con
+`setComposingRegion` + `setComposingText` (respaldo al comportamiento anterior si
+el host no soporta la region; recuperacion si `setComposingText` falla), de modo
+que el motor recibe `ForWord` de la palabra completa; `deleteBackward` no es
+optimista si `setComposingText` devuelve `false`, y `FieldStartTracker` no
+resetea la composicion con `restarting` y la misma conexion. La franja es estatica, con 3 huecos fijos e iguales
+(izquierda, centro, derecha): el centro lleva `chips[0]`, los chips de palabra
+nueva prefieren la derecha y el resto la izquierda, con respaldo en el otro hueco
+si esta ocupado y desbordes descartados (`SuggestionPolicy.placeInSlots`). `S` incluye los splits
+exactos y, como fallback del core cuando no hay split exacto, un split tolerante a
+1 errata (2 piezas, 1 edicion total, palabra 5..16 escalares, pieza aproximada >=3,
+`auto=false`; `Holanque` -> `Hola que`, `holque`/`holsque` -> `hola que`).
+`+ Añadir «palabra»` convive con los chips del motor sin desplazarlos: ocupa el
+hueco libre (hasta 3 en total), no se crea con 3 chips del motor ni sin motor
+`READY`/pack activo, y ya no lo suprime un prefijo `P`. Ademas, el
+diccionario de usuario y el aprendizaje local por pack activo
+(`UserLexiconStore`, `LearningStore`, `LearningPolicy`,
+`LearningBlocklistStore`, `UserDataManager`, `UserDataTransfer`) viven
+en `filesDir/teclado_blood/user/<packId>/` y se gestionan desde Ajustes; el motor
+los consume mediante `is_known`/`user_add`/`user_clear`/`learn`/`learn_clear`/
+`set_personalization` (ver `PACK_FORMAT.md`). Los packs se descargan fuera de la
+app (navegador/`gh`/`curl`), se validan por tamano y
 SHA-256 contra el catalogo y se instalan atomicamente mediante el selector SAF;
 el APK base no contiene diccionarios.
 
@@ -353,7 +920,12 @@ condensada) se inspira en los tokens visuales de [blood-lang.org](https://blood-
 proyecto de Anomaly bajo licencia MIT; BloodBoard no es oficial ni tiene
 afiliacion. Las fuentes incluidas (OpenMono Kinky, OpenMono Cond y Anton) son OFL
 1.1 y sus textos completos viajan en el APK. Existe tambien un tema Clasico y tres
-formas de tecla compartidas (Gota, Cuadrado, Redondo).
+formas de tecla compartidas (Gota, Cuadrado, Redondo). Cada tema puede
+sobrescribir su color de borde desde **APARIENCIA** (`border_color_blood` /
+`border_color_classic`); sin override se usa la paleta base y la tecla de moneda
+dorada y la linea de la franja de sugerencias no cambian. La tecla de moneda
+(`sym_currency`) mantiene un estilo dorado propio en ambos temas (`#FFD166` con
+texto `#0A0A0A` y borde `#FFF1C1`, pulsada `#E0A82E`), distinto del rojo Blood.
 
 ### Como se construyo
 
@@ -364,22 +936,73 @@ logica, gates de build (tests debug/release, R8, `aapt2`, `apksigner`,
 temporales. El motor Blood se construyo con su toolchain y se valido con pruebas
 propias de carga de packs, evaluacion y latencia host.
 
-### Mediciones reales (2026-12-25)
+### Mediciones reales (2026-12-27)
 
-- APK release 0.1.12: **985653 bytes** (objetivo <= 2 MB, sin diccionarios dentro),
-  42 entradas en el zip, firmada v2/v3, `zipalign -c -P 16 4` correcto, 0 permisos.
-- `libteclado_blood.so` arm64: **421952 bytes**
-  (`125c11b8b203a922e221351bcc28d62fc173434228a4c11771cb8b40ec25bd6f`).
-- Packs: ES 0.2.2 **253027 bytes**, EN 0.1.0 **273436 bytes**, RU 0.1.0 **307024
-  bytes**; lexicos de 25511, 26209 y 26154 palabras; 30078, 30052 y 30046 n-gramas.
-- Tests JVM: **17 suites, 250 tests por variante** (Debug y Release, 0 fallos).
-- Evaluacion del motor: **212/212** casos (ES 109/109, EN 55/55, RU 48/48).
-- Latencia host x86_64 (Blood 0.0.21, 20000 peticiones, calentamiento 2000): peor
-  p95 **~1.406 ms** en RU (`suggest want=1 приветт m2`, 1405.80 us); `suggest_ex`
-  peor p95 **0.774 ms** (`holamundo`, 773.89 us); no medida en dispositivo arm64.
-- APK debug (desarrollo/emulador): 4004508 bytes (incluye `arm64-v8a` y stub
-  x86_64).
+- APK release 0.1.26-blood: **1206673 bytes** (objetivo <= 2 MB, sin diccionarios
+  dentro), 42 entradas en el zip, 1 dex (`classes.dex` 285820 bytes, SHA-256
+  `4565b343c784f2bb52bc968bde62a5548f5450a3650d8973dbb0ea12a4e53950`), firmada
+  v2/v3 (certificado release `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
+  `zipalign -c -P 16 4` correcto, 0 permisos, `classes.dex` sin `DebugActivity`;
+  rebuild limpio reproducible byte a byte (APK release/debug y mapping) en
+  `tb-k26/apk/rebuild-clean/ws`; SHA-256
+  `4dc37c55d82260696fadfd125e48a99be0f6251cfae93b0bc184e1fb28b56315` (pendiente de
+  publicar). `mapping.txt`: 1903123 bytes, SHA-256
+  `15246b939e640f2d2991757adcbe8fd76d9b13d9cdf3f0e033bc7b39319874d4`.
+- `libteclado_blood.so` arm64: **502048 bytes**
+  (`0bba37bbcf699070c4d1e4701133c32e7347ecb9f4dbfc12bef0b7c4793c2830`, motor Blood
+  K22a con `teclado_blood_suggest_ex_ctx`, correccion contextual de palabras
+  cortas, split tolerante a 1 errata y las 6 funciones K14 de
+  usuario/aprendizaje; header `teclado_blood.h` 3444 B `6ac566d1…` y 19 simbolos
+  ABI sin cambios); `libblood_jni.so` arm64: **13568 bytes**
+  (`5c1633721edecb384d7914e82bbfe37c6bd1b667e58288d5d808bddba165fb75`, 14 funciones
+  JNI); stub debug x86_64: `libteclado_blood.so` 5160 bytes
+  (`19f7f14aa131e272115952a9ea77605394cfa035bdfa600a29bc8dab0d3fd155`) y
+  `libblood_jni.so` 12624 bytes
+  (`0ff4d5a13762811661db3b3fd263711287e4068d6b3eb6df0b472619b944964e`).
+- Packs: ES 0.2.3 **727687 bytes** (catalogo embebido `catalog.json` 1848 bytes, SHA-256
+  `240d2af26446bea2c6a4c8608388c931d8e31571d9855a42a3c8f8f2c97c1d28`), EN 0.1.0
+  **273436 bytes**, RU 0.1.0 **307024 bytes**; lexicos de 25509, 26207 y 26152
+  palabras; 135081, 30049 y 30043 n-gramas (ES: 81 curados + 135000 minados;
+  `ngrams.txt` 2096687 bytes).
+- Tests JVM: **31 suites, 550 tests por variante** (Debug y Release, 0 fallos,
+  0 omitidos; nuevos `DiagnosticLogTest` 13, `TypingTraceTest` 15 y
+  `TracePrivacyTest` 6, ampliados `EditorSessionTest` 54, `BloodEngineTest` 47,
+  `UserDataManagerTest` 17, `KeyboardSettingsTest` 19 y `BloodThemeTest` 20; ademas
+  `ColorWheelMathTest` 18, `BorderColorUiTest` 13 y `DialogLayoutTest` 6). Tests
+  del core Blood: **58/58** (45 base + 10 K14 + 3 K22a), lint 0.
+- Evaluacion del motor: **285/285** casos (ES **182/182** con `prefix` 20/20,
+  `next_words` 18/18, `autocorrect` 24/24, `segment` 5/5, `suggest_ex` 71/71,
+  `suggest_ex_ctx` 28/28 y `phrases` 16/16; EN 55, RU 48); 13 casos K21a del split
+  de 1 errata, 15 casos K22a de correccion contextual corta y 16 de frases;
+  revalidada con las toolchains Blood 0.0.21 y 0.0.23 (arm64 K22b con 0.0.21 +
+  NDK r28c y host K22a con 0.0.23).
+- Latencia host x86_64 (snapshot historico K21a, 2026-12-27, Blood 0.0.23, 20000
+  peticiones, calentamiento 2000, ES 0.2.3; no re-medida para K22): split de 1
+  errata `suggest_ex holanque` p95 **644.179 us** y `suggest_ex_ctx holanque
+  prev1 hola` p95 **964.720 us**; peor p95 **4.431 ms** (`suggest_ex_ctx t` con
+  `prev1=que`, `prev2=hola`, 4431.366 us) y referencias `suggest_ex holamundo`
+  513.755 us y `suggest_ex porejemplo` 462.418 us; mediciones historicas
+  2026-12-26 RU 2.323 ms y EN 1.563 ms no re-medidas; no medida en dispositivo
+  arm64.
+- APK debug (desarrollo/emulador): 4424680 bytes, SHA-256
+  `c5b82daa95c6e95052fe28ae7fd8ccce3918530c19cb68672b4d96bea21ecfe3` (45 entradas,
+  3 dex: `classes.dex` 2626000, `classes2.dex` 8852, `classes3.dex` 694532 bytes;
+  incluye `arm64-v8a` y stub x86_64).
 - Limites: CJK y RTL fuera de alcance; sin medicion de latencia en movil arm64; el
-  emulador x86_64 no ejecuta prediccion real (stub); el motor core necesita la
-  toolchain Blood (no publica) para recompilarse, y regenerar los packs requiere los
-  exports de Tatoeba (CC BY 2.0 FR).
+  emulador x86_64 no ejecuta prediccion real (stub); el split de 1 errata puede
+  proponer splits en palabras desconocidas, nombres propios o extranjeras (solo
+  palabras desconocidas de 5..16 escalares, 2 piezas, `auto=false`); la correccion
+  contextual corta solo actua con `prev1` no vacio sobre palabras desconocidas de
+  2–3 escalares a 1 edicion, con margen 1.5 y `auto=false`, por lo que puede
+  proponer un chip en nombres cortos, mientras las palabras conocidas no reciben
+  `C`; `ha funciona`
+  no se corrige a `ha funcionado` (`funciona` es palabra valida y el pack actual no
+  trae ese n-grama); diccionario de
+  usuario limitado a 2000 palabras (32 escalares / 128 bytes UTF-8); aprendizaje
+  local en `blood-learning-v2` limitado a 4000 filas con contador <= 1 000 000,
+  solo palabras de letras Unicode de 1 a 32 escalares, caducidad de 90 dias sin
+  uso, lista negra de maximo 2000 palabras (FIFO) y export/import limitados a
+  4 MiB / 20 000 lineas; el motor core necesita la
+  toolchain Blood (no publica; 0.0.23 es la version actual por defecto) para
+  recompilarse, y regenerar los packs requiere los exports de Tatoeba (CC BY 2.0
+  FR).

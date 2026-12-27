@@ -79,6 +79,69 @@ int64_t teclado_blood_suggest_ex(uint64_t handle, const uint8_t *word_ptr, size_
     return -1;
 }
 
+int64_t teclado_blood_suggest_ex_ctx(uint64_t handle, const uint8_t *word_ptr, size_t word_len,
+                                     const uint8_t *prev1_ptr, size_t prev1_len,
+                                     const uint8_t *prev2_ptr, size_t prev2_len,
+                                     uint32_t max_edits, int32_t want_autocorrect,
+                                     uint8_t *out_ptr, size_t out_len) {
+    (void)handle;
+    (void)word_ptr;
+    (void)word_len;
+    (void)prev1_ptr;
+    (void)prev1_len;
+    (void)prev2_ptr;
+    (void)prev2_len;
+    (void)max_edits;
+    (void)want_autocorrect;
+    (void)out_ptr;
+    (void)out_len;
+    return -1;
+}
+
+int64_t teclado_blood_is_known(uint64_t handle, const uint8_t *word_ptr, size_t word_len) {
+    (void)handle;
+    (void)word_ptr;
+    (void)word_len;
+    return -1;
+}
+
+int64_t teclado_blood_user_add(uint64_t handle, const uint8_t *word_ptr, size_t word_len) {
+    (void)handle;
+    (void)word_ptr;
+    (void)word_len;
+    return -1;
+}
+
+int64_t teclado_blood_user_clear(uint64_t handle) {
+    (void)handle;
+    return -1;
+}
+
+int64_t teclado_blood_learn(uint64_t handle, const uint8_t *prev2_ptr, size_t prev2_len,
+                            const uint8_t *prev1_ptr, size_t prev1_len,
+                            const uint8_t *next_ptr, size_t next_len, uint32_t delta) {
+    (void)handle;
+    (void)prev2_ptr;
+    (void)prev2_len;
+    (void)prev1_ptr;
+    (void)prev1_len;
+    (void)next_ptr;
+    (void)next_len;
+    (void)delta;
+    return -1;
+}
+
+int64_t teclado_blood_learn_clear(uint64_t handle) {
+    (void)handle;
+    return -1;
+}
+
+int64_t teclado_blood_set_personalization(uint64_t handle, uint32_t enabled) {
+    (void)handle;
+    (void)enabled;
+    return -1;
+}
+
 void teclado_blood_close(uint64_t handle) {
     (void)handle;
 }

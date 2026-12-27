@@ -25,6 +25,10 @@ class BloodEngineTest {
         var failInit: Boolean = false,
         var failLoad: Throwable? = null,
         var failSuggest: Throwable? = null,
+        var failIsKnown: Throwable? = null,
+        var failMutation: Throwable? = null,
+        var personalizationResult: Boolean = true,
+        var failPersonalization: Throwable? = null,
     ) : BloodBackend {
         val calls = CopyOnWriteArrayList<String>()
         val closedHandles = CopyOnWriteArrayList<Long>()
@@ -33,9 +37,19 @@ class BloodEngineTest {
             SuggestExItem(SuggestionKind.PREFIX, "hola"),
             SuggestExItem(SuggestionKind.CORRECTION, "perro"),
         )
-        var suggestHandler: ((String, String, Int, Boolean) -> List<SuggestExItem>)? = null
+        var suggestHandler: ((String, String, String, Int, Boolean) -> List<SuggestExItem>)? = null
         var nextResult = listOf("muy", "los", "las")
         var onSuggest: () -> Unit = {}
+        var knownResult: Boolean = false
+        var userAddResult: Boolean = true
+        var userClearResult: Boolean = true
+        var learnResult: Boolean = true
+        var learnClearResult: Boolean = true
+        var userAddThrowFor: String? = null
+        var learnThrowFor: String? = null
+        val knownThreads = CopyOnWriteArrayList<String>()
+        val mutationThreads = CopyOnWriteArrayList<String>()
+        val personalizationThreads = CopyOnWriteArrayList<String>()
 
         override fun load(): Boolean {
             calls.add("load")
@@ -72,15 +86,77 @@ class BloodEngineTest {
             wantAutocorrect: Boolean,
         ): List<SuggestExItem> {
             calls.add("suggestEx:$handle:$word:$prev:$maxEdits:$wantAutocorrect")
+            return suggestHandler?.invoke(word, prev, "", maxEdits, wantAutocorrect) ?: suggestResult
+        }
+
+        override fun suggestExCtx(
+            handle: Long,
+            word: String,
+            prev1: String,
+            prev2: String,
+            maxEdits: Int,
+            wantAutocorrect: Boolean,
+        ): List<SuggestExItem> {
+            calls.add("suggestExCtx:$handle:$word:$prev1:$prev2:$maxEdits:$wantAutocorrect")
             onSuggest()
             failSuggest?.let { throw it }
-            return suggestHandler?.invoke(word, prev, maxEdits, wantAutocorrect) ?: suggestResult
+            return suggestHandler?.invoke(word, prev1, prev2, maxEdits, wantAutocorrect) ?: suggestResult
         }
 
         override fun close(handle: Long) {
             calls.add("close:$handle")
             closedHandles.add(handle)
             closeThreads.add(Thread.currentThread().name)
+        }
+
+        override fun isKnown(handle: Long, word: String): Boolean {
+            calls.add("isKnown:$handle:$word")
+            knownThreads.add(Thread.currentThread().name)
+            failIsKnown?.let { throw it }
+            return knownResult
+        }
+
+        override fun userAdd(handle: Long, word: String): Boolean {
+            calls.add("userAdd:$handle:$word")
+            mutationThreads.add(Thread.currentThread().name)
+            failMutation?.let { throw it }
+            userAddThrowFor?.let { if (word == it) throw RuntimeException("userAdd item boom") }
+            return userAddResult
+        }
+
+        override fun userClear(handle: Long): Boolean {
+            calls.add("userClear:$handle")
+            mutationThreads.add(Thread.currentThread().name)
+            failMutation?.let { throw it }
+            return userClearResult
+        }
+
+        override fun learn(
+            handle: Long,
+            prev2: String,
+            prev1: String,
+            next: String,
+            delta: Int,
+        ): Boolean {
+            calls.add("learn:$handle:$prev2:$prev1:$next:$delta")
+            mutationThreads.add(Thread.currentThread().name)
+            failMutation?.let { throw it }
+            learnThrowFor?.let { if (next == it) throw RuntimeException("learn item boom") }
+            return learnResult
+        }
+
+        override fun learnClear(handle: Long): Boolean {
+            calls.add("learnClear:$handle")
+            mutationThreads.add(Thread.currentThread().name)
+            failMutation?.let { throw it }
+            return learnClearResult
+        }
+
+        override fun setPersonalization(handle: Long, enabled: Boolean): Boolean {
+            calls.add("setPersonalization:$handle:$enabled")
+            personalizationThreads.add(Thread.currentThread().name)
+            failPersonalization?.let { throw it }
+            return personalizationResult
         }
     }
 
@@ -138,7 +214,7 @@ class BloodEngineTest {
         }
         awaitUntil { callbacks.size == 1 }
         assertEquals("word:[hola]:[perro]", callbacks[0])
-        assertTrue(backend.calls.contains("suggestEx:42:perrro::2:true"))
+        assertTrue(backend.calls.contains("suggestExCtx:42:perrro:::1:true"))
         assertFalse(backend.calls.any { it.startsWith("predict:") || it.startsWith("autocorrect:") })
         engine.close()
     }
@@ -147,26 +223,35 @@ class BloodEngineTest {
     fun maxEditsAreAdaptiveForShortAndLongWords() {
         assertEquals(1, BloodEngine.maxEditsForWord("h"))
         assertEquals(1, BloodEngine.maxEditsForWord("hol"))
+        assertEquals(1, BloodEngine.maxEditsForWord("hola"))
         assertEquals(1, BloodEngine.maxEditsForWord("perro"))
-        assertEquals(2, BloodEngine.maxEditsForWord("perrro"))
+        // Six letters stay at one edit; seven code points allow two.
+        assertEquals(1, BloodEngine.maxEditsForWord("perrro"))
+        assertEquals(2, BloodEngine.maxEditsForWord("perrros"))
         assertEquals(2, BloodEngine.maxEditsForWord("transcripcione"))
         assertEquals(1, BloodEngine.maxEditsForWord("café"))
+        assertEquals(1, BloodEngine.maxEditsForWord("música"))
         assertEquals(2, BloodEngine.maxEditsForWord("canción"))
+        // Code points, not UTF-16 units, decide the boundary (surrogate pair counts once).
+        assertEquals(1, BloodEngine.maxEditsForWord("abcde\uD83D\uDE00"))
+        assertEquals(2, BloodEngine.maxEditsForWord("abcdef\uD83D\uDE00"))
 
         val backend = FakeBackend()
         val engine = startReady(backend)
         backend.calls.clear()
         requestWord(engine, "hola", true)
         requestWord(engine, "perrro", true)
-        assertTrue(backend.calls.contains("suggestEx:42:hola::1:true"))
-        assertTrue(backend.calls.contains("suggestEx:42:perrro::2:true"))
+        requestWord(engine, "perrros", true)
+        assertTrue(backend.calls.contains("suggestExCtx:42:hola:::1:true"))
+        assertTrue(backend.calls.contains("suggestExCtx:42:perrro:::1:true"))
+        assertTrue(backend.calls.contains("suggestExCtx:42:perrros:::2:true"))
         engine.close()
     }
 
     @Test
     fun wordRequestGroupsItemsAndPassesPreviousContextToBackendAndCache() {
         val backend = FakeBackend()
-        backend.suggestHandler = { word, prev, _, _ ->
+        backend.suggestHandler = { word, prev, _, _, _ ->
             if (word == "vion" && prev == "un") {
                 listOf(correction("avión", 950, true), prefix("viento"))
             } else {
@@ -182,11 +267,86 @@ class BloodEngineTest {
         val withoutContext = requestResult(engine, SuggestionRequest.ForWord("vion", true))
         assertEquals(listOf(correction("avión", 950, false)), withoutContext.corrections)
         assertEquals(listOf(split("vi on")), withoutContext.splits)
-        assertTrue(backend.calls.contains("suggestEx:42:vion:un:1:true"))
-        assertTrue(backend.calls.contains("suggestEx:42:vion::1:true"))
-        assertEquals(2, backend.calls.count { it.startsWith("suggestEx:") })
+        assertTrue(backend.calls.contains("suggestExCtx:42:vion:un::1:true"))
+        assertTrue(backend.calls.contains("suggestExCtx:42:vion:::1:true"))
+        assertEquals(2, backend.calls.count { it.startsWith("suggestExCtx:") })
         assertEquals(BloodEngine.CacheStats(hits = 0, misses = 2), engine.cacheStats())
         engine.close()
+    }
+
+    @Test
+    fun wordRequestPassesPrev1AndPrev2ToBackend() {
+        val backend = FakeBackend()
+        backend.suggestHandler = { word, prev1, prev2, _, _ ->
+            if (word == "t" && prev1 == "que" && prev2 == "hola") {
+                listOf(prefix("tal"))
+            } else {
+                emptyList()
+            }
+        }
+        val engine = startReady(backend)
+        backend.calls.clear()
+        val result = requestResult(engine, SuggestionRequest.ForWord("t", false, "que", "hola"))
+        assertEquals(listOf(prefix("tal")), result.prefixes)
+        assertTrue(backend.calls.contains("suggestExCtx:42:t:que:hola:1:false"))
+        assertFalse(backend.calls.any { it.startsWith("suggestEx:") })
+        engine.close()
+    }
+
+    @Test
+    fun cacheSeparatesPrev2ContextAndHitsOnRepeat() {
+        val backend = FakeBackend()
+        backend.suggestHandler = { word, _, prev2, _, _ ->
+            when {
+                word == "t" && prev2 == "hola" -> listOf(prefix("tal"))
+                word == "t" -> listOf(prefix("tú"))
+                else -> emptyList()
+            }
+        }
+        val engine = startReady(backend)
+        backend.calls.clear()
+        val first = requestResult(engine, SuggestionRequest.ForWord("t", false, "que", "hola"))
+        val second = requestResult(engine, SuggestionRequest.ForWord("t", false, "que", "de"))
+        assertEquals(listOf("tal"), first.prefixes.map { it.text })
+        assertEquals(listOf("tú"), second.prefixes.map { it.text })
+        assertEquals(2, backend.calls.count { it.startsWith("suggestExCtx:") })
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 2), engine.cacheStats())
+        val repeat = requestResult(engine, SuggestionRequest.ForWord("t", false, "que", "hola"))
+        assertEquals(listOf("tal"), repeat.prefixes.map { it.text })
+        assertEquals(2, backend.calls.count { it.startsWith("suggestExCtx:") })
+        assertEquals(BloodEngine.CacheStats(hits = 1, misses = 2), engine.cacheStats())
+        assertTrue(backend.calls.contains("suggestExCtx:42:t:que:hola:1:false"))
+        assertTrue(backend.calls.contains("suggestExCtx:42:t:que:de:1:false"))
+        engine.close()
+    }
+
+    @Test
+    fun missingPrev2IsSentEmptyToBackend() {
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        backend.calls.clear()
+        requestResult(engine, SuggestionRequest.ForWord("hola", true, "que"))
+        assertTrue(backend.calls.contains("suggestExCtx:42:hola:que::1:true"))
+        engine.close()
+    }
+
+    @Test
+    fun contextualBackendEmptyOrThrowingLeavesEngineReady() {
+        val empty = FakeBackend()
+        empty.suggestHandler = { _, _, _, _, _ -> emptyList() }
+        val engine = startReady(empty)
+        val result = requestResult(engine, SuggestionRequest.ForWord("t", false, "que", "hola"))
+        assertTrue(result.corrections.isEmpty() && result.splits.isEmpty() && result.prefixes.isEmpty())
+        assertTrue(empty.calls.contains("suggestExCtx:42:t:que:hola:1:false"))
+        engine.close()
+
+        val failing = FakeBackend(failSuggest = UnsatisfiedLinkError("suggestExCtx missing"))
+        val engine2 = startReady(failing)
+        val failed = requestResult(engine2, SuggestionRequest.ForWord("t", false, "que", "hola"))
+        assertTrue(failed.prefixes.isEmpty())
+        assertEquals(BloodEngine.Status.READY, engine2.status)
+        assertTrue(failing.calls.contains("suggestExCtx:42:t:que:hola:1:false"))
+        engine2.close()
     }
 
     @Test
@@ -204,7 +364,7 @@ class BloodEngineTest {
         assertTrue(backend.calls.contains("next:42:son:recomendaciones"))
         assertFalse(backend.calls.any { it.startsWith("predict:") })
         assertFalse(backend.calls.any { it.startsWith("autocorrect:") })
-        assertFalse(backend.calls.any { it.startsWith("suggestEx:") })
+        assertFalse(backend.calls.any { it.startsWith("suggestExCtx:") })
         engine.close()
     }
 
@@ -291,7 +451,7 @@ class BloodEngineTest {
         backend.onSuggest = { now += BloodEngine.MAX_RESULT_AGE_NANOS + 1 }
         val callbacks = CopyOnWriteArrayList<String>()
         engine.request(SuggestionRequest.ForWord("hol", false)) { _, _ -> callbacks.add("late") }
-        awaitUntil { backend.calls.any { it.startsWith("suggestEx:") } }
+        awaitUntil { backend.calls.any { it.startsWith("suggestExCtx:") } }
         Thread.sleep(100)
         assertTrue(callbacks.isEmpty())
         engine.close()
@@ -383,7 +543,7 @@ class BloodEngineTest {
             assertTrue(result.splits.isEmpty())
             assertTrue(result.nextWords.isEmpty())
             assertEquals(BloodEngine.Status.READY, engine.status)
-            assertTrue(backend.calls.contains("suggestEx:42:hol::1:true"))
+            assertTrue(backend.calls.contains("suggestExCtx:42:hol:::1:true"))
             engine.close()
         }
     }
@@ -415,7 +575,7 @@ class BloodEngineTest {
         }
         awaitUntil { results.size == 1 }
         assertEquals(listOf(prefix("hola")), results[0])
-        assertTrue(backend.calls.contains("suggestEx:$rawHandle:hol::1:false"))
+        assertTrue(backend.calls.contains("suggestExCtx:$rawHandle:hol:::1:false"))
         engine.close()
         awaitUntil { backend.closedHandles.contains(rawHandle) }
     }
@@ -450,12 +610,12 @@ class BloodEngineTest {
     @Test
     fun everyWordKeystrokeMakesOneSuggestCall() {
         val backend = FakeBackend()
-        backend.suggestHandler = { _, _, _, want ->
+        backend.suggestHandler = { _, _, _, _, want ->
             listOf(prefix("hola")) + if (want) listOf(correction("perro")) else emptyList()
         }
         val engine = startReady(backend)
         backend.calls.clear()
-        for ((word, want) in listOf("h" to false, "ho" to false, "hol" to true)) {
+        for ((word, want) in listOf("h" to false, "ho" to true, "hol" to true)) {
             val result = requestWord(engine, word, want)
             assertEquals(listOf("hola"), result.prefixes.map { it.text })
             if (want) {
@@ -464,12 +624,12 @@ class BloodEngineTest {
                 assertTrue(result.corrections.isEmpty())
             }
         }
-        val suggestCalls = backend.calls.filter { it.startsWith("suggestEx:") }
+        val suggestCalls = backend.calls.filter { it.startsWith("suggestExCtx:") }
         assertEquals(
             listOf(
-                "suggestEx:42:h::1:false",
-                "suggestEx:42:ho::1:false",
-                "suggestEx:42:hol::1:true",
+                "suggestExCtx:42:h:::1:false",
+                "suggestExCtx:42:ho:::1:true",
+                "suggestExCtx:42:hol:::1:true",
             ),
             suggestCalls,
         )
@@ -478,30 +638,29 @@ class BloodEngineTest {
     }
 
     @Test
-    fun nonAutocorrectPlansAskSuggestExWithoutAutocorrect() {
-        val cases = listOf(
-            Triple("ho", true, false),
-            Triple("perrro", false, false),
-            Triple("perrro", true, true),
-        )
-        for ((word, autocorrectEnabled, autocorrectSuppressed) in cases) {
+    fun plansRequestCorrectionsFromTwoScalarsAndNotForOne() {
+        // Corrections are planned from two scalars; one-scalar words still skip them.
+        val cases = listOf("h" to false, "ho" to true, "perrro" to true, "transcripcione" to true)
+        for ((word, want) in cases) {
             val backend = FakeBackend()
-            backend.suggestHandler = { _, _, _, want ->
-                listOf(prefix("perro")) + if (want) listOf(correction("perro")) else emptyList()
+            backend.suggestHandler = { _, _, _, _, requestWant ->
+                listOf(prefix("perro")) + if (requestWant) listOf(correction("perro")) else emptyList()
             }
             val engine = startReady(backend)
             backend.calls.clear()
             val request = SuggestionPolicy.plan(
                 TextContext(currentWord = word, prevWord = "", lastWord = ""),
                 EditorFlags(),
-                autocorrectEnabled = autocorrectEnabled,
-                autocorrectSuppressed = autocorrectSuppressed,
             )
-            assertEquals(SuggestionRequest.ForWord(word, false), request)
+            assertEquals(SuggestionRequest.ForWord(word, want), request)
             val result = requestResult(engine, request)
-            assertTrue(result.corrections.isEmpty())
-            val maxEdits = if (word == "ho") 1 else 2
-            assertTrue(backend.calls.contains("suggestEx:42:$word::$maxEdits:false"))
+            if (want) {
+                assertEquals(listOf("perro"), result.corrections.map { it.text })
+            } else {
+                assertTrue(result.corrections.isEmpty())
+            }
+            val maxEdits = if (word == "transcripcione") 2 else 1
+            assertTrue(backend.calls.contains("suggestExCtx:42:$word:::$maxEdits:$want"))
             engine.close()
         }
     }
@@ -520,7 +679,7 @@ class BloodEngineTest {
         val second = requestWord(engine, "hol", true)
         assertEquals(listOf("hola"), second.prefixes.map { it.text })
         assertEquals(listOf("perro"), second.corrections.map { it.text })
-        assertEquals(1, backend.calls.count { it.startsWith("suggestEx:") })
+        assertEquals(1, backend.calls.count { it.startsWith("suggestExCtx:") })
         assertFalse(first.prefixes === second.prefixes)
         assertEquals(BloodEngine.CacheStats(hits = 1, misses = 1), engine.cacheStats())
         engine.close()
@@ -529,7 +688,7 @@ class BloodEngineTest {
     @Test
     fun cacheSeparatesWantAutocorrect() {
         val backend = FakeBackend()
-        backend.suggestHandler = { _, _, _, want ->
+        backend.suggestHandler = { _, _, _, _, want ->
             listOf(prefix("perro")) + if (want) listOf(correction("perro")) else emptyList()
         }
         val engine = startReady(backend)
@@ -538,11 +697,11 @@ class BloodEngineTest {
         assertTrue(noFix.corrections.isEmpty())
         val fixed = requestWord(engine, "perrro", true)
         assertEquals(listOf("perro"), fixed.corrections.map { it.text })
-        assertEquals(2, backend.calls.count { it.startsWith("suggestEx:") })
+        assertEquals(2, backend.calls.count { it.startsWith("suggestExCtx:") })
         assertEquals(BloodEngine.CacheStats(hits = 0, misses = 2), engine.cacheStats())
         val noFixAgain = requestWord(engine, "perrro", false)
         assertTrue(noFixAgain.corrections.isEmpty())
-        assertEquals(2, backend.calls.count { it.startsWith("suggestEx:") })
+        assertEquals(2, backend.calls.count { it.startsWith("suggestExCtx:") })
         assertEquals(BloodEngine.CacheStats(hits = 1, misses = 2), engine.cacheStats())
         engine.close()
     }
@@ -555,15 +714,15 @@ class BloodEngineTest {
         for (i in 0 until 32) {
             requestWord(engine, "w$i", false)
         }
-        assertEquals(32, backend.calls.count { it.startsWith("suggestEx:") })
+        assertEquals(32, backend.calls.count { it.startsWith("suggestExCtx:") })
         requestWord(engine, "w0", false)
-        assertEquals(32, backend.calls.count { it.startsWith("suggestEx:") })
+        assertEquals(32, backend.calls.count { it.startsWith("suggestExCtx:") })
         requestWord(engine, "w32", false)
-        assertEquals(33, backend.calls.count { it.startsWith("suggestEx:") })
+        assertEquals(33, backend.calls.count { it.startsWith("suggestExCtx:") })
         requestWord(engine, "w0", false)
-        assertEquals(33, backend.calls.count { it.startsWith("suggestEx:") })
+        assertEquals(33, backend.calls.count { it.startsWith("suggestExCtx:") })
         requestWord(engine, "w1", false)
-        assertEquals(34, backend.calls.count { it.startsWith("suggestEx:") })
+        assertEquals(34, backend.calls.count { it.startsWith("suggestExCtx:") })
         assertEquals(BloodEngine.CacheStats(hits = 2, misses = 34), engine.cacheStats())
         engine.close()
     }
@@ -575,11 +734,11 @@ class BloodEngineTest {
         backend.calls.clear()
         requestWord(engine, "hol", false)
         requestWord(engine, "hol", false)
-        assertEquals(1, backend.calls.count { it.startsWith("suggestEx:") })
+        assertEquals(1, backend.calls.count { it.startsWith("suggestExCtx:") })
         assertEquals(BloodEngine.CacheStats(hits = 1, misses = 1), engine.cacheStats())
         engine.clearCache()
         requestWord(engine, "hol", false)
-        assertEquals(2, backend.calls.count { it.startsWith("suggestEx:") })
+        assertEquals(2, backend.calls.count { it.startsWith("suggestExCtx:") })
         assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
         engine.close()
     }
@@ -601,7 +760,9 @@ class BloodEngineTest {
     @Test
     fun suggestionChipsSuppressCorrectionWhenLongerPrefixExists() {
         val backend = FakeBackend()
-        backend.suggestHandler = { text, _, _, want ->
+        // Known words: this test covers correction/prefix priority, not the unknown-word ADD chip.
+        backend.knownResult = true
+        backend.suggestHandler = { text, _, _, _, want ->
             when (text) {
                 "hol" -> listOf(prefix("hola")) + if (want) listOf(correction("hoy")) else emptyList()
                 "perrro" -> if (want) listOf(correction("perro")) else emptyList()
@@ -623,6 +784,529 @@ class BloodEngineTest {
             listOf(SuggestionChip("perro", SuggestionKind.CORRECTION)),
             SuggestionPolicy.buildChips(typoRequest, typoResult),
         )
+        engine.close()
+    }
+
+    private fun mutateAndAwait(call: ((Boolean) -> Unit) -> Unit): Boolean {
+        val results = CopyOnWriteArrayList<Boolean>()
+        val latch = CountDownLatch(1)
+        call { ok ->
+            results.add(ok)
+            latch.countDown()
+        }
+        assertTrue("mutation callback timed out", latch.await(3, TimeUnit.SECONDS))
+        return results[0]
+    }
+
+    @Test
+    fun wordRequestReportsKnownAndCacheHitSkipsIsKnown() {
+        val backend = FakeBackend()
+        backend.knownResult = true
+        val engine = startReady(backend)
+        backend.calls.clear()
+        val first = requestWord(engine, "hola", true)
+        assertTrue(first.known)
+        assertTrue(backend.calls.contains("isKnown:42:hola"))
+        assertEquals(listOf("blood-engine"), backend.knownThreads)
+        val second = requestWord(engine, "hola", true)
+        assertTrue(second.known)
+        assertEquals(1, backend.calls.count { it.startsWith("isKnown:") })
+        assertEquals(BloodEngine.CacheStats(hits = 1, misses = 1), engine.cacheStats())
+        engine.close()
+    }
+
+    @Test
+    fun unknownWordAndIsKnownFailureKeepSuggestions() {
+        val unknown = FakeBackend()
+        unknown.knownResult = false
+        val engine = startReady(unknown)
+        val result = requestWord(engine, "hol", false)
+        assertFalse(result.known)
+        assertEquals(listOf(prefix("hola")), result.prefixes)
+        engine.close()
+
+        val failing = FakeBackend(failIsKnown = RuntimeException("isKnown boom"))
+        val engine2 = startReady(failing)
+        val failed = requestWord(engine2, "hol", false)
+        assertFalse(failed.known)
+        assertEquals(listOf(prefix("hola")), failed.prefixes)
+        assertEquals(listOf(correction("perro")), failed.corrections)
+        assertEquals(BloodEngine.Status.READY, engine2.status)
+        engine2.close()
+    }
+
+    @Test
+    fun nextWordRequestDoesNotQueryKnown() {
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        backend.calls.clear()
+        val result = requestNext(engine, "son", "recomendaciones")
+        assertEquals(listOf("muy", "los", "las"), result.nextWords)
+        assertFalse(backend.calls.any { it.startsWith("isKnown:") })
+        engine.close()
+    }
+
+    @Test
+    fun userAddUserClearLearnAndLearnClearHitBackendAndClearCache() {
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        backend.calls.clear()
+        requestWord(engine, "hol", false)
+        assertEquals(1, backend.calls.count { it.startsWith("suggestExCtx:") })
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
+        backend.knownResult = true
+
+        assertTrue(mutateAndAwait { done -> engine.userAdd("Xkopr", done) })
+        assertTrue(backend.calls.contains("userAdd:42:Xkopr"))
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 0), engine.cacheStats())
+        val afterAdd = requestWord(engine, "hol", false)
+        assertTrue(afterAdd.known)
+        assertEquals(2, backend.calls.count { it.startsWith("suggestExCtx:") })
+        assertEquals(2, backend.calls.count { it.startsWith("isKnown:") })
+
+        assertTrue(mutateAndAwait { done -> engine.userClear(done) })
+        assertTrue(backend.calls.contains("userClear:42"))
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 0), engine.cacheStats())
+
+        assertTrue(mutateAndAwait { done -> engine.learn("que", "ha", "funcionado", 2, done) })
+        assertTrue(backend.calls.contains("learn:42:que:ha:funcionado:2"))
+        assertTrue(mutateAndAwait { done -> engine.learn("que", "ha", "funcionado", onDone = done) })
+        assertTrue(backend.calls.contains("learn:42:que:ha:funcionado:1"))
+        assertTrue(mutateAndAwait { done -> engine.learnClear(done) })
+        assertTrue(backend.calls.contains("learnClear:42"))
+
+        assertEquals(setOf("blood-engine"), backend.mutationThreads.toSet())
+        assertEquals(BloodEngine.Status.READY, engine.status)
+        engine.close()
+    }
+
+    @Test
+    fun mutationFailureAndNotReadyReturnFalseWithoutBackendCalls() {
+        val idle = FakeBackend()
+        val idleEngine = directEngine(idle)
+        assertFalse(mutateAndAwait { done -> idleEngine.userAdd("Xkopr", done) })
+        assertFalse(mutateAndAwait { done -> idleEngine.userClear(done) })
+        assertFalse(mutateAndAwait { done -> idleEngine.learn("a", "b", "c", 1, done) })
+        assertFalse(mutateAndAwait { done -> idleEngine.learnClear(done) })
+        assertTrue(idle.calls.isEmpty())
+        idleEngine.close()
+
+        val unavailable = FakeBackend(loadResult = false)
+        val unavailableEngine = directEngine(unavailable)
+        unavailableEngine.start { "/pack" }
+        awaitUntil { unavailableEngine.status == BloodEngine.Status.UNAVAILABLE }
+        unavailable.calls.clear()
+        assertFalse(mutateAndAwait { done -> unavailableEngine.userAdd("Xkopr", done) })
+        assertTrue(unavailable.calls.isEmpty())
+        unavailableEngine.close()
+
+        val failing = FakeBackend(failMutation = RuntimeException("mutation boom"))
+        val engine = startReady(failing)
+        assertFalse(mutateAndAwait { done -> engine.userAdd("Xkopr", done) })
+        assertFalse(mutateAndAwait { done -> engine.userClear(done) })
+        assertFalse(mutateAndAwait { done -> engine.learn("a", "b", "c", 1, done) })
+        assertFalse(mutateAndAwait { done -> engine.learnClear(done) })
+        assertEquals(BloodEngine.Status.READY, engine.status)
+        engine.close()
+    }
+
+    @Test
+    fun setPersonalizationIsAppliedAtStartBeforeReady() {
+        val backend = FakeBackend()
+        val engine = directEngine(backend)
+        engine.setPersonalization(false)
+        engine.start { "/pack" }
+        awaitUntil { engine.status == BloodEngine.Status.READY }
+        val initIndex = backend.calls.indexOfFirst { it.startsWith("init:") }
+        val personalIndex = backend.calls.indexOf("setPersonalization:42:false")
+        assertTrue(initIndex >= 0 && personalIndex > initIndex)
+        assertEquals(listOf("blood-engine"), backend.personalizationThreads)
+        assertEquals(BloodEngine.Status.READY, engine.status)
+        engine.close()
+    }
+
+    @Test
+    fun setPersonalizationRuntimeClearsCacheAndOrdersQueuedRequests() {
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        backend.calls.clear()
+        requestWord(engine, "hol", false)
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
+        backend.calls.clear()
+
+        engine.setPersonalization(false)
+        requestWord(engine, "hol", false)
+        val disabledAt = backend.calls.indexOf("setPersonalization:42:false")
+        val firstSuggestAt = backend.calls.indexOfFirst { it.startsWith("suggestExCtx:") }
+        assertTrue(disabledAt >= 0 && disabledAt < firstSuggestAt)
+        assertEquals(1, backend.calls.count { it.startsWith("suggestExCtx:") })
+        assertEquals(BloodEngine.Status.READY, engine.status)
+
+        engine.setPersonalization(true)
+        requestWord(engine, "hol", false)
+        val enabledAt = backend.calls.indexOf("setPersonalization:42:true")
+        val lastSuggestAt = backend.calls.indexOfLast { it.startsWith("suggestExCtx:") }
+        assertTrue(enabledAt > firstSuggestAt && enabledAt < lastSuggestAt)
+        assertEquals(2, backend.calls.count { it.startsWith("suggestExCtx:") })
+        assertEquals(BloodEngine.Status.READY, engine.status)
+        engine.close()
+    }
+
+    @Test
+    fun disablingPersonalizationFailureFailsClosedUnavailable() {
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        backend.calls.clear()
+        backend.personalizationResult = false
+        engine.setPersonalization(false)
+        awaitUntil { engine.status == BloodEngine.Status.UNAVAILABLE }
+        backend.calls.clear()
+        val result = requestWord(engine, "hol", false)
+        assertFalse(result.known)
+        assertTrue(result.prefixes.isEmpty())
+        assertTrue(backend.calls.isEmpty())
+        engine.close()
+
+        val throwing = FakeBackend(failPersonalization = RuntimeException("personal boom"))
+        val engine2 = startReady(throwing)
+        assertEquals(BloodEngine.Status.READY, engine2.status)
+        engine2.setPersonalization(false)
+        awaitUntil { engine2.status == BloodEngine.Status.UNAVAILABLE }
+        engine2.close()
+
+        val startFail = FakeBackend(personalizationResult = false)
+        val engine3 = directEngine(startFail)
+        engine3.setPersonalization(false)
+        engine3.start { "/pack" }
+        awaitUntil { engine3.status == BloodEngine.Status.UNAVAILABLE }
+        assertTrue(startFail.calls.contains("setPersonalization:42:false"))
+        engine3.close()
+    }
+
+    @Test
+    fun enablingPersonalizationFailureIsIgnored() {
+        val backend = FakeBackend(personalizationResult = false)
+        val engine = startReady(backend)
+        assertEquals(BloodEngine.Status.READY, engine.status)
+        assertTrue(backend.calls.contains("setPersonalization:42:true"))
+        engine.setPersonalization(true)
+        val result = requestWord(engine, "hol", false)
+        assertEquals(listOf(prefix("hola")), result.prefixes)
+        assertEquals(BloodEngine.Status.READY, engine.status)
+        engine.close()
+    }
+
+    @Test
+    fun startInvokesOnReadyOnceThroughPostToMain() {
+        val backend = FakeBackend()
+        val pending = CopyOnWriteArrayList<Runnable>()
+        val postThreads = CopyOnWriteArrayList<String>()
+        val engine = BloodEngine(
+            backend = backend,
+            postToMain = {
+                postThreads.add(Thread.currentThread().name)
+                pending.add(it)
+            },
+        )
+        val ready = CopyOnWriteArrayList<Boolean>()
+        engine.start({ "/pack" }) { ready.add(it) }
+        awaitUntil { pending.size == 1 }
+        assertTrue(ready.isEmpty())
+        assertEquals(listOf("blood-engine"), postThreads)
+        pending.forEach { it.run() }
+        assertEquals(listOf(true), ready)
+        pending.clear()
+        Thread.sleep(20)
+        assertTrue(pending.isEmpty())
+        assertEquals(listOf(true), ready)
+        assertEquals(BloodEngine.Status.READY, engine.status)
+        engine.close()
+    }
+
+    @Test
+    fun startReportsFalseOnLoadFailureInitFailureAndWhenClosed() {
+        val failing = FakeBackend(loadResult = false)
+        val failedEngine = directEngine(failing)
+        val failed = CopyOnWriteArrayList<Boolean>()
+        failedEngine.start({ "/pack" }) { failed.add(it) }
+        awaitUntil { failed.isNotEmpty() }
+        assertEquals(listOf(false), failed)
+        assertEquals(BloodEngine.Status.UNAVAILABLE, failedEngine.status)
+        failedEngine.close()
+
+        val initFailing = FakeBackend(failInit = true)
+        val initEngine = directEngine(initFailing)
+        val initDone = CopyOnWriteArrayList<Boolean>()
+        initEngine.start({ "/pack" }) { initDone.add(it) }
+        awaitUntil { initDone.isNotEmpty() }
+        assertEquals(listOf(false), initDone)
+        assertEquals(BloodEngine.Status.UNAVAILABLE, initEngine.status)
+        initEngine.close()
+
+        val backend = FakeBackend()
+        val closed = directEngine(backend)
+        closed.close()
+        val closedDone = CopyOnWriteArrayList<Boolean>()
+        closed.start({ "/pack" }) { closedDone.add(it) }
+        assertEquals(listOf(false), closedDone)
+        assertTrue(backend.calls.isEmpty())
+    }
+
+    @Test
+    fun replayPersonalClearsAppliesRowsAndClearsCacheInOneEngineTask() {
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        backend.calls.clear()
+        requestWord(engine, "hol", false)
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
+        backend.calls.clear()
+
+        val done = CopyOnWriteArrayList<Boolean>()
+        val doneThreads = CopyOnWriteArrayList<String>()
+        engine.replayPersonal(
+            listOf("Xkopr", "GitHub"),
+            listOf(
+                LearningEntry("que", "hola", "mundo", 0, 20_000L),
+                LearningEntry("", "hola", "mundo", 5_000_000, 20_000L),
+            ),
+        ) {
+            doneThreads.add(Thread.currentThread().name)
+            done.add(it)
+        }
+        awaitUntil { done.size == 1 }
+        assertEquals(listOf(true), done)
+        assertEquals(listOf("blood-engine"), doneThreads)
+        assertEquals(
+            listOf(
+                "userClear:42",
+                "learnClear:42",
+                "userAdd:42:Xkopr",
+                "userAdd:42:GitHub",
+                "learn:42:que:hola:mundo:1",
+                "learn:42::hola:mundo:1000000",
+            ),
+            backend.calls,
+        )
+        assertEquals(setOf("blood-engine"), backend.mutationThreads.toSet())
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 0), engine.cacheStats())
+        // The replay cleared the cache, so the same request misses again.
+        requestWord(engine, "hol", false)
+        assertEquals(1, backend.calls.count { it.startsWith("suggestExCtx:") })
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
+        assertEquals(BloodEngine.Status.READY, engine.status)
+        engine.close()
+    }
+
+    @Test
+    fun replayPersonalSkipsFailedRowsAndFailsOnClearException() {
+        val backend = FakeBackend()
+        backend.userAddThrowFor = "bad"
+        backend.learnThrowFor = "boom"
+        val engine = startReady(backend)
+        backend.calls.clear()
+        val done = CopyOnWriteArrayList<Boolean>()
+        engine.replayPersonal(
+            listOf("ok1", "bad", "ok2"),
+            listOf(
+                LearningEntry("", "hola", "boom", 2, 20_000L),
+                LearningEntry("", "hola", "fine", 3, 20_000L),
+            ),
+        ) { done.add(it) }
+        awaitUntil { done.size == 1 }
+        assertEquals(listOf(true), done)
+        assertEquals(
+            listOf(
+                "userClear:42",
+                "learnClear:42",
+                "userAdd:42:ok1",
+                "userAdd:42:bad",
+                "userAdd:42:ok2",
+                "learn:42::hola:boom:2",
+                "learn:42::hola:fine:3",
+            ),
+            backend.calls,
+        )
+        engine.close()
+
+        val clearFailing = FakeBackend(failMutation = RuntimeException("clear boom"))
+        val clearEngine = startReady(clearFailing)
+        clearFailing.calls.clear()
+        val clearDone = CopyOnWriteArrayList<Boolean>()
+        clearEngine.replayPersonal(
+            listOf("Xkopr"),
+            listOf(LearningEntry("", "hola", "mundo", 1, 20_000L)),
+        ) { clearDone.add(it) }
+        awaitUntil { clearDone.size == 1 }
+        assertEquals(listOf(false), clearDone)
+        assertEquals(listOf("userClear:42"), clearFailing.calls)
+        clearEngine.close()
+    }
+
+    @Test
+    fun replayPersonalWithoutReadyEngineOrClosedReportsFalseWithoutBackendCalls() {
+        val idleBackend = FakeBackend()
+        val idle = directEngine(idleBackend)
+        val idleDone = CopyOnWriteArrayList<Boolean>()
+        idle.replayPersonal(
+            listOf("Xkopr"),
+            listOf(LearningEntry("", "hola", "mundo", 1, 20_000L)),
+        ) { idleDone.add(it) }
+        awaitUntil { idleDone.size == 1 }
+        assertEquals(listOf(false), idleDone)
+        assertTrue(idleBackend.calls.isEmpty())
+        idle.close()
+
+        val unavailableBackend = FakeBackend(loadResult = false)
+        val unavailable = directEngine(unavailableBackend)
+        unavailable.start { "/pack" }
+        awaitUntil { unavailable.status == BloodEngine.Status.UNAVAILABLE }
+        unavailableBackend.calls.clear()
+        val unavailableDone = CopyOnWriteArrayList<Boolean>()
+        unavailable.replayPersonal(emptyList(), emptyList()) { unavailableDone.add(it) }
+        awaitUntil { unavailableDone.size == 1 }
+        assertEquals(listOf(false), unavailableDone)
+        assertTrue(unavailableBackend.calls.isEmpty())
+        unavailable.close()
+
+        val closedBackend = FakeBackend()
+        val closed = directEngine(closedBackend)
+        closed.close()
+        val closedDone = CopyOnWriteArrayList<Boolean>()
+        closed.replayPersonal(listOf("Xkopr"), emptyList()) { closedDone.add(it) }
+        awaitUntil { closedDone.size == 1 }
+        assertEquals(listOf(false), closedDone)
+        assertTrue(closedBackend.calls.isEmpty())
+    }
+
+    private fun runStartDiag(
+        backend: FakeBackend,
+        packDir: () -> String? = { "/pack" },
+        prepare: (BloodEngine) -> Unit = {},
+    ): Pair<List<Boolean>, List<Triple<DiagEvent, Int, Int>>> {
+        val events = CopyOnWriteArrayList<Triple<DiagEvent, Int, Int>>()
+        val engine = BloodEngine(
+            backend = backend,
+            postToMain = { it.run() },
+            onDiag = { event, value, detail -> events.add(Triple(event, value, detail)) },
+        )
+        prepare(engine)
+        val done = CopyOnWriteArrayList<Boolean>()
+        engine.start(packDir) { done.add(it) }
+        awaitUntil { done.isNotEmpty() }
+        engine.close()
+        return done.toList() to events.toList()
+    }
+
+    @Test
+    fun startDiagnosticsReportReadyAndEachUnavailableReason() {
+        val (readyDone, readyEvents) = runStartDiag(FakeBackend())
+        assertEquals(listOf(true), readyDone)
+        assertEquals(listOf(Triple(DiagEvent.ENGINE_READY, 0, 0)), readyEvents)
+
+        val (loadDone, loadEvents) = runStartDiag(FakeBackend(loadResult = false))
+        assertEquals(listOf(false), loadDone)
+        assertEquals(listOf(Triple(DiagEvent.ENGINE_UNAVAILABLE_LOAD, 0, 0)), loadEvents)
+
+        val (nullPackDone, nullPackEvents) = runStartDiag(FakeBackend(), packDir = { null })
+        assertEquals(listOf(false), nullPackDone)
+        assertEquals(listOf(Triple(DiagEvent.ENGINE_UNAVAILABLE_PACK, 0, 0)), nullPackEvents)
+
+        val (emptyPackDone, emptyPackEvents) = runStartDiag(FakeBackend(), packDir = { "" })
+        assertEquals(listOf(false), emptyPackDone)
+        assertEquals(listOf(Triple(DiagEvent.ENGINE_UNAVAILABLE_PACK, 0, 0)), emptyPackEvents)
+
+        val (initDone, initEvents) = runStartDiag(FakeBackend(handleValue = 0L))
+        assertEquals(listOf(false), initDone)
+        assertEquals(listOf(Triple(DiagEvent.ENGINE_UNAVAILABLE_INIT, 0, 0)), initEvents)
+
+        val (personalDone, personalEvents) = runStartDiag(
+            FakeBackend(personalizationResult = false),
+            prepare = { it.setPersonalization(false) },
+        )
+        assertEquals(listOf(false), personalDone)
+        assertEquals(
+            listOf(Triple(DiagEvent.ENGINE_UNAVAILABLE_PERSONALIZATION, 0, 0)),
+            personalEvents,
+        )
+
+        // Failing to enable personalization stays tolerated by design: READY, no unavailable event.
+        val (toleratedDone, toleratedEvents) = runStartDiag(FakeBackend(personalizationResult = false))
+        assertEquals(listOf(true), toleratedDone)
+        assertEquals(listOf(Triple(DiagEvent.ENGINE_READY, 0, 0)), toleratedEvents)
+    }
+
+    @Test
+    fun startDiagnosticsReportExceptionStageForThrownFailures() {
+        val (loadDone, loadEvents) = runStartDiag(
+            FakeBackend(failLoad = UnsatisfiedLinkError("native load exploded")),
+        )
+        assertEquals(listOf(false), loadDone)
+        assertEquals(
+            listOf(Triple(DiagEvent.ENGINE_UNAVAILABLE_EXCEPTION, BloodEngine.EXCEPTION_STAGE_LOAD, 0)),
+            loadEvents,
+        )
+
+        val (packDone, packEvents) = runStartDiag(
+            FakeBackend(),
+            packDir = { throw IllegalStateException("pack provider exploded") },
+        )
+        assertEquals(listOf(false), packDone)
+        assertEquals(
+            listOf(Triple(DiagEvent.ENGINE_UNAVAILABLE_EXCEPTION, BloodEngine.EXCEPTION_STAGE_PACK, 0)),
+            packEvents,
+        )
+
+        val (initDone, initEvents) = runStartDiag(FakeBackend(failInit = true))
+        assertEquals(listOf(false), initDone)
+        assertEquals(
+            listOf(Triple(DiagEvent.ENGINE_UNAVAILABLE_EXCEPTION, BloodEngine.EXCEPTION_STAGE_INIT, 0)),
+            initEvents,
+        )
+    }
+
+    @Test
+    fun personalizationFailureAtRuntimeEmitsUnavailableEvent() {
+        val backend = FakeBackend()
+        val events = CopyOnWriteArrayList<Triple<DiagEvent, Int, Int>>()
+        val engine = BloodEngine(
+            backend = backend,
+            postToMain = { it.run() },
+            onDiag = { event, value, detail -> events.add(Triple(event, value, detail)) },
+        )
+        engine.start { "/pack" }
+        awaitUntil { engine.status == BloodEngine.Status.READY }
+        assertEquals(listOf(Triple(DiagEvent.ENGINE_READY, 0, 0)), events.toList())
+
+        backend.personalizationResult = false
+        engine.setPersonalization(false)
+        awaitUntil { engine.status == BloodEngine.Status.UNAVAILABLE }
+        awaitUntil { events.size == 2 }
+        assertEquals(
+            listOf(
+                Triple(DiagEvent.ENGINE_READY, 0, 0),
+                Triple(DiagEvent.ENGINE_UNAVAILABLE_PERSONALIZATION, 0, 0),
+            ),
+            events.toList(),
+        )
+        engine.close()
+    }
+
+    @Test
+    fun throwingDiagnosticSinkNeverBreaksStartOrRequests() {
+        val backend = FakeBackend()
+        val engine = BloodEngine(
+            backend = backend,
+            postToMain = { it.run() },
+            onDiag = { _, _, _ -> throw IllegalStateException("diag boom") },
+        )
+        val done = CopyOnWriteArrayList<Boolean>()
+        engine.start({ "/pack" }) { done.add(it) }
+        awaitUntil { done.isNotEmpty() }
+        assertEquals(listOf(true), done)
+        assertEquals(BloodEngine.Status.READY, engine.status)
+        assertEquals("[hola]:[perro]", requestWord(engine, "perrro", true).let {
+            "${it.prefixes.map { p -> p.text }}:${it.corrections.map { c -> c.text }}"
+        })
         engine.close()
     }
 }

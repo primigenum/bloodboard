@@ -1,5 +1,6 @@
 package primigenum.blood.keyboard
 
+import android.content.SharedPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -9,18 +10,21 @@ import org.junit.Test
 class KeyboardSettingsTest {
 
     @Test
-    fun defaultsAreAutocorrectOnSuggestionsOnBloodThemeAndDropShape() {
+    fun defaultsAreAutocorrectOffSuggestionsOnBloodThemeAndDropShape() {
         val defaults = KeyboardSettings()
-        assertTrue(defaults.autocorrect)
+        assertFalse(defaults.autocorrect)
         assertTrue(defaults.suggestions)
         assertEquals(KeyboardTheme.BLOOD, defaults.theme)
         assertEquals(KeyShape.DROP, defaults.keyShape)
+        assertEquals(Currency.EUR, defaults.currency)
         assertEquals(defaults, KeyboardSettings.DEFAULT)
-        assertEquals(KeyboardSettings.DEFAULT_AUTOCORRECT, true)
+        assertEquals(KeyboardSettings.DEFAULT_AUTOCORRECT, false)
         assertEquals(KeyboardSettings.DEFAULT_SUGGESTIONS, true)
         assertEquals(KeyboardTheme.BLOOD, KeyboardSettings.DEFAULT_THEME)
         assertEquals(KeyShape.DROP, KeyboardSettings.DEFAULT_KEY_SHAPE)
         assertEquals(KeyShape.DEFAULT, KeyShape.DROP)
+        assertEquals(KeyboardSettings.DEFAULT_CURRENCY, Currency.EUR)
+        assertEquals(Currency.DEFAULT, Currency.EUR)
     }
 
     @Test
@@ -30,6 +34,7 @@ class KeyboardSettingsTest {
         assertEquals("suggestions", KeyboardSettings.KEY_SUGGESTIONS)
         assertEquals("theme", KeyboardSettings.KEY_THEME)
         assertEquals("key_shape", KeyboardSettings.KEY_KEY_SHAPE)
+        assertEquals("currency", KeyboardSettings.KEY_CURRENCY)
         assertEquals("blood", KeyboardTheme.BLOOD.storageValue)
         assertEquals("classic", KeyboardTheme.CLASSIC.storageValue)
         assertEquals("drop", KeyShape.DROP.storageValue)
@@ -123,11 +128,11 @@ class KeyboardSettingsTest {
     fun copyPreservesUnchangedFields() {
         val base = KeyboardSettings()
         val toggled = base.copy(suggestions = false)
-        assertTrue(toggled.autocorrect)
+        assertFalse(toggled.autocorrect)
         assertFalse(toggled.suggestions)
         assertEquals(base.theme, toggled.theme)
         val themed = toggled.copy(theme = KeyboardTheme.CLASSIC)
-        assertTrue(themed.autocorrect)
+        assertFalse(themed.autocorrect)
         assertFalse(themed.suggestions)
         assertEquals(KeyboardTheme.CLASSIC, themed.theme)
         assertEquals(KeyShape.DROP, themed.keyShape)
@@ -187,8 +192,342 @@ class KeyboardSettingsTest {
 
         val toggled = defaults.copy(languageKey = false)
         assertFalse(toggled.languageKey)
-        assertTrue(toggled.autocorrect)
+        assertFalse(toggled.autocorrect)
         assertTrue(toggled.copy(languageKey = true).languageKey)
         assertTrue(defaults.copy(activePack = "es").languageKey)
+    }
+
+    @Test
+    fun currencyDefaultsToEuroAndRoundTripsThroughStorageValues() {
+        assertEquals("currency", KeyboardSettings.KEY_CURRENCY)
+        assertEquals(Currency.EUR, Currency.DEFAULT)
+        assertEquals(Currency.EUR, KeyboardSettings.DEFAULT_CURRENCY)
+        assertEquals("€", Currency.EUR.symbol)
+        assertEquals("$", Currency.USD.symbol)
+        assertEquals("£", Currency.GBP.symbol)
+        assertEquals("¥", Currency.JPY.symbol)
+        assertEquals("eur", Currency.EUR.storageValue)
+        assertEquals("usd", Currency.USD.storageValue)
+        assertEquals("gbp", Currency.GBP.storageValue)
+        assertEquals("jpy", Currency.JPY.storageValue)
+        for (currency in Currency.entries) {
+            assertEquals(currency, Currency.fromStorage(currency.storageValue))
+            assertEquals(currency, KeyboardSettings.parseCurrency(currency.storageValue))
+        }
+    }
+
+    @Test
+    fun parseCurrencyNormalizesAndRejectsUnknownValues() {
+        assertEquals(Currency.USD, Currency.fromStorage("  USD "))
+        assertEquals(Currency.GBP, KeyboardSettings.parseCurrency("Gbp"))
+        assertEquals(Currency.JPY, KeyboardSettings.parseCurrency("jpy"))
+        assertEquals(Currency.EUR, KeyboardSettings.parseCurrency(null))
+        assertEquals(Currency.EUR, KeyboardSettings.parseCurrency(""))
+        assertEquals(Currency.EUR, KeyboardSettings.parseCurrency("   "))
+        assertEquals(Currency.EUR, KeyboardSettings.parseCurrency("euro"))
+        assertEquals(Currency.EUR, KeyboardSettings.parseCurrency("dolar"))
+        assertEquals(Currency.EUR, Currency.fromStorage("unknown"))
+    }
+
+    @Test
+    fun fromRawParsesCurrencyAndKeepsPositionalCompatibility() {
+        val positionalSix = KeyboardSettings.fromRaw(false, true, "classic", "round", "en", false)
+        assertEquals(Currency.EUR, positionalSix.currency)
+        val positionalSeven = KeyboardSettings.fromRaw(
+            false, true, "classic", "round", "en", false, "jpy",
+        )
+        assertEquals(Currency.JPY, positionalSeven.currency)
+        assertEquals("en", positionalSeven.activePack)
+
+        val named = KeyboardSettings.fromRaw(
+            autocorrect = null,
+            suggestions = null,
+            theme = null,
+            currency = " GBP ",
+        )
+        assertEquals(Currency.GBP, named.currency)
+
+        val hostile = KeyboardSettings.fromRaw(
+            autocorrect = null,
+            suggestions = null,
+            theme = "unknown",
+            keyShape = "triangle",
+            activePack = "Bad Id",
+            currency = "moneda",
+        )
+        assertEquals(KeyboardSettings.DEFAULT, hostile)
+        assertEquals(Currency.EUR, hostile.currency)
+
+        val copied = KeyboardSettings.DEFAULT.copy(currency = Currency.USD)
+        assertEquals(Currency.USD, copied.currency)
+        assertEquals(Currency.USD, copied.copy(theme = KeyboardTheme.CLASSIC).currency)
+        assertEquals(Currency.EUR, KeyboardSettings.DEFAULT.currency)
+    }
+
+    @Test
+    fun borderColorDefaultsToNullWithStableStorageKeys() {
+        val defaults = KeyboardSettings()
+        assertNull(defaults.borderColorBlood)
+        assertNull(defaults.borderColorClassic)
+        assertNull(KeyboardSettings.DEFAULT.borderColorBlood)
+        assertNull(KeyboardSettings.DEFAULT.borderColorClassic)
+        assertEquals("border_color_blood", KeyboardSettings.KEY_BORDER_COLOR_BLOOD)
+        assertEquals("border_color_classic", KeyboardSettings.KEY_BORDER_COLOR_CLASSIC)
+        val copied = KeyboardSettings.DEFAULT.copy(borderColorBlood = "#112233")
+        assertEquals("#112233", copied.borderColorBlood)
+        assertNull(copied.borderColorClassic)
+        assertEquals("#112233", copied.copy(theme = KeyboardTheme.CLASSIC).borderColorBlood)
+        assertNull(copied.copy(borderColorBlood = null).borderColorBlood)
+    }
+
+    @Test
+    fun hexColorHelperAcceptsOnlyStrictSixDigitValuesAndFormatsCanonicalHex() {
+        assertEquals("#00FF00", HexColor.normalize("#00ff00"))
+        assertEquals("#ABCDEF", HexColor.normalize("#AbCdEf"))
+        assertEquals("#000000", HexColor.normalize("#000000"))
+        assertEquals("#FFFFFF", HexColor.normalize("#FFFFFF"))
+        assertEquals("#00FF00", KeyboardSettings.parseBorderColor("#00ff00"))
+        assertEquals(0xFF00FF00.toInt(), HexColor.toArgb("#00ff00"))
+        assertEquals(0xFFABCDEF.toInt(), HexColor.toArgb("#AbCdEf"))
+        assertEquals("#00FF00", HexColor.format(0xFF00FF00.toInt()))
+        assertEquals("#ABCDEF", HexColor.format(0xFFABCDEF.toInt()))
+        assertEquals("#000000", HexColor.format(0xFF000000.toInt()))
+
+        val invalid = listOf(
+            null,
+            "",
+            "   ",
+            "00FF00",
+            "#00FF0",
+            "#00FF000",
+            "#GGGGGG",
+            "#00FF0G",
+            "#00FF00AA",
+            " #00FF00",
+            "#00FF00 ",
+            "#00F F00",
+            "#00ff00\n",
+            "green",
+        )
+        for (raw in invalid) {
+            assertNull("raw=$raw", HexColor.normalize(raw))
+            assertNull("raw=$raw", KeyboardSettings.parseBorderColor(raw))
+            assertNull("raw=$raw", HexColor.toArgb(raw))
+        }
+    }
+
+    @Test
+    fun fromRawParsesBorderColorsAndKeepsPositionalCompatibility() {
+        val positionalSeven = KeyboardSettings.fromRaw(
+            false, true, "classic", "round", "en", false, "jpy",
+        )
+        assertNull(positionalSeven.borderColorBlood)
+        assertNull(positionalSeven.borderColorClassic)
+
+        val positionalNine = KeyboardSettings.fromRaw(
+            false, true, "classic", "round", "en", false, "jpy", "#00ff00", "#aBcDeF",
+        )
+        assertEquals("#00FF00", positionalNine.borderColorBlood)
+        assertEquals("#ABCDEF", positionalNine.borderColorClassic)
+        assertEquals("en", positionalNine.activePack)
+        assertEquals(Currency.JPY, positionalNine.currency)
+
+        val named = KeyboardSettings.fromRaw(
+            autocorrect = null,
+            suggestions = null,
+            theme = null,
+            borderColorBlood = " #00FF00 ",
+            borderColorClassic = "#ff0000",
+        )
+        assertNull(named.borderColorBlood)
+        assertEquals("#FF0000", named.borderColorClassic)
+
+        val hostile = KeyboardSettings.fromRaw(
+            autocorrect = null,
+            suggestions = null,
+            theme = "unknown",
+            borderColorBlood = "#00FF00AA",
+            borderColorClassic = "blue",
+        )
+        assertEquals(KeyboardSettings.DEFAULT, hostile)
+        assertNull(hostile.borderColorBlood)
+        assertNull(hostile.borderColorClassic)
+    }
+
+    @Test
+    fun preferencesPersistBorderColorsNormalizedAndRemoveKeysForNullOrInvalid() {
+        val prefs = FakeSharedPreferences()
+        val store = KeyboardPreferences(prefs)
+        val saved = KeyboardSettings(
+            autocorrect = true,
+            suggestions = false,
+            theme = KeyboardTheme.CLASSIC,
+            keyShape = KeyShape.SQUARE,
+            activePack = "es",
+            languageKey = false,
+            currency = Currency.GBP,
+            borderColorBlood = "#00ff00",
+            borderColorClassic = "#aBcDeF",
+        )
+        assertTrue(store.save(saved))
+        assertEquals("#00FF00", prefs.values[KeyboardSettings.KEY_BORDER_COLOR_BLOOD])
+        assertEquals("#ABCDEF", prefs.values[KeyboardSettings.KEY_BORDER_COLOR_CLASSIC])
+        val loaded = store.load()
+        assertEquals(
+            saved.copy(borderColorBlood = "#00FF00", borderColorClassic = "#ABCDEF"),
+            loaded,
+        )
+        assertEquals("#00FF00", loaded.borderColorBlood)
+        assertEquals("#ABCDEF", loaded.borderColorClassic)
+
+        val cleared = saved.copy(borderColorBlood = null, borderColorClassic = "not-a-color")
+        assertTrue(store.save(cleared))
+        assertFalse(prefs.values.containsKey(KeyboardSettings.KEY_BORDER_COLOR_BLOOD))
+        assertFalse(prefs.values.containsKey(KeyboardSettings.KEY_BORDER_COLOR_CLASSIC))
+        val loadedCleared = store.load()
+        assertNull(loadedCleared.borderColorBlood)
+        assertNull(loadedCleared.borderColorClassic)
+
+        assertTrue(store.save(KeyboardSettings(borderColorBlood = "#123456")))
+        assertEquals("#123456", prefs.values[KeyboardSettings.KEY_BORDER_COLOR_BLOOD])
+        prefs.values[KeyboardSettings.KEY_BORDER_COLOR_BLOOD] = "#123456AA"
+        prefs.values[KeyboardSettings.KEY_BORDER_COLOR_CLASSIC] = "green"
+        val hostile = store.load()
+        assertNull(hostile.borderColorBlood)
+        assertNull(hostile.borderColorClassic)
+        assertTrue(store.save(hostile))
+        assertFalse(prefs.values.containsKey(KeyboardSettings.KEY_BORDER_COLOR_BLOOD))
+        assertFalse(prefs.values.containsKey(KeyboardSettings.KEY_BORDER_COLOR_CLASSIC))
+    }
+
+    @Test
+    fun traceRecordingPreferenceDefaultsOffAndPersistsToggle() {
+        val prefs = FakeSharedPreferences()
+        val store = KeyboardPreferences(prefs)
+        assertEquals("diag_traces_enabled", KeyboardPreferences.KEY_TRACES_ENABLED)
+        assertFalse(KeyboardPreferences.DEFAULT_TRACES_ENABLED)
+        assertFalse(store.traceRecordingEnabled)
+        assertTrue(prefs.values.isEmpty())
+
+        store.traceRecordingEnabled = true
+        assertTrue(store.traceRecordingEnabled)
+        assertEquals(true, prefs.values[KeyboardPreferences.KEY_TRACES_ENABLED])
+        // Saving the regular settings must not clear the independent trace switch.
+        assertTrue(store.save(KeyboardSettings(autocorrect = true)))
+        assertTrue(store.traceRecordingEnabled)
+
+        store.traceRecordingEnabled = false
+        assertFalse(store.traceRecordingEnabled)
+        assertEquals(false, prefs.values[KeyboardPreferences.KEY_TRACES_ENABLED])
+
+        prefs.values[KeyboardPreferences.KEY_TRACES_ENABLED] = "not-a-bool"
+        assertFalse(store.traceRecordingEnabled)
+    }
+
+    private class FakeSharedPreferences : SharedPreferences {
+        val values = linkedMapOf<String, Any?>()
+
+        override fun getAll(): MutableMap<String, *> = LinkedHashMap(values)
+
+        override fun getString(key: String?, defValue: String?): String? =
+            values[key] as? String ?: defValue
+
+        override fun getStringSet(
+            key: String?,
+            defValues: MutableSet<String>?,
+        ): MutableSet<String>? = defValues
+
+        override fun getInt(key: String?, defValue: Int): Int =
+            (values[key] as? Int) ?: defValue
+
+        override fun getLong(key: String?, defValue: Long): Long =
+            (values[key] as? Long) ?: defValue
+
+        override fun getFloat(key: String?, defValue: Float): Float =
+            (values[key] as? Float) ?: defValue
+
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+            (values[key] as? Boolean) ?: defValue
+
+        override fun contains(key: String?): Boolean = values.containsKey(key)
+
+        override fun edit(): SharedPreferences.Editor = FakeEditor(values)
+
+        override fun registerOnSharedPreferenceChangeListener(
+            listener: SharedPreferences.OnSharedPreferenceChangeListener?,
+        ) = Unit
+
+        override fun unregisterOnSharedPreferenceChangeListener(
+            listener: SharedPreferences.OnSharedPreferenceChangeListener?,
+        ) = Unit
+    }
+
+    private class FakeEditor(
+        private val values: MutableMap<String, Any?>,
+    ) : SharedPreferences.Editor {
+        private val staged = linkedMapOf<String, Any?>()
+        private val removed = mutableSetOf<String>()
+
+        override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+            val safeKey = requireNotNull(key)
+            if (value == null) {
+                removed.add(safeKey)
+                staged.remove(safeKey)
+            } else {
+                removed.remove(safeKey)
+                staged[safeKey] = value
+            }
+            return this
+        }
+
+        override fun putStringSet(
+            key: String?,
+            values: MutableSet<String>?,
+        ): SharedPreferences.Editor = putValue(key, values)
+
+        override fun putInt(key: String?, value: Int): SharedPreferences.Editor =
+            putValue(key, value)
+
+        override fun putLong(key: String?, value: Long): SharedPreferences.Editor =
+            putValue(key, value)
+
+        override fun putFloat(key: String?, value: Float): SharedPreferences.Editor =
+            putValue(key, value)
+
+        override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor =
+            putValue(key, value)
+
+        override fun remove(key: String?): SharedPreferences.Editor {
+            val safeKey = requireNotNull(key)
+            removed.add(safeKey)
+            staged.remove(safeKey)
+            return this
+        }
+
+        override fun clear(): SharedPreferences.Editor {
+            values.clear()
+            staged.clear()
+            removed.clear()
+            return this
+        }
+
+        override fun commit(): Boolean {
+            for (key in removed) values.remove(key)
+            values.putAll(staged)
+            staged.clear()
+            removed.clear()
+            return true
+        }
+
+        override fun apply() {
+            commit()
+        }
+
+        private fun putValue(key: String?, value: Any?): SharedPreferences.Editor {
+            val safeKey = requireNotNull(key)
+            removed.remove(safeKey)
+            staged[safeKey] = value
+            return this
+        }
     }
 }

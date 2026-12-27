@@ -1,6 +1,9 @@
 package primigenum.blood.keyboard
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.inputmethodservice.InputMethodService
 import android.os.Build
@@ -16,38 +19,197 @@ import android.view.inputmethod.InputMethodManager
 import java.io.File
 import kotlin.math.abs
 
-// Bounds the text probe fallback so huge documents cannot allocate unbounded strings.
-private const val SELECTION_TEXT_LIMIT = 1_000_000
-
 class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
 
     private var keyboardView: BloodKeyboardView? = null
     private var engine: BloodEngine? = null
+    private var suggestionEngine: SuggestionEngine? = null
     private var catalog: Catalog? = null
     private var activePack: InstalledPack? = null
     private var packRules: PackRules? = null
-    private val session = WordSession()
-    private var selStart: Int = -1
-    private var selEnd: Int = -1
     private val mainHandler = Handler(Looper.getMainLooper())
     private var destroyed = false
+    private var shownChips: List<SuggestionChip?> = emptyList()
     private var settings = KeyboardSettings()
     private var capsTraits: CapsTraits = CapsTraits(CapsMode.NONE)
     private var preferences: KeyboardPreferences? = null
+    private var diagnosticLog: DiagnosticLog? = null
+    private val diagnosticFlushRunnable = Runnable { diagnosticLog?.flush() }
+    private var traceRecorder: TraceRecorder? = null
+    private var traceEnabled: Boolean = false
+    private var traceSuppressed: Boolean = false
+    private var traceActive: Boolean = false
+    private var traceFieldStarted: Boolean = false
+    private var traceFieldConnection: Any? = null
+    private val traceFlushRunnable = Runnable { flushTrace() }
+
+    private val editor = object : Editor {
+        override fun textBeforeCursor(length: Int): String? {
+            val connection = currentInputConnection ?: return null
+            return try {
+                connection.getTextBeforeCursor(length, 0)?.toString()
+            } catch (e: RuntimeException) {
+                recordDiag(DiagEvent.EDITOR_CALLBACK_FAILED, detail = DIAG_EDITOR_TEXT_BEFORE)
+                null
+            }
+        }
+
+        override fun textAfterCursor(length: Int): String? {
+            val connection = currentInputConnection ?: return null
+            return try {
+                connection.getTextAfterCursor(length, 0)?.toString()
+            } catch (e: RuntimeException) {
+                recordDiag(DiagEvent.EDITOR_CALLBACK_FAILED, detail = DIAG_EDITOR_TEXT_AFTER)
+                null
+            }
+        }
+
+        override fun selectedText(): String? {
+            val connection = currentInputConnection ?: return null
+            return try {
+                connection.getSelectedText(0)?.toString()
+            } catch (e: RuntimeException) {
+                recordDiag(DiagEvent.EDITOR_CALLBACK_FAILED, detail = DIAG_EDITOR_SELECTED_TEXT)
+                null
+            }
+        }
+
+        override fun extractedSelection(): EditorExtract? {
+            val connection = currentInputConnection ?: return null
+            val extracted = try {
+                connection.getExtractedText(ExtractedTextRequest(), 0)
+            } catch (e: RuntimeException) {
+                recordDiag(DiagEvent.EDITOR_CALLBACK_FAILED, detail = DIAG_EDITOR_EXTRACTED_SELECTION)
+                null
+            } ?: return null
+            val start = extracted.startOffset + extracted.selectionStart
+            val end = extracted.startOffset + extracted.selectionEnd
+            if (start < 0 || end < 0) return null
+            return EditorExtract(start, end)
+        }
+
+        override fun setComposingText(text: String): Boolean {
+            val connection = currentInputConnection ?: return false
+            return try {
+                connection.setComposingText(text, 1)
+            } catch (e: RuntimeException) {
+                recordDiag(DiagEvent.EDITOR_CALLBACK_FAILED, detail = DIAG_EDITOR_SET_COMPOSING_TEXT)
+                false
+            }
+        }
+
+        override fun setComposingRegion(start: Int, end: Int): Boolean {
+            val connection = currentInputConnection ?: return false
+            return try {
+                connection.setComposingRegion(start, end)
+            } catch (e: RuntimeException) {
+                recordDiag(DiagEvent.EDITOR_CALLBACK_FAILED, detail = DIAG_EDITOR_SET_COMPOSING_REGION)
+                false
+            }
+        }
+
+        override fun finishComposingText(): Boolean {
+            val connection = currentInputConnection ?: return false
+            return try {
+                connection.finishComposingText()
+            } catch (e: RuntimeException) {
+                recordDiag(DiagEvent.EDITOR_CALLBACK_FAILED, detail = DIAG_EDITOR_FINISH_COMPOSING_TEXT)
+                false
+            }
+        }
+
+        override fun commitText(text: String): Boolean {
+            val connection = currentInputConnection ?: return false
+            return try {
+                connection.commitText(text, 1)
+            } catch (e: RuntimeException) {
+                recordDiag(DiagEvent.EDITOR_CALLBACK_FAILED, detail = DIAG_EDITOR_COMMIT_TEXT)
+                false
+            }
+        }
+
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            val connection = currentInputConnection ?: return false
+            return try {
+                connection.deleteSurroundingText(beforeLength, afterLength)
+            } catch (e: RuntimeException) {
+                recordDiag(DiagEvent.EDITOR_CALLBACK_FAILED, detail = DIAG_EDITOR_DELETE_SURROUNDING_TEXT)
+                false
+            }
+        }
+
+        override fun setSelection(start: Int, end: Int): Boolean {
+            val connection = currentInputConnection ?: return false
+            return try {
+                connection.setSelection(start, end)
+            } catch (e: RuntimeException) {
+                recordDiag(DiagEvent.EDITOR_CALLBACK_FAILED, detail = DIAG_EDITOR_SET_SELECTION)
+                false
+            }
+        }
+
+        override fun sendDpad(steps: Int) {
+            if (steps == 0) return
+            val connection = currentInputConnection ?: return
+            val keyCode = if (steps > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+            for (i in 0 until abs(steps)) {
+                try {
+                    connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                    connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                } catch (e: RuntimeException) {
+                    recordDiag(DiagEvent.EDITOR_CALLBACK_FAILED, detail = DIAG_EDITOR_SEND_DPAD)
+                    return
+                }
+            }
+        }
+
+        override fun sendDeleteKey() {
+            val connection = currentInputConnection ?: return
+            try {
+                connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+            } catch (e: RuntimeException) {
+                // Host editors may drop legacy key events; there is no fallback left.
+                recordDiag(DiagEvent.EDITOR_CALLBACK_FAILED, detail = DIAG_EDITOR_SEND_DELETE_KEY)
+            }
+        }
+    }
+
+    private val session = EditorSession(
+        editor = editor,
+        rulesProvider = { packRules },
+        engineProvider = { suggestionEngine },
+        suggestionsSetting = { settings.suggestions },
+        allowAddWord = { activePack != null && suggestionEngine?.ready == true },
+        onChipsChanged = { renderSuggestions() },
+    )
+    private val fieldStart = FieldStartTracker()
     private val preferencesListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         refreshSettings()
     }
+    private var learningEntries: List<LearningEntry> = emptyList()
+    private var learningBlocked: Set<String> = emptySet()
+    private var learningPackId: String? = null
+    private var learningDirty = false
+    private val learningSaveRunnable = Runnable { flushLearning() }
+    private var userDataReceiver: BroadcastReceiver? = null
 
     override fun onCreate() {
         super.onCreate()
+        val diag = DiagnosticLog(filesDir)
+        diag.load()
+        diagnosticLog = diag
+        recordDiag(DiagEvent.APP_START, value = appVersionCode())
         preferences = KeyboardPreferences.open(this)
         settings = preferences?.load() ?: KeyboardSettings()
         session.autocorrectEnabled = settings.autocorrect
         session.suggestionsEnabled = settings.suggestions
         preferences?.sharedPreferences?.registerOnSharedPreferenceChangeListener(preferencesListener)
         catalog = loadCatalog()
+        registerUserDataReceiver()
         val installed = catalog?.let { PackStore.findInstalled(filesDir, it, settings.activePack) }
         startEngine(installed)
+        initTraceRecorder()
     }
 
     private fun loadCatalog(): Catalog? = try {
@@ -55,17 +217,47 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             PackCatalog.parse(input.readBytes().toString(Charsets.UTF_8))
         }
     } catch (e: Exception) {
+        recordDiag(DiagEvent.CATALOG_LOAD_FAILED)
         null
     }
 
     private fun startEngine(installed: InstalledPack?) {
         packRules = installed?.let { PackRules.load(File(it.dir, PackRules.RULES_FILE)) }
-        val bloodEngine = BloodEngine(postToMain = { runnable -> mainHandler.post(runnable) })
+        val bloodEngine = BloodEngine(
+            postToMain = { runnable -> mainHandler.post(runnable) },
+            onDiag = { event, value, detail -> recordDiag(event, value, detail) },
+        )
         engine = bloodEngine
+        suggestionEngine = object : SuggestionEngine {
+            override val ready: Boolean
+                get() = bloodEngine.status == BloodEngine.Status.READY
+
+            override fun request(
+                request: SuggestionRequest,
+                onResult: (SuggestionRequest, EngineResult) -> Unit,
+            ) {
+                bloodEngine.request(request) { requestOut, result ->
+                    if (destroyed || engine !== bloodEngine) return@request
+                    onResult(requestOut, result)
+                }
+            }
+        }
         activePack = installed
         keyboardView?.setHasDictionary(installed != null)
         keyboardView?.setLayout(installed?.layout ?: LayoutRegistry.FALLBACK_ID)
-        bloodEngine.start { installed?.dir?.absolutePath }
+        val packId = installed?.id
+        bloodEngine.start({ installed?.dir?.absolutePath }) { ready ->
+            if (destroyed || engine !== bloodEngine) return@start
+            if (!ready || packId == null || activePack?.id != packId) return@start
+            if (session.flags.noPersonalizedLearning) return@start
+            val words = UserLexiconStore.load(filesDir, packId)
+            val entries = reloadLearning(packId)
+            bloodEngine.replayPersonal(words, entries) {
+                if (destroyed || engine !== bloodEngine) return@replayPersonal
+                if (activePack?.id != packId) return@replayPersonal
+                requestSuggestions()
+            }
+        }
     }
 
     /**
@@ -79,12 +271,18 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             keyboardView?.setHasDictionary(installed != null)
             return
         }
+        flushLearning()
+        learningEntries = emptyList()
+        learningBlocked = emptySet()
+        learningPackId = null
+        learningDirty = false
         val previous = engine
         engine = null
+        suggestionEngine = null
         previous?.close()
         finishConnectionComposition(currentInputConnection)
         session.resetField(session.flags)
-        keyboardView?.setSuggestions(emptyList())
+        renderSuggestions()
         keyboardView?.setLayout(installed?.layout ?: LayoutRegistry.FALLBACK_ID)
         keyboardView?.resetState()
         startEngine(installed)
@@ -93,14 +291,261 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
 
     override fun onDestroy() {
         destroyed = true
+        flushLearning()
+        unregisterUserDataReceiver()
+        shownChips = emptyList()
         preferences?.sharedPreferences?.unregisterOnSharedPreferenceChangeListener(preferencesListener)
         preferences = null
         engine?.close()
         engine = null
+        suggestionEngine = null
         activePack = null
         packRules = null
         keyboardView = null
+        mainHandler.removeCallbacks(traceFlushRunnable)
+        if (!traceSuppressed) traceRecorder?.flush()
+        traceRecorder = null
+        traceEnabled = false
+        traceActive = false
+        traceSuppressed = false
+        traceFieldStarted = false
+        traceFieldConnection = null
+        session.traceSink = null
+        mainHandler.removeCallbacks(diagnosticFlushRunnable)
+        diagnosticLog?.flush()
+        diagnosticLog = null
         super.onDestroy()
+    }
+
+    // Diagnostics stay in memory and coalesce into one delayed flush so a burst of
+    // failed callbacks never writes or blocks the IME on every event.
+    private fun recordDiag(event: DiagEvent, value: Int = 0, detail: Int = 0) {
+        val log = diagnosticLog ?: return
+        log.record(event, value, detail)
+        mainHandler.removeCallbacks(diagnosticFlushRunnable)
+        mainHandler.postDelayed(diagnosticFlushRunnable, DIAG_FLUSH_DEBOUNCE_MS)
+    }
+
+    private fun appVersionCode(): Int = try {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0).versionCode
+    } catch (e: Exception) {
+        0
+    }
+
+    private fun appVersionName(): String = try {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    } catch (e: Exception) {
+        ""
+    }
+
+    // Trace capture is opt-in and fully suppressed on private fields: the recorder loads
+    // once with a self-contained header and the session sink is only attached while
+    // recording is enabled for a non-password field.
+    private fun initTraceRecorder() {
+        val recorder = TraceRecorder(
+            filesDir = filesDir,
+            header = TraceHeader(
+                appVersionName(),
+                appVersionCode(),
+                Build.VERSION.SDK_INT,
+                Build.SUPPORTED_ABIS.firstOrNull() ?: "",
+            ),
+        )
+        recorder.load()
+        val enabled = preferences?.traceRecordingEnabled == true
+        recorder.enabled = enabled
+        traceRecorder = recorder
+        traceEnabled = enabled
+        traceSuppressed = false
+        traceActive = false
+        traceFieldStarted = false
+        traceFieldConnection = null
+        refreshTraceSink()
+        if (enabled) {
+            traceActive = true
+            recordTrace(EditorTraceEvent(TraceAction.START))
+        }
+    }
+
+    private fun traceState(): TraceState = TraceStateBuilder.build(
+        editor = editor,
+        session = session,
+        shownChips = shownChips,
+        pack = activePack,
+        engine = engine,
+        autocorrect = settings.autocorrect,
+        suggestions = settings.suggestions,
+        rules = packRules,
+    )
+
+    private fun recordTrace(event: EditorTraceEvent) {
+        if (!traceEnabled || traceSuppressed) return
+        val recorder = traceRecorder ?: return
+        try {
+            recorder.record(
+                action = event.action,
+                state = traceState(),
+                char = event.char,
+                kind = event.kind,
+                slot = event.slot,
+                label = event.label,
+            )
+            mainHandler.removeCallbacks(traceFlushRunnable)
+            mainHandler.postDelayed(traceFlushRunnable, TRACE_FLUSH_DEBOUNCE_MS)
+        } catch (_: Throwable) {
+            // Tracing must never break the typing path.
+        }
+    }
+
+    private fun flushTrace() {
+        mainHandler.removeCallbacks(traceFlushRunnable)
+        if (traceSuppressed) return
+        try {
+            traceRecorder?.flush()
+        } catch (_: Throwable) {
+            // Best effort: an unwritable filesDir leaves the buffer untouched.
+        }
+    }
+
+    private fun refreshTraceSink() {
+        session.traceSink = if (traceEnabled && !traceSuppressed) {
+            { event -> recordTrace(event) }
+        } else {
+            null
+        }
+    }
+
+    // One START per newly focused normal field; a repeated beginField on the same
+    // connection (input view shown again) must not duplicate it.
+    private fun startTraceField() {
+        if (!traceEnabled || traceSuppressed) return
+        val connection = currentInputConnection
+        if (traceFieldStarted && connection != null && connection === traceFieldConnection) return
+        traceFieldStarted = true
+        traceFieldConnection = connection
+        traceActive = true
+        recordTrace(EditorTraceEvent(TraceAction.START))
+    }
+
+    private fun registerUserDataReceiver() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (destroyed) return
+                when (intent?.action) {
+                    ACTION_USER_DATA_CHANGED -> onUserDataChanged()
+                    ACTION_TRACE_SETTING_CHANGED -> onTraceSettingChanged()
+                    ACTION_DIAGNOSTIC_CLEARED -> onDiagnosticCleared()
+                }
+            }
+        }
+        try {
+            val filter = IntentFilter(ACTION_USER_DATA_CHANGED).apply {
+                addAction(ACTION_TRACE_SETTING_CHANGED)
+                addAction(ACTION_DIAGNOSTIC_CLEARED)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            userDataReceiver = receiver
+        } catch (e: RuntimeException) {
+            // Live settings refresh is best effort; the keyboard still works without it.
+            recordDiag(DiagEvent.RECEIVER_REGISTER_FAILED, value = 1)
+        }
+    }
+
+    private fun unregisterUserDataReceiver() {
+        val receiver = userDataReceiver ?: return
+        userDataReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (e: RuntimeException) {
+            // Already unregistered or context torn down.
+            recordDiag(DiagEvent.RECEIVER_REGISTER_FAILED, value = 2)
+        }
+    }
+
+    private fun onUserDataChanged() {
+        mainHandler.removeCallbacks(learningSaveRunnable)
+        val packId = activePack?.id
+        if (packId == null) {
+            learningEntries = emptyList()
+            learningBlocked = emptySet()
+            learningPackId = null
+            learningDirty = false
+        } else {
+            reloadLearning(packId)
+        }
+        val bloodEngine = engine ?: return
+        if (packId == null || bloodEngine.status != BloodEngine.Status.READY) return
+        if (session.flags.noPersonalizedLearning) return
+        session.invalidateRequestCache()
+        val words = UserLexiconStore.load(filesDir, packId)
+        val entries = learningEntries
+        bloodEngine.replayPersonal(words, entries) {
+            if (destroyed || engine !== bloodEngine) return@replayPersonal
+            if (activePack?.id != packId) return@replayPersonal
+            requestSuggestions()
+        }
+    }
+
+    private fun onTraceSettingChanged() {
+        val enabled = preferences?.traceRecordingEnabled == true
+        onTraceEnabledChanged(enabled)
+    }
+
+    // Settings already deleted the files; cancel pending delayed flushes and drop the
+    // in-memory buffers so a later flush cannot resurrect cleared diagnostic or trace data.
+    // enabled, the persisted preference and the focused field stay untouched; no events
+    // are emitted here.
+    private fun onDiagnosticCleared() {
+        mainHandler.removeCallbacks(diagnosticFlushRunnable)
+        mainHandler.removeCallbacks(traceFlushRunnable)
+        diagnosticLog?.clear()
+        traceRecorder?.clear()
+    }
+
+    private fun onTraceEnabledChanged(enabled: Boolean) {
+        val recorder = traceRecorder ?: return
+        if (enabled == traceEnabled) return
+        if (enabled) {
+            traceEnabled = true
+            recorder.enabled = true
+            refreshTraceSink()
+            startTraceField()
+        } else {
+            if (traceActive && !traceSuppressed) {
+                recordTrace(EditorTraceEvent(TraceAction.STOP))
+            }
+            mainHandler.removeCallbacks(traceFlushRunnable)
+            if (!traceSuppressed) recorder.flush()
+            recorder.enabled = false
+            traceEnabled = false
+            traceActive = false
+            traceFieldStarted = false
+            traceFieldConnection = null
+            refreshTraceSink()
+        }
+    }
+
+    private fun applyPersonalData() {
+        val packId = activePack?.id ?: return
+        val bloodEngine = engine ?: return
+        if (bloodEngine.status != BloodEngine.Status.READY) return
+        // Persist pending learning before reloading so a field change never drops dirty rows.
+        flushLearning()
+        mainHandler.removeCallbacks(learningSaveRunnable)
+        val words = UserLexiconStore.load(filesDir, packId)
+        val entries = reloadLearning(packId)
+        session.invalidateRequestCache()
+        bloodEngine.replayPersonal(words, entries) {
+            if (destroyed || engine !== bloodEngine) return@replayPersonal
+            if (activePack?.id != packId) return@replayPersonal
+            requestSuggestions()
+        }
     }
 
     override fun onCreateInputView(): View {
@@ -120,7 +565,8 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             insets
         }
         view.requestApplyInsets()
-        view.setSuggestions(session.chips)
+        shownChips = SuggestionPolicy.placeInSlots(session.chips)
+        view.setSuggestions(shownChips)
         return view
     }
 
@@ -138,15 +584,16 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         refreshSettings()
-        beginField(attribute)
+        beginField(attribute, restarting)
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         refreshSettings()
-        beginField(info)
-        currentInputConnection?.let { syncSelectionFromConnection(it) }
+        beginField(info, restarting)
+        session.syncSelection()
         refreshPackIfChanged()
+        requestSuggestions()
         keyboardView?.requestApplyInsets()
         hideImeNavigationBar()
     }
@@ -178,19 +625,40 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         }
     }
 
-    private fun beginField(info: EditorInfo?) {
+    private fun beginField(info: EditorInfo?, restarting: Boolean) {
+        if (!fieldStart.shouldReset(currentInputConnection, restarting)) return
+        val privateField = TracePrivacy.isPasswordField(info?.inputType ?: 0, info?.imeOptions ?: 0)
+        if (privateField) {
+            // Drop the trace sink and any pending flush before touching the private field;
+            // no START/STOP or flush is emitted while it stays focused.
+            traceSuppressed = true
+            traceActive = false
+            traceFieldStarted = false
+            traceFieldConnection = null
+            mainHandler.removeCallbacks(traceFlushRunnable)
+            refreshTraceSink()
+        }
         finishHostComposition()
-        selStart = -1
-        selEnd = -1
         capsTraits = CapsTraits.from(info?.imeOptions ?: 0, info?.inputType ?: 0)
         session.resetField(EditorFlags.from(info?.imeOptions ?: 0, info?.inputType ?: 0))
         session.autocorrectEnabled = settings.autocorrect
         session.suggestionsEnabled = settings.suggestions
         engine?.clearCache()
+        val noPersonalized = session.flags.noPersonalizedLearning
+        engine?.setPersonalization(!noPersonalized)
+        val bloodEngine = engine
+        if (bloodEngine != null && bloodEngine.status == BloodEngine.Status.READY && !noPersonalized) {
+            applyPersonalData()
+        }
         keyboardView?.setSettings(settings)
         keyboardView?.resetState()
-        keyboardView?.setSuggestions(emptyList())
+        renderSuggestions()
         refreshAutoCapitalize()
+        if (!privateField) {
+            traceSuppressed = false
+            refreshTraceSink()
+            startTraceField()
+        }
     }
 
     /**
@@ -204,7 +672,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             return
         }
         val connection = currentInputConnection
-        val selected = hasSelection ?: (connection != null && hasSelectedText(connection))
+        val selected = hasSelection ?: session.hasSelection()
         val before = textBeforeCursor(connection, TextContextParser.LOOKBEHIND_CHARS)
         view.applyAutoCapitalize(!selected && capsTraits.activeAt(before))
     }
@@ -228,9 +696,9 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             session.autocorrectEnabled = loaded.autocorrect
             session.suggestionsEnabled = false
             session.cancelPending()
-            keyboardView?.setSuggestions(emptyList())
+            showSuggestions(emptyList())
         } else if (!previous.suggestions) {
-            keyboardView?.setSuggestions(emptyList())
+            showSuggestions(emptyList())
         }
         if (loaded.activePack != previous.activePack) {
             refreshPackIfChanged()
@@ -239,13 +707,17 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
 
     private fun endField() {
         finishHostComposition()
-        selStart = -1
-        selEnd = -1
+        flushLearning()
+        traceActive = false
+        traceFieldStarted = false
+        traceFieldConnection = null
+        fieldStart.clear()
+        engine?.setPersonalization(true)
         capsTraits = CapsTraits(CapsMode.NONE)
         session.resetField(EditorFlags())
         engine?.clearCache()
         keyboardView?.resetState()
-        keyboardView?.setSuggestions(emptyList())
+        renderSuggestions()
     }
 
     override fun onCommitText(text: String) {
@@ -254,32 +726,32 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             connection.commitText(text, 1)
             if (!settings.suggestions) {
                 session.cancelPending()
-                keyboardView?.setSuggestions(emptyList())
+                renderSuggestions()
             }
+            recordTrace(EditorTraceEvent(TraceAction.COMMIT, char = text, kind = "direct"))
             refreshAutoCapitalize()
             return
         }
         val isLetter = text.length == 1 && TextContextParser.isWordChar(text[0], packRules)
         if (isLetter) {
-            // A selection replaces text with the new word; a stale composition (cursor moved
-            // by tapping or a host edit) must not be extended or rewritten at the old spot.
-            if (hasSelectedText(connection)) {
-                resetCompositionState(connection)
-            } else if (session.composition.isNotEmpty()) {
-                val before = textBeforeCursor(connection, session.composition.length)
-                if (CompositionSync.shouldReset(session.composition, false, before)) {
-                    resetCompositionState(connection)
-                }
-            }
-            val word = session.appendLetter(text)
-            connection.setComposingText(word, 1)
-            requestSuggestions()
+            session.commitLetter(text)
             refreshAutoCapitalize()
         } else {
-            val committed = session.boundaryCommit(text)
-            connection.commitText(committed, 1)
-            keyboardView?.setSuggestions(emptyList())
-            requestSuggestions()
+            session.syncSelection()
+            val hadSelection = session.hasSelection(syncIfUnknown = false)
+            val previousWords = if (hadSelection) null else learningPrevWords(connection)
+            val outcome = session.commitBoundary(text)
+            if (!outcome.hadSelection && previousWords != null) {
+                if (outcome.word.isNotEmpty()) {
+                    applyLearning(
+                        LearningPolicy.commitUpdates(
+                            outcome.word,
+                            previousWords.first,
+                            previousWords.second,
+                        ),
+                    )
+                }
+            }
             refreshAutoCapitalize()
         }
     }
@@ -293,209 +765,170 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        selStart = newSelStart
-        selEnd = newSelEnd
-        val composition = session.composition
-        val connection = currentInputConnection
-        val hasSelection = newSelStart != newSelEnd
-        if (composition.isNotEmpty()) {
-            val before = if (hasSelection) null else textBeforeCursor(connection, composition.length)
-            if (CompositionSync.shouldResetOnSelection(
-                    composition, newSelStart, newSelEnd, before, candidatesStart, candidatesEnd,
-                )
-            ) {
-                resetCompositionState(connection)
-                if (!hasSelection) requestSuggestions()
-            }
-        }
-        refreshAutoCapitalize(hasSelection)
+        session.onUpdateSelection(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        refreshAutoCapitalize()
     }
 
     override fun onDeleteBackward() {
-        val connection = currentInputConnection ?: return
-        if (hasSelectedText(connection)) {
-            resetCompositionState(connection)
-            connection.commitText("", 1)
-            refreshAutoCapitalize()
-            return
-        }
-        val hadComposition = session.deleteBackward()
-        if (hadComposition) {
-            val remaining = session.composition
-            if (remaining.isEmpty()) {
-                connection.commitText("", 1)
-            } else {
-                connection.setComposingText(remaining, 1)
-            }
-            keyboardView?.setSuggestions(emptyList())
-            requestSuggestions()
-            refreshAutoCapitalize()
-            return
-        }
-        if (!connection.deleteSurroundingText(1, 0)) {
-            connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-            connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
-        }
-        // Editing existing text invalidates predictions until the next word boundary.
-        session.cancelPending()
-        keyboardView?.setSuggestions(emptyList())
+        if (currentInputConnection == null) return
+        session.deleteBackward()
         refreshAutoCapitalize()
     }
 
     /**
      * Moves the caret by [steps] characters from a horizontal slide over the spacebar.
-     * A non-collapsed selection collapses to its edge and consumes one step; unknown
-     * selection or rejected edits fall back to DPAD key events.
+     * Selection/cache synchronization and cursor math live in EditorSession; unknown
+     * selection or rejected edits fall back to DPAD key events and resync afterwards.
      */
     override fun onCursorMove(steps: Int) {
         if (steps == 0) return
-        val connection = currentInputConnection ?: return
-        try {
-            if (session.composition.isNotEmpty()) {
-                resetCompositionState(connection)
-            }
-            var remaining = steps
-            if (selStart < 0 || selEnd < 0) {
-                syncSelectionFromConnection(connection)
-            }
-            if (selStart < 0 || selEnd < 0) {
-                sendCursorDpad(connection, remaining)
-                return
-            }
-            if (selStart != selEnd) {
-                val edge = CursorMotion.selectionEdge(selStart, selEnd, remaining)
-                val collapsed = try {
-                    connection.setSelection(edge, edge)
-                } catch (e: RuntimeException) {
-                    false
-                }
-                if (!collapsed) {
-                    sendCursorDpad(connection, remaining - directionSign(remaining))
-                    return
-                }
-                selStart = edge
-                selEnd = edge
-                remaining -= directionSign(remaining)
-                if (remaining == 0) {
-                    refreshAutoCapitalize(false)
-                    return
-                }
-            }
-            val caret = selStart
-            val span = if (remaining > 0) remaining else -remaining
-            val beforeLen = textLengthBeforeCursor(connection, span)
-            val afterLen = textLengthAfterCursor(connection, span)
-            if (beforeLen == null || afterLen == null) {
-                sendCursorDpad(connection, remaining)
-                return
-            }
-            val target = CursorMotion.moveCaret(caret, remaining, beforeLen, afterLen)
-            if (target == caret) return
-            val moved = try {
-                connection.setSelection(target, target)
-            } catch (e: RuntimeException) {
-                false
-            }
-            if (moved) {
-                selStart = target
-                selEnd = target
-                refreshAutoCapitalize(false)
-            } else {
-                sendCursorDpad(connection, remaining)
-            }
-        } catch (e: RuntimeException) {
-            // Host editors may reject selection or text queries; never crash the IME.
-        }
-    }
-
-    /**
-     * Reads the host selection without editing the connection. Some editors do not emit
-     * onUpdateSelection when a field regains focus, leaving the cached offsets unknown.
-     */
-    private fun syncSelectionFromConnection(connection: InputConnection) {
-        val extracted = try {
-            connection.getExtractedText(ExtractedTextRequest(), 0)
-        } catch (e: RuntimeException) {
-            null
-        }
-        if (extracted != null) {
-            val start = extracted.startOffset + extracted.selectionStart
-            val end = extracted.startOffset + extracted.selectionEnd
-            if (start >= 0 && end >= 0) {
-                selStart = start
-                selEnd = end
-                return
-            }
-        }
-        val before = try {
-            connection.getTextBeforeCursor(SELECTION_TEXT_LIMIT, 0)
-        } catch (e: RuntimeException) {
-            null
-        }
-        if (before == null || before.length >= SELECTION_TEXT_LIMIT) return
-        val selectedLength = try {
-            connection.getSelectedText(0)?.length ?: 0
-        } catch (e: RuntimeException) {
-            return
-        }
-        val after = try {
-            connection.getTextAfterCursor(SELECTION_TEXT_LIMIT, 0)
-        } catch (e: RuntimeException) {
-            null
-        }
-        if (after == null) return
-        selStart = before.length
-        selEnd = before.length + selectedLength
-    }
-
-    private fun directionSign(steps: Int): Int = if (steps > 0) 1 else -1
-
-    private fun sendCursorDpad(connection: InputConnection, steps: Int) {
-        if (steps == 0) return
-        val keyCode = if (steps > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
-        for (i in 0 until abs(steps)) {
-            try {
-                connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-                connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
-            } catch (e: RuntimeException) {
-                return
-            }
-        }
-    }
-
-    private fun textLengthBeforeCursor(connection: InputConnection, length: Int): Int? = try {
-        connection.getTextBeforeCursor(length, 0)?.length
-    } catch (e: RuntimeException) {
-        null
-    }
-
-    private fun textLengthAfterCursor(connection: InputConnection, length: Int): Int? = try {
-        connection.getTextAfterCursor(length, 0)?.length
-    } catch (e: RuntimeException) {
-        null
+        if (currentInputConnection == null) return
+        session.moveCursor(steps)
+        refreshAutoCapitalize()
     }
 
     override fun onEditorAction() {
-        val pendingWord = session.onEnter()
         val connection = currentInputConnection
+        val hadSelection = session.hasSelection()
+        val previousWords = if (connection != null && !hadSelection) {
+            learningPrevWords(connection)
+        } else {
+            null
+        }
+        val pendingWord = session.onEnter()
         if (pendingWord != null) {
             connection?.commitText(pendingWord, 1)
+            if (!hadSelection && previousWords != null) {
+                applyLearning(
+                    LearningPolicy.commitUpdates(pendingWord, previousWords.first, previousWords.second),
+                )
+            }
         }
-        keyboardView?.setSuggestions(emptyList())
+        renderSuggestions()
         if (!sendDefaultEditorAction(true)) {
             currentInputConnection?.commitText("\n", 1)
         }
+        requestSuggestions()
         refreshAutoCapitalize()
     }
 
     override fun onSuggestionSelected(index: Int) {
         val connection = currentInputConnection ?: return
-        val chip = session.chips.getOrNull(index) ?: return
-        val insert = session.applyChip(chip)
-        connection.commitText(insert, 1)
-        keyboardView?.setSuggestions(emptyList())
-        requestSuggestions()
+        val chip = shownChips.getOrNull(index) ?: return
+        if (!session.isCurrentChip(chip)) return
+        if (chip.kind == SuggestionKind.ADD_WORD) {
+            if (!session.hasSelection()) handleAddWordChip(chip)
+            return
+        }
+        val hasSelected = session.hasSelection()
+        val previousWords = if (hasSelected) null else learningPrevWords(connection)
+        session.tapChip(chip) { applied ->
+            previousWords?.let {
+                applyLearning(LearningPolicy.tapUpdates(applied.text, it.first, it.second))
+            }
+        }
         refreshAutoCapitalize()
+    }
+
+    private fun handleAddWordChip(chip: SuggestionChip) {
+        val packId = activePack?.id ?: return
+        val bloodEngine = engine ?: return
+        if (!settings.suggestions) return
+        if (session.flags.noSuggestions || session.flags.noPersonalizedLearning) return
+        if (bloodEngine.status != BloodEngine.Status.READY) return
+        session.traceAddWord(chip)
+        val current = UserLexiconStore.load(filesDir, packId)
+        val updated = UserLexiconStore.withWord(current, chip.text)
+        if (updated.size == current.size || !UserLexiconStore.save(filesDir, packId, updated)) {
+            val reason = if (updated.size == current.size) 1 else 2
+            recordDiag(DiagEvent.ADD_WORD_FAILED, value = reason)
+            requestSuggestions()
+            return
+        }
+        session.cancelPending()
+        renderSuggestions()
+        bloodEngine.userAdd(chip.text) {
+            if (destroyed || engine !== bloodEngine) return@userAdd
+            if (activePack?.id != packId) return@userAdd
+            session.invalidateRequestCache()
+            requestSuggestions()
+        }
+    }
+
+    private fun learningPrevWords(connection: InputConnection): Pair<String, String>? {
+        if (!LearningPolicy.canLearn(session.suggestionsEnabled, session.flags)) return null
+        val bloodEngine = engine ?: return null
+        if (bloodEngine.status != BloodEngine.Status.READY) return null
+        if (activePack?.id == null) return null
+        val before = textBeforeCursor(connection, TextContextParser.LOOKBEHIND_CHARS) ?: return null
+        val context = TextContextParser.parse(before, packRules)
+        return context.lastWord to context.prevWord
+    }
+
+    // Loads learning and blocklist for the pack and rewrites the file when it exists,
+    // so legacy v1 migration and retention pruning are persisted on every reload path.
+    private fun reloadLearning(packId: String): List<LearningEntry> {
+        val blocked = LearningBlocklistStore.load(filesDir, packId).toSet()
+        val entries = LearningStore.load(
+            filesDir,
+            packId,
+            LearningStore.currentEpochDay(),
+            blocked,
+        )
+        learningEntries = entries
+        learningBlocked = blocked
+        learningPackId = packId
+        learningDirty = false
+        if (LearningStore.fileFor(filesDir, packId)?.isFile == true) {
+            learningDirty = true
+            flushLearning()
+        }
+        return entries
+    }
+
+    private fun applyLearning(updates: List<LearningPolicy.LearningUpdate>) {
+        if (updates.isEmpty()) return
+        val bloodEngine = engine ?: return
+        if (bloodEngine.status != BloodEngine.Status.READY) return
+        val today = LearningStore.currentEpochDay()
+        var changed = false
+        for (update in updates) {
+            if (!LearningStore.isLearnableWord(update.next)) continue
+            if (!LearningStore.isLearnableWord(update.prev1)) continue
+            if (update.prev2.isNotEmpty() && !LearningStore.isLearnableWord(update.prev2)) continue
+            if (LearningStore.isBlocked(update.prev2, update.prev1, update.next, learningBlocked)) continue
+            val updated = LearningStore.record(
+                learningEntries,
+                update.prev2,
+                update.prev1,
+                update.next,
+                update.delta,
+                nowEpochDay = today,
+                blockedWords = learningBlocked,
+            )
+            if (updated != learningEntries) {
+                learningEntries = updated
+                changed = true
+            }
+            bloodEngine.learn(update.prev2, update.prev1, update.next, update.delta)
+        }
+        if (changed) {
+            learningDirty = true
+            mainHandler.removeCallbacks(learningSaveRunnable)
+            mainHandler.postDelayed(learningSaveRunnable, LEARNING_SAVE_DEBOUNCE_MS)
+        }
+    }
+
+    private fun flushLearning() {
+        mainHandler.removeCallbacks(learningSaveRunnable)
+        if (!learningDirty) return
+        val packId = activePack?.id ?: return
+        if (packId != learningPackId) return
+        if (LearningStore.save(filesDir, packId, learningEntries)) {
+            learningDirty = false
+        } else {
+            recordDiag(DiagEvent.LEARNING_FLUSH_FAILED)
+        }
     }
 
     override fun onRequestNextInputMethod() {
@@ -533,16 +966,6 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         window?.window?.insetsController?.hide(WindowInsets.Type.captionBar())
     }
 
-    /**
-     * Drops the local word and closes the host composing region, so a later setComposingText
-     * inserts at the cursor/selection instead of rewriting the old composing span.
-     */
-    private fun resetCompositionState(connection: InputConnection?) {
-        session.resetComposition()
-        finishConnectionComposition(connection)
-        keyboardView?.setSuggestions(emptyList())
-    }
-
     private fun textBeforeCursor(connection: InputConnection?, length: Int): String? {
         if (connection == null) return null
         return try {
@@ -552,38 +975,41 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         }
     }
 
-    private fun hasSelectedText(connection: InputConnection): Boolean = try {
-        !connection.getSelectedText(0).isNullOrEmpty()
-    } catch (e: RuntimeException) {
-        false
+    private fun showSuggestions(chips: List<SuggestionChip?>) {
+        val slots = List(SuggestionStrip.SLOT_COUNT) { chips.getOrNull(it) }
+        shownChips = slots
+        keyboardView?.setSuggestions(slots)
+    }
+
+    private fun renderSuggestions() {
+        showSuggestions(SuggestionPolicy.placeInSlots(session.chips))
     }
 
     private fun requestSuggestions() {
         if (destroyed) return
-        if (!settings.suggestions || session.flags.noSuggestions) {
-            session.cancelPending()
-            keyboardView?.setSuggestions(emptyList())
-            return
-        }
-        val before = currentInputConnection?.let { connection ->
-            try {
-                connection.getTextBeforeCursor(TextContextParser.LOOKBEHIND_CHARS, 0)?.toString()
-            } catch (e: RuntimeException) {
-                null
-            }
-        } ?: session.composition
-        val context = TextContextParser.parse(before, packRules)
-        val (token, request) = session.requestFor(context)
-        val bloodEngine = engine
-        if (request == SuggestionRequest.None || bloodEngine == null) {
-            session.clearChips()
-            keyboardView?.setSuggestions(emptyList())
-            return
-        }
-        bloodEngine.request(request) { requestOut, result ->
-            if (destroyed || engine !== bloodEngine) return@request
-            val chips = session.onResult(token, requestOut, result)
-            keyboardView?.setSuggestions(chips)
-        }
+        session.requestSuggestions()
+    }
+
+    companion object {
+        const val ACTION_USER_DATA_CHANGED = "primigenum.blood.keyboard.USER_DATA_CHANGED"
+        const val ACTION_TRACE_SETTING_CHANGED = "primigenum.blood.keyboard.TRACE_SETTING_CHANGED"
+        const val ACTION_DIAGNOSTIC_CLEARED = "primigenum.blood.keyboard.DIAGNOSTIC_CLEARED"
+        const val LEARNING_SAVE_DEBOUNCE_MS = 750L
+        private const val DIAG_FLUSH_DEBOUNCE_MS = 750L
+        private const val TRACE_FLUSH_DEBOUNCE_MS = 750L
+
+        // Fixed callback ids carried in detail on EDITOR_CALLBACK_FAILED.
+        private const val DIAG_EDITOR_TEXT_BEFORE = 1
+        private const val DIAG_EDITOR_TEXT_AFTER = 2
+        private const val DIAG_EDITOR_SELECTED_TEXT = 3
+        private const val DIAG_EDITOR_EXTRACTED_SELECTION = 4
+        private const val DIAG_EDITOR_SET_COMPOSING_TEXT = 5
+        private const val DIAG_EDITOR_SET_COMPOSING_REGION = 6
+        private const val DIAG_EDITOR_FINISH_COMPOSING_TEXT = 7
+        private const val DIAG_EDITOR_COMMIT_TEXT = 8
+        private const val DIAG_EDITOR_DELETE_SURROUNDING_TEXT = 9
+        private const val DIAG_EDITOR_SET_SELECTION = 10
+        private const val DIAG_EDITOR_SEND_DPAD = 11
+        private const val DIAG_EDITOR_SEND_DELETE_KEY = 12
     }
 }

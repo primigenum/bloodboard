@@ -1,0 +1,256 @@
+package primigenum.blood.keyboard
+
+// Pure-JVM technical diagnostic log (no Android imports). Events carry only a
+// closed enum code plus two integers, so no user text, paths or exception
+// messages can reach the buffer or the file. The ring buffer is bounded both in
+// memory (maxEvents) and on disk (maxBytes), writes are atomic and reads skip
+// corrupt, unknown or truncated lines. The TSV format is headed by MAGIC.
+
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+enum class DiagEvent {
+    APP_START,
+    ENGINE_READY,
+    ENGINE_UNAVAILABLE_LOAD,
+    ENGINE_UNAVAILABLE_PACK,
+    ENGINE_UNAVAILABLE_INIT,
+    ENGINE_UNAVAILABLE_PERSONALIZATION,
+    ENGINE_UNAVAILABLE_EXCEPTION,
+    EDITOR_CALLBACK_FAILED,
+    CATALOG_LOAD_FAILED,
+    RECEIVER_REGISTER_FAILED,
+    ADD_WORD_FAILED,
+    LEARNING_FLUSH_FAILED,
+    USER_DATA_LOAD_FAILED,
+    USER_DATA_SAVE_FAILED,
+    USER_DATA_DELETE_FAILED,
+    PACK_IMPORT_FAILED,
+    SETTINGS_EXPORT_FAILED,
+    SETTINGS_IMPORT_FAILED,
+    SETTINGS_CLEAR_FAILED,
+}
+
+// Display-only metadata for the export header; render() sanitizes each string
+// to a single line of at most MAX_HEADER_SCALARS code points.
+data class DiagnosticHeader(
+    val versionName: String,
+    val versionCode: Int,
+    val androidApi: Int,
+    val abi: String,
+    val pack: String,
+    val engineStatus: String,
+)
+
+class DiagnosticLog(
+    filesDir: File,
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    maxEvents: Int = DEFAULT_MAX_EVENTS,
+    maxBytes: Int = DEFAULT_MAX_BYTES,
+) {
+    private data class Entry(
+        val epochMs: Long,
+        val event: DiagEvent,
+        val value: Int,
+        val detail: Int,
+    )
+
+    private val lock = Any()
+    private val events = ArrayDeque<Entry>()
+    private val eventsFile = File(File(File(filesDir, ROOT_DIR), DIAG_DIR), FILE_NAME)
+    private val maxEvents = maxEvents.coerceAtLeast(1)
+    private val maxBytes = maxBytes.coerceAtLeast(0)
+
+    // Appends in memory only (FIFO, dropping the oldest above maxEvents).
+    // Callers decide when to flush(); never throws.
+    fun record(event: DiagEvent, value: Int = 0, detail: Int = 0) {
+        try {
+            synchronized(lock) {
+                events.addLast(Entry(clock(), event, value, detail))
+                while (events.size > maxEvents) events.removeFirst()
+            }
+        } catch (_: Throwable) {
+            // The diagnostic path must never propagate failures to the IME.
+        }
+    }
+
+    // Persists atomically, dropping the oldest events (from memory and file)
+    // until the TSV fits maxBytes. If no event fits, only the magic line is
+    // written; if the magic line itself exceeds maxBytes, the file is written
+    // empty. Never throws.
+    fun flush() {
+        try {
+            val text = synchronized(lock) {
+                pruneToMaxBytesLocked()
+                val body = persistTextLocked()
+                if (utf8Size(body) <= maxBytes) body else ""
+            }
+            writeAtomically(eventsFile, text)
+        } catch (_: Throwable) {
+            // Best-effort: an unwritable filesDir leaves the buffer untouched.
+        }
+    }
+
+    // Replaces memory with the valid lines of events.tsv, skipping magic,
+    // corrupt, unknown or truncated lines and enforcing both caps. Tolerates a
+    // missing, empty or invalid-UTF-8 file. Never throws.
+    fun load() {
+        try {
+            val lines = if (eventsFile.isFile) {
+                eventsFile.readBytes().toString(Charsets.UTF_8).split('\n')
+            } else {
+                emptyList()
+            }
+            val parsed = ArrayDeque<Entry>()
+            for (raw in lines) {
+                val line = raw.removeSuffix("\r")
+                if (line.isEmpty() || line == MAGIC) continue
+                parseEntry(line)?.let { parsed.addLast(it) }
+            }
+            synchronized(lock) {
+                events.clear()
+                events.addAll(parsed)
+                while (events.size > maxEvents) events.removeFirst()
+                pruneToMaxBytesLocked()
+            }
+        } catch (_: Throwable) {
+            // Corrupt backing state is ignored rather than crashing the caller.
+        }
+    }
+
+    // Empties memory and removes the persisted file, ignoring errors.
+    fun clear() {
+        try {
+            synchronized(lock) { events.clear() }
+        } catch (_: Throwable) {
+            // Nothing to do: the next flush/load will resync from disk.
+        }
+        try {
+            eventsFile.delete()
+        } catch (_: Throwable) {
+            // Best effort, same as flush.
+        }
+    }
+
+    // Deterministic export text: MAGIC, fixed header keys in a fixed order,
+    // then one tab-separated event line per buffered event in insertion order.
+    fun render(header: DiagnosticHeader): String {
+        val entries = synchronized(lock) { events.toList() }
+        val out = StringBuilder()
+        out.append(MAGIC).append('\n')
+        out.append("version=").append(sanitizeHeader(header.versionName)).append('\n')
+        out.append("version_code=").append(header.versionCode).append('\n')
+        out.append("android_api=").append(header.androidApi).append('\n')
+        out.append("abi=").append(sanitizeHeader(header.abi)).append('\n')
+        out.append("pack=").append(sanitizeHeader(header.pack)).append('\n')
+        out.append("engine=").append(sanitizeHeader(header.engineStatus)).append('\n')
+        for (entry in entries) out.append(entryLine(entry)).append('\n')
+        return out.toString()
+    }
+
+    // Buffered event count for the settings summary; never throws.
+    fun eventCount(): Int = try {
+        synchronized(lock) { events.size }
+    } catch (_: Throwable) {
+        0
+    }
+
+    // UTF-8 size of the text flush() would write (magic line included), without
+    // mutating the buffer; never throws.
+    fun byteSize(): Int = try {
+        synchronized(lock) { utf8Size(persistTextLocked()) }
+    } catch (_: Throwable) {
+        0
+    }
+
+    private fun pruneToMaxBytesLocked() {
+        while (events.isNotEmpty() && utf8Size(persistTextLocked()) > maxBytes) {
+            events.removeFirst()
+        }
+    }
+
+    private fun persistTextLocked(): String {
+        val out = StringBuilder()
+        out.append(MAGIC).append('\n')
+        for (entry in events) out.append(entryLine(entry)).append('\n')
+        return out.toString()
+    }
+
+    private fun parseEntry(line: String): Entry? {
+        val parts = line.split('\t')
+        if (parts.size != 4) return null
+        val epochMs = parts[0].toLongOrNull() ?: return null
+        val event = DiagEvent.entries.firstOrNull { it.name == parts[1] } ?: return null
+        val value = parts[2].toIntOrNull() ?: return null
+        val detail = parts[3].toIntOrNull() ?: return null
+        return Entry(epochMs, event, value, detail)
+    }
+
+    private fun entryLine(entry: Entry): String =
+        "${entry.epochMs}\t${entry.event.name}\t${entry.value}\t${entry.detail}"
+
+    // Temp file in the same directory plus atomic rename, with a non-atomic
+    // fallback for filesystems without ATOMIC_MOVE; temp is removed on failure.
+    private fun writeAtomically(target: File, text: String): Boolean {
+        val dir = target.parentFile ?: return false
+        if (!dir.isDirectory && !dir.mkdirs()) return false
+        val tmp = File(dir, target.name + ".tmp")
+        return try {
+            tmp.delete()
+            FileOutputStream(tmp).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            true
+        } catch (_: Throwable) {
+            try {
+                tmp.delete()
+            } catch (_: Throwable) {
+                // Ignore cleanup failures; the caller only cares that we did not throw.
+            }
+            false
+        }
+    }
+
+    companion object {
+        const val MAGIC = "bloodboard-diag-v1"
+        const val ROOT_DIR = "teclado_blood"
+        const val DIAG_DIR = "diag"
+        const val FILE_NAME = "events.tsv"
+        const val DEFAULT_MAX_EVENTS = 500
+        const val DEFAULT_MAX_BYTES = 64 * 1024
+        const val MAX_HEADER_SCALARS = 120
+
+        // Collapses control characters (tabs, newlines and CR included) to
+        // spaces and caps the field in code points so headers cannot inject rows.
+        fun sanitizeHeader(value: String): String {
+            val out = StringBuilder()
+            var index = 0
+            var scalar = 0
+            while (index < value.length && scalar < MAX_HEADER_SCALARS) {
+                val codePoint = value.codePointAt(index)
+                index += Character.charCount(codePoint)
+                scalar++
+                val safe = if (codePoint < 0x20 || codePoint == 0x7F) ' '.code else codePoint
+                out.appendCodePoint(safe)
+            }
+            return out.toString()
+        }
+
+        private fun utf8Size(text: String): Int = text.toByteArray(Charsets.UTF_8).size
+    }
+}

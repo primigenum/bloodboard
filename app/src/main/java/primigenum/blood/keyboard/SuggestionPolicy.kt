@@ -63,7 +63,7 @@ data class EditorFlags(
     }
 }
 
-enum class SuggestionKind { CORRECTION, SPLIT, PREFIX, NEXT_WORD }
+enum class SuggestionKind { CORRECTION, SPLIT, PREFIX, NEXT_WORD, ADD_WORD }
 
 data class SuggestionChip(
     val text: String,
@@ -80,18 +80,24 @@ data class SuggestExItem(
     val auto: Boolean = false,
 )
 
+/** Parsed words around the cursor: `lastWord` is the immediately previous word (prev1)
+ *  and `prevWord` is the one before that (prev2). */
 data class TextContext(
     val currentWord: String,
     val prevWord: String,
     val lastWord: String,
+    val wordOverflow: Boolean = false,
 )
 
 object TextContextParser {
     const val MAX_WORD_CHARS = 32
     const val LOOKBEHIND_CHARS = 64
+    private val SENTENCE_BREAKS = setOf('.', '!', '?', '\u2026', '\n', '\r')
 
     fun isWordChar(c: Char, rules: PackRules? = null): Boolean =
         if (rules != null) rules.isWordChar(c) else c.isLetter()
+
+    fun isSentenceBreak(c: Char): Boolean = c in SENTENCE_BREAKS
 
     fun parse(beforeCursor: String, rules: PackRules? = null): TextContext {
         val bounded = if (beforeCursor.length > LOOKBEHIND_CHARS) {
@@ -102,18 +108,35 @@ object TextContextParser {
         var start = bounded.length
         while (start > 0 && isWordChar(bounded[start - 1], rules)) start--
         val rawCurrent = bounded.substring(start)
+        val overflow = rawCurrent.codePointCount(0, rawCurrent.length) > MAX_WORD_CHARS
         val current = if (rawCurrent.length > MAX_WORD_CHARS) {
             rawCurrent.takeLast(MAX_WORD_CHARS)
         } else {
             rawCurrent
         }
         val prefix = if (current.isNotEmpty()) bounded.substring(0, start) else bounded
-        val words = extractLastWords(prefix, 2, rules)
+        // Sentence terminators (including closing quotes/brackets after them) stop context
+        // inheritance, while commas and colons keep the previous words.
+        val sentence = prefix.substring(lastSentenceBreak(prefix) + 1)
+        val words = extractLastWords(sentence, 2, rules)
         return TextContext(
             currentWord = current,
             prevWord = words.getOrNull(1) ?: "",
             lastWord = words.getOrNull(0) ?: "",
+            wordOverflow = overflow,
         )
+    }
+
+    /** True when the character after the cursor continues the current word. */
+    fun isMidWord(textAfterCursor: String?, rules: PackRules? = null): Boolean =
+        textAfterCursor != null && textAfterCursor.isNotEmpty() &&
+            isWordChar(textAfterCursor[0], rules)
+
+    private fun lastSentenceBreak(text: String): Int {
+        for (i in text.length - 1 downTo 0) {
+            if (text[i] in SENTENCE_BREAKS) return i
+        }
+        return -1
     }
 
     /** Most recent committed words first, skipping non-word separators. */
@@ -135,10 +158,15 @@ object TextContextParser {
 
 sealed class SuggestionRequest {
     object None : SuggestionRequest()
+    /**
+     * [wantCorrections] drives `C` generation in the engine and correction chips; applying
+     * a correction automatically on a boundary is gated separately by the user setting.
+     */
     data class ForWord(
         val word: String,
-        val autocorrect: Boolean,
+        val wantCorrections: Boolean,
         val prev: String = "",
+        val prev2: String = "",
     ) : SuggestionRequest()
     data class ForNextWord(val prev: String, val current: String) : SuggestionRequest()
 }
@@ -148,26 +176,43 @@ data class EngineResult(
     val splits: List<SuggestExItem> = emptyList(),
     val prefixes: List<SuggestExItem> = emptyList(),
     val nextWords: List<String> = emptyList(),
+    val known: Boolean = false,
 )
 
 object SuggestionPolicy {
     const val MAX_SUGGESTIONS = 3
-    const val MIN_AUTOCORRECT_LENGTH = 3
+    const val MIN_AUTOCORRECT_LENGTH = 4
+    /** Shortest typed word that asks the engine for contextual corrections. */
+    const val MIN_CORRECTION_SCALARS = 2
+    private const val MIN_ADD_WORD_SCALARS = 2
 
     fun plan(
         context: TextContext,
         flags: EditorFlags,
-        autocorrectEnabled: Boolean,
-        autocorrectSuppressed: Boolean,
         suggestionsEnabled: Boolean = true,
     ): SuggestionRequest {
         if (!suggestionsEnabled) return SuggestionRequest.None
         if (flags.noSuggestions) return SuggestionRequest.None
+        if (context.wordOverflow ||
+            context.currentWord.codePointCount(0, context.currentWord.length) > TextContextParser.MAX_WORD_CHARS
+        ) {
+            return SuggestionRequest.None
+        }
         if (context.currentWord.isNotEmpty()) {
-            val wantCorrection = autocorrectEnabled &&
-                !autocorrectSuppressed &&
-                context.currentWord.length >= MIN_AUTOCORRECT_LENGTH
-            return SuggestionRequest.ForWord(context.currentWord, wantCorrection, context.lastWord)
+            // Corrections are requested and shown from two scalars whenever suggestions are
+            // allowed, even with automatic replacement off or after a deletion; the engine
+            // decides contextual short corrections and applying on a boundary still requires
+            // MIN_AUTOCORRECT_LENGTH in shouldApplyCorrection.
+            val wantCorrections = context.currentWord.codePointCount(
+                0,
+                context.currentWord.length,
+            ) >= MIN_CORRECTION_SCALARS
+            return SuggestionRequest.ForWord(
+                context.currentWord,
+                wantCorrections,
+                context.lastWord,
+                context.prevWord,
+            )
         }
         if (context.lastWord.isNotEmpty()) {
             return SuggestionRequest.ForNextWord(context.prevWord, context.lastWord)
@@ -184,7 +229,7 @@ object SuggestionPolicy {
 
     private fun prefixTexts(result: EngineResult): List<String> = result.prefixes.map { it.text }
 
-    private fun isAllowedCorrection(
+    internal fun isAllowedCorrection(
         word: String,
         item: SuggestExItem,
         prefixes: List<String>,
@@ -206,38 +251,26 @@ object SuggestionPolicy {
         return top.takeIf { isAllowedCorrection(word, it, prefixTexts(result)) }
     }
 
-    fun buildChips(request: SuggestionRequest, result: EngineResult): List<SuggestionChip> =
+    fun buildChips(
+        request: SuggestionRequest,
+        result: EngineResult,
+        flags: EditorFlags = EditorFlags(),
+        suggestionsEnabled: Boolean = true,
+        allowAddWord: Boolean = true,
+    ): List<SuggestionChip> =
         when (request) {
             SuggestionRequest.None -> emptyList()
             is SuggestionRequest.ForWord -> {
-                val chips = ArrayList<SuggestionChip>()
-                val seen = HashSet<String>()
-                fun add(item: SuggestExItem, kind: SuggestionKind, auto: Boolean = item.auto) {
-                    if (chips.size >= MAX_SUGGESTIONS) return
-                    if (item.text.isEmpty() || !seen.add(item.text)) return
-                    chips.add(SuggestionChip(item.text, kind, item.score, auto))
-                }
-                // Priority correction > split > prefix, capped to MAX_SUGGESTIONS total
-                // and deduplicated by visible text (first kind wins).
-                val prefixes = prefixTexts(result)
-                val topCorrection = result.corrections.firstOrNull()
-                val effective = if (request.autocorrect) {
-                    topCorrection?.takeIf { isAllowedCorrection(request.word, it, prefixes) }
-                } else {
-                    null
-                }
-                if (request.autocorrect) {
-                    result.corrections
-                        .filter { isAllowedCorrection(request.word, it, prefixes) }
-                        .forEach { add(it, SuggestionKind.CORRECTION, it.auto && it == topCorrection) }
-                }
-                result.splits.forEach { add(it, SuggestionKind.SPLIT, false) }
-                for (item in result.prefixes) {
-                    // Typo case: the typed word and the shown correction are not prefix chips.
-                    if (effective != null && (item.text == request.word || item.text == effective.text)) {
-                        continue
-                    }
-                    add(item, SuggestionKind.PREFIX, false)
+                val wantsAdd = allowAddWord &&
+                    suggestionsEnabled &&
+                    !flags.noSuggestions &&
+                    !flags.noPersonalizedLearning &&
+                    !result.known &&
+                    UserLexiconStore.isValidWord(request.word) &&
+                    request.word.codePointCount(0, request.word.length) >= MIN_ADD_WORD_SCALARS
+                val chips = buildWordChips(request, result, MAX_SUGGESTIONS)
+                if (wantsAdd && chips.size < MAX_SUGGESTIONS && chips.none { it.text == request.word }) {
+                    chips.add(SuggestionChip(request.word, SuggestionKind.ADD_WORD))
                 }
                 chips
             }
@@ -248,6 +281,92 @@ object SuggestionPolicy {
                 .map { SuggestionChip(it, SuggestionKind.NEXT_WORD) }
                 .toList()
         }
+
+    /**
+     * Fixed three-slot strip: centre is the most likely suggestion, right holds new-word
+     * chips (NEXT_WORD/ADD_WORD) and left holds the rest (CORRECTION/SPLIT/PREFIX). Input
+     * order is kept within each side, extra chips are ignored and the input is not mutated.
+     */
+    fun placeInSlots(chips: List<SuggestionChip>): List<SuggestionChip?> {
+        val slots = arrayOfNulls<SuggestionChip>(SuggestionStrip.SLOT_COUNT)
+        slots[1] = chips.getOrNull(0)
+        val limit = minOf(chips.size, SuggestionStrip.SLOT_COUNT)
+        for (index in 1 until limit) {
+            val chip = chips[index]
+            val prefersRight =
+                chip.kind == SuggestionKind.NEXT_WORD || chip.kind == SuggestionKind.ADD_WORD
+            val preferred = if (prefersRight) 2 else 0
+            val fallback = 2 - preferred
+            when {
+                slots[preferred] == null -> slots[preferred] = chip
+                slots[fallback] == null -> slots[fallback] = chip
+                else -> Unit
+            }
+        }
+        return slots.toList()
+    }
+
+    private fun buildWordChips(
+        request: SuggestionRequest.ForWord,
+        result: EngineResult,
+        limit: Int,
+    ): ArrayList<SuggestionChip> {
+        val chips = ArrayList<SuggestionChip>()
+        val seen = HashSet<String>()
+        fun add(item: SuggestExItem, kind: SuggestionKind, auto: Boolean = item.auto): Boolean {
+            if (chips.size >= limit) return false
+            if (item.text.isEmpty() || !seen.add(item.text)) return false
+            chips.add(SuggestionChip(item.text, kind, item.score, auto))
+            return true
+        }
+        // Priority correction > split > prefix, deduplicated by visible text
+        // (first kind wins). A visible split always keeps a slot: at most limit - 1
+        // corrections are taken before it, then the remaining slots fill in the
+        // same priority order.
+        val prefixes = prefixTexts(result)
+        val topCorrection = result.corrections.firstOrNull()
+        val effective = if (request.wantCorrections) {
+            topCorrection?.takeIf { isAllowedCorrection(request.word, it, prefixes) }
+        } else {
+            null
+        }
+        val corrections = if (request.wantCorrections) {
+            result.corrections.filter { isAllowedCorrection(request.word, it, prefixes) }
+        } else {
+            emptyList()
+        }
+        val splits = result.splits
+        val hasSplit = splits.any { it.text.isNotEmpty() }
+        val correctionLimit = if (hasSplit) limit - 1 else limit
+        var ci = 0
+        while (ci < corrections.size && chips.size < correctionLimit) {
+            val item = corrections[ci++]
+            add(item, SuggestionKind.CORRECTION, item.auto && item == topCorrection)
+        }
+        var si = 0
+        if (hasSplit) {
+            while (si < splits.size) {
+                val item = splits[si++]
+                if (add(item, SuggestionKind.SPLIT, false)) break
+            }
+        }
+        while (ci < corrections.size) {
+            val item = corrections[ci++]
+            add(item, SuggestionKind.CORRECTION, item.auto && item == topCorrection)
+        }
+        while (si < splits.size) {
+            val item = splits[si++]
+            add(item, SuggestionKind.SPLIT, false)
+        }
+        for (item in result.prefixes) {
+            // Typo case: the typed word and the shown correction are not prefix chips.
+            if (effective != null && (item.text == request.word || item.text == effective.text)) {
+                continue
+            }
+            add(item, SuggestionKind.PREFIX, false)
+        }
+        return chips
+    }
 
     fun shouldApplyCorrection(
         word: String,
@@ -264,8 +383,144 @@ object SuggestionPolicy {
         return correction != null && correction.isNotEmpty() && correction != word
     }
 
-    fun commitTextForChip(chip: SuggestionChip): String =
-        if (chip.text.endsWith(" ")) chip.text else chip.text + " "
+    fun commitTextForChip(chip: SuggestionChip): String = when {
+        chip.kind == SuggestionKind.ADD_WORD -> chip.text
+        chip.text.endsWith(" ") -> chip.text
+        else -> chip.text + " "
+    }
+
+    /** Visible chip label: ADD_WORD shows `+ Añadir «word»`; others show their text. */
+    fun chipLabel(chip: SuggestionChip): String =
+        if (chip.kind == SuggestionKind.ADD_WORD) "+ A\u00f1adir \u00ab${chip.text}\u00bb" else chip.text
+}
+
+/** Outcome of tapping a chip, kept pure so the service only executes host calls. */
+sealed class ChipTapDecision {
+    data class Replace(val deleteCount: Int, val text: String) : ChipTapDecision()
+    object Ignore : ChipTapDecision()
+    object Insert : ChipTapDecision()
+}
+
+/**
+ * Replacement of a committed word when a C/S chip is tapped outside a composition. The
+ * deletion counts UTF-16 code units of the parsed word and only happens when the cursor
+ * sits at the word end; mid-word taps are ignored instead of corrupting the text.
+ */
+object ChipCommit {
+    fun decide(
+        request: SuggestionRequest,
+        chip: SuggestionChip,
+        compositionActive: Boolean,
+        hasSelection: Boolean,
+        cursorAtWordEnd: Boolean,
+        midWord: Boolean = false,
+        previousTextMatches: Boolean? = null,
+        textAfterCursor: String? = null,
+        rules: PackRules? = null,
+    ): ChipTapDecision {
+        if (chip.kind == SuggestionKind.ADD_WORD) return ChipTapDecision.Ignore
+        // Selection state outranks composition: a stale chip must never edit selected text.
+        if (hasSelection) return ChipTapDecision.Ignore
+        if (midWord) return ChipTapDecision.Ignore
+        if (compositionActive) return ChipTapDecision.Insert
+        if (request == SuggestionRequest.None) return ChipTapDecision.Ignore
+        if (chip.kind == SuggestionKind.PREFIX) {
+            // A prefix completion over a committed word must replace it, never insert after
+            // it; only a verified word the chip actually extends is safe to edit.
+            if (request !is SuggestionRequest.ForWord || request.word.isEmpty()) {
+                return ChipTapDecision.Ignore
+            }
+            if (!cursorAtWordEnd) return ChipTapDecision.Ignore
+            if (previousTextMatches == false) return ChipTapDecision.Ignore
+            if (request.word.codePointCount(
+                    0,
+                    request.word.length,
+                ) > TextContextParser.MAX_WORD_CHARS
+            ) {
+                return ChipTapDecision.Ignore
+            }
+            if (chip.text.length <= request.word.length ||
+                !chip.text.startsWith(request.word, ignoreCase = true)
+            ) {
+                return ChipTapDecision.Ignore
+            }
+            return ChipTapDecision.Replace(
+                deleteCount = request.word.length,
+                text = commitTextAtCursor(chip, textAfterCursor, rules),
+            )
+        }
+        if (chip.kind != SuggestionKind.CORRECTION && chip.kind != SuggestionKind.SPLIT) {
+            return if (cursorAtWordEnd) ChipTapDecision.Insert else ChipTapDecision.Ignore
+        }
+        if (request !is SuggestionRequest.ForWord || request.word.isEmpty()) {
+            return ChipTapDecision.Insert
+        }
+        if (!cursorAtWordEnd) return ChipTapDecision.Ignore
+        if (previousTextMatches == false) return ChipTapDecision.Ignore
+        if (request.word.codePointCount(0, request.word.length) > TextContextParser.MAX_WORD_CHARS) {
+            return ChipTapDecision.Ignore
+        }
+        return ChipTapDecision.Replace(
+            deleteCount = request.word.length,
+            text = commitTextAtCursor(chip, textAfterCursor, rules),
+        )
+    }
+
+    /** True only when the text after the cursor exists and does not continue the word. */
+    fun isCursorAtWordEnd(textAfterCursor: String?, rules: PackRules? = null): Boolean {
+        if (textAfterCursor == null) return false
+        if (textAfterCursor.isEmpty()) return true
+        return !TextContextParser.isWordChar(textAfterCursor[0], rules)
+    }
+
+    /** Removes the chip's trailing space when the cursor is already before a separator. */
+    fun adjustCommitText(
+        text: String,
+        chip: SuggestionChip,
+        textAfterCursor: String?,
+        rules: PackRules? = null,
+    ): String {
+        if (chip.kind == SuggestionKind.ADD_WORD || !text.endsWith(" ")) return text
+        val next = textAfterCursor?.firstOrNull() ?: return text
+        return if (TextContextParser.isWordChar(next, rules)) text else text.dropLast(1)
+    }
+
+    fun commitTextAtCursor(
+        chip: SuggestionChip,
+        textAfterCursor: String?,
+        rules: PackRules? = null,
+    ): String = adjustCommitText(SuggestionPolicy.commitTextForChip(chip), chip, textAfterCursor, rules)
+
+    /** Verifies that the real text before the cursor ends with the parsed word and no more. */
+    fun previousWordMatches(
+        textBeforeCursor: String?,
+        word: String,
+        rules: PackRules? = null,
+    ): Boolean {
+        if (textBeforeCursor == null || word.isEmpty()) return false
+        if (!textBeforeCursor.endsWith(word)) return false
+        val prefixLength = textBeforeCursor.length - word.length
+        if (prefixLength == 0) return true
+        return !TextContextParser.isWordChar(textBeforeCursor[prefixLength - 1], rules)
+    }
+}
+
+/** Avoids issuing an identical request already current for the same engine. */
+object RequestDeduper {
+    fun isDuplicate(
+        request: SuggestionRequest,
+        currentRequest: SuggestionRequest,
+        context: TextContext,
+        lastContext: TextContext?,
+        sameEngine: Boolean,
+        position: Int = -1,
+        lastPosition: Int = -1,
+    ): Boolean =
+        request != SuggestionRequest.None &&
+            sameEngine &&
+            request == currentRequest &&
+            context == lastContext &&
+            position == lastPosition
 }
 
 /**
@@ -296,12 +551,17 @@ object CompositionSync {
         textBeforeCursor: String?,
         candidatesStart: Int = -1,
         candidatesEnd: Int = -1,
+        expectedCursor: Int = -1,
     ): Boolean {
         if (shouldReset(composition, newSelStart != newSelEnd, textBeforeCursor)) return true
-        if (candidatesStart >= 0 && candidatesEnd >= 0 &&
-            (newSelStart != candidatesEnd || newSelEnd != candidatesEnd)
-        ) {
-            return true
+        if (candidatesStart >= 0 && candidatesEnd >= 0) {
+            val validRegion = candidatesEnd >= candidatesStart &&
+                candidatesEnd - candidatesStart == composition.length
+            if (!validRegion) return true
+            return newSelStart != candidatesEnd || newSelEnd != candidatesEnd
+        }
+        if (expectedCursor >= 0) {
+            return newSelStart != expectedCursor || newSelEnd != expectedCursor
         }
         return false
     }
@@ -386,7 +646,7 @@ object WireDecoder {
 class WordSession {
     var flags: EditorFlags = EditorFlags()
         private set
-    var autocorrectEnabled: Boolean = true
+    var autocorrectEnabled: Boolean = false
     var suggestionsEnabled: Boolean = true
 
     var composition: String = ""
@@ -404,6 +664,8 @@ class WordSession {
     private var cachedWord: String? = null
     private var cachedCorrection: String? = null
     private var cachedAuto: Boolean = false
+    private var cachedPrev: String = ""
+    private var cachedPrev2: String = ""
 
     fun resetField(newFlags: EditorFlags) {
         flags = newFlags
@@ -415,13 +677,20 @@ class WordSession {
         clearWordState()
     }
 
-    fun appendLetter(letter: String): String {
+    fun appendLetter(letter: String): String = append(letter)
+
+    /** Re-adopts a committed word plus the new letter after a composition reset. */
+    fun readopt(prefix: String, letter: String): String = append(prefix + letter)
+
+    private fun append(addition: String): String {
         // A new word starts with an empty composition; edits to older text no longer apply.
         if (composition.isEmpty()) autocorrectSuppressed = false
-        composition += letter
+        composition += addition
         cachedWord = null
         cachedCorrection = null
         cachedAuto = false
+        cachedPrev = ""
+        cachedPrev2 = ""
         return composition
     }
 
@@ -433,6 +702,8 @@ class WordSession {
         cachedWord = null
         cachedCorrection = null
         cachedAuto = false
+        cachedPrev = ""
+        cachedPrev2 = ""
         return hadComposition
     }
 
@@ -445,30 +716,49 @@ class WordSession {
         val request = SuggestionPolicy.plan(
             effective,
             flags,
-            autocorrectEnabled,
-            autocorrectSuppressed,
             suggestionsEnabled,
         )
+        // The cached autocorrection was chosen for the context it was computed with: when
+        // prev1/prev2 change, drop it before the next result can arrive so a boundary commit
+        // never applies a correction selected for different surrounding words.
+        if (cachedWord != null &&
+            (request !is SuggestionRequest.ForWord ||
+                request.prev != cachedPrev || request.prev2 != cachedPrev2)
+        ) {
+            cachedWord = null
+            cachedCorrection = null
+            cachedAuto = false
+        }
+        // A new request drops visible chips from the previous one at once, so a tap on an
+        // old chip can never pair with the new request; the service clears the view too.
+        chips = emptyList()
         currentRequest = request
         currentToken = ++nextToken
         return currentToken to request
     }
 
-    fun onResult(token: Long, request: SuggestionRequest, result: EngineResult): List<SuggestionChip> {
+    fun onResult(
+        token: Long,
+        request: SuggestionRequest,
+        result: EngineResult,
+        allowAddWord: Boolean = true,
+    ): List<SuggestionChip> {
         if (!suggestionsEnabled) {
             chips = emptyList()
             return chips
         }
         if (token != currentToken) return chips
-        if (request is SuggestionRequest.ForWord && request.autocorrect &&
-            request.word == composition && !autocorrectSuppressed
+        if (request is SuggestionRequest.ForWord && request.wantCorrections &&
+            request.word == composition
         ) {
             val candidate = SuggestionPolicy.effectiveCorrection(composition, result)
             cachedWord = if (candidate != null) composition else null
             cachedCorrection = candidate?.text
             cachedAuto = candidate?.auto == true
+            cachedPrev = request.prev
+            cachedPrev2 = request.prev2
         }
-        chips = SuggestionPolicy.buildChips(request, result)
+        chips = SuggestionPolicy.buildChips(request, result, flags, suggestionsEnabled, allowAddWord)
         return chips
     }
 
@@ -507,6 +797,18 @@ class WordSession {
         return chips
     }
 
+    /** Drops chips and any cached autocorrection while keeping the active composition. */
+    fun discardSuggestions() {
+        chips = emptyList()
+        currentRequest = SuggestionRequest.None
+        currentToken = ++nextToken
+        cachedWord = null
+        cachedCorrection = null
+        cachedAuto = false
+        cachedPrev = ""
+        cachedPrev2 = ""
+    }
+
     fun clearChips() {
         chips = emptyList()
     }
@@ -517,6 +819,8 @@ class WordSession {
         cachedWord = null
         cachedCorrection = null
         cachedAuto = false
+        cachedPrev = ""
+        cachedPrev2 = ""
         chips = emptyList()
         currentRequest = SuggestionRequest.None
         currentToken = ++nextToken
