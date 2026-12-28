@@ -30,7 +30,7 @@ interface Editor {
     fun textAfterCursor(length: Int): String?
     fun selectedText(): String?
     fun extractedSelection(): EditorExtract?
-    fun setComposingText(text: String): Boolean
+    fun setComposingText(text: CharSequence): Boolean
     fun setComposingRegion(start: Int, end: Int): Boolean
     fun finishComposingText(): Boolean
     fun commitText(text: String): Boolean
@@ -89,6 +89,8 @@ class EditorSession(
     private val suggestionsSetting: () -> Boolean = { true },
     private val allowAddWord: () -> Boolean = { false },
     private val onChipsChanged: () -> Unit = {},
+    private val compositionStyler: (text: String, underline: Boolean) -> CharSequence =
+        { text, _ -> text },
 ) {
     val word = WordSession()
 
@@ -101,6 +103,9 @@ class EditorSession(
     private var lastRequestEngine: SuggestionEngine? = null
     private var lastRequestPosition: Int = -1
     private var applyingChip: Boolean = false
+    // Composition text last presented to the host with an underline span; null when
+    // plain or when the host has not accepted the styled text yet.
+    private var underlinedComposition: String? = null
 
     // Assigned by the IME service only while recording is enabled and the field is not
     // private; null keeps the typing path free of tracing work.
@@ -113,11 +118,18 @@ class EditorSession(
         set(value) { word.autocorrectEnabled = value }
     var suggestionsEnabled: Boolean
         get() = word.suggestionsEnabled
-        set(value) { word.suggestionsEnabled = value }
+        set(value) {
+            word.suggestionsEnabled = value
+            if (!value) syncUnderlinedComposition()
+        }
     val composition: String
         get() = word.composition
     val chips: List<SuggestionChip>
         get() = word.chips
+    val unknownWord: UnknownWordState?
+        get() = word.unknownWord
+    val wordMenu: List<WordMenuItem>
+        get() = word.unknownWord?.menu ?: emptyList()
     val currentRequest: SuggestionRequest
         get() = word.currentRequest
     val currentToken: Long
@@ -131,24 +143,78 @@ class EditorSession(
         selEnd = -1
         compositionCursor = -1
         applyingChip = false
+        underlinedComposition = null
         clearRequestState()
     }
 
-    fun cancelPending(): List<SuggestionChip> = word.cancelPending()
+    fun cancelPending(): List<SuggestionChip> {
+        val chips = word.cancelPending()
+        syncUnderlinedComposition()
+        return chips
+    }
 
     fun clearChips() {
         word.clearChips()
+        syncUnderlinedComposition()
     }
 
     /** Drops cached request identity so the next suggestion request is never deduped. */
     fun invalidateRequestCache() {
+        word.clearUnknownWord()
         clearRequestState()
+        syncUnderlinedComposition()
     }
 
     private fun clearRequestState() {
         lastRequestContext = null
         lastRequestEngine = null
         lastRequestPosition = -1
+    }
+
+    /** Only the current unknown-word composition may carry the host underline span. */
+    private fun shouldUnderlineComposition(text: String): Boolean =
+        text.isNotEmpty() && word.unknownWord?.word == text
+
+    private fun composingText(text: String, underline: Boolean): CharSequence =
+        compositionStyler(text, underline)
+
+    /**
+     * Sends the composition to the host and keeps the underlined-presentation mark in
+     * sync. A rejected call leaves the previous mark untouched so a later result retries
+     * the plain or underlined presentation instead of trusting a stale one.
+     */
+    private fun sendComposingText(text: String): Boolean {
+        val underline = shouldUnderlineComposition(text)
+        val ok = editor.setComposingText(composingText(text, underline))
+        if (ok) underlinedComposition = if (underline) text else null
+        return ok
+    }
+
+    /**
+     * Reconciles the host composing span with the current unknown-word mark after an
+     * engine result. Once the mark disappears while the composition is still alive the
+     * composition is resent as plain text; an empty composition is never sent.
+     */
+    private fun syncUnderlinedComposition() {
+        val composed = word.composition
+        val wanted = word.unknownWord?.word?.takeIf {
+            it == composed && composed.isNotEmpty()
+        }
+        if (wanted != null) {
+            if (underlinedComposition == wanted) return
+            if (editor.setComposingText(composingText(composed, underline = true))) {
+                underlinedComposition = wanted
+            }
+            return
+        }
+        if (underlinedComposition == null) return
+        if (composed.isEmpty()) {
+            underlinedComposition = null
+            return
+        }
+        if (editor.setComposingText(composingText(composed, underline = false))) {
+            underlinedComposition = null
+        }
     }
 
     /**
@@ -201,6 +267,16 @@ class EditorSession(
 
     fun isCurrentChip(chip: SuggestionChip): Boolean = word.chips.any { it == chip }
 
+    /**
+     * True only for a row of the menu that belongs to the current unknown word; rows
+     * from a stale menu, another word or an empty menu are rejected before editing.
+     */
+    fun isCurrentMenuItem(item: WordMenuItem): Boolean {
+        val state = word.unknownWord ?: return false
+        if (state.word != word.composition) return false
+        return state.menu.any { it == item }
+    }
+
     /** Emits a trace action to the service sink; a failing sink never breaks editing. */
     private fun emitTrace(
         action: TraceAction,
@@ -229,10 +305,16 @@ class EditorSession(
         emitTrace(TraceAction.ADD_WORD, slot = slotOf(chip), label = chip.text)
     }
 
+    /** Emits ADD_WORD for a current menu row; menu rows never occupy a strip slot. */
+    fun traceAddWordMenu(item: WordMenuItem) {
+        emitTrace(TraceAction.ADD_WORD, slot = null, label = item.text)
+    }
+
     private fun clearForSelection() {
         val hadComposition = word.composition.isNotEmpty()
         word.resetComposition()
         if (hadComposition) editor.finishComposingText()
+        underlinedComposition = null
         compositionCursor = -1
         clearRequestState()
     }
@@ -241,6 +323,7 @@ class EditorSession(
         val hadComposition = word.composition.isNotEmpty()
         word.resetComposition()
         if (hadComposition) editor.finishComposingText()
+        underlinedComposition = null
         compositionCursor = -1
         clearRequestState()
         onChipsChanged()
@@ -256,6 +339,7 @@ class EditorSession(
         if (!suggestionsSetting() || word.flags.noSuggestions) {
             word.cancelPending()
             clearRequestState()
+            syncUnderlinedComposition()
             onChipsChanged()
             return
         }
@@ -279,6 +363,7 @@ class EditorSession(
         if (TextContextParser.isMidWord(after, rules) || overflow) {
             word.discardSuggestions()
             clearRequestState()
+            syncUnderlinedComposition()
             onChipsChanged()
             return
         }
@@ -299,11 +384,14 @@ class EditorSession(
             return
         }
         val (token, request) = word.requestFor(context)
+        // A new request drops the unknown-word mark; keep the host span in sync right away.
+        syncUnderlinedComposition()
         lastRequestContext = if (request == SuggestionRequest.None) null else context
         lastRequestEngine = if (request == SuggestionRequest.None) null else bloodEngine
         lastRequestPosition = if (request == SuggestionRequest.None) -1 else position
         if (request == SuggestionRequest.None || bloodEngine == null) {
             word.clearChips()
+            syncUnderlinedComposition()
             onChipsChanged()
             return
         }
@@ -311,6 +399,7 @@ class EditorSession(
         onChipsChanged()
         bloodEngine.request(request) { requestOut, result ->
             word.onResult(token, requestOut, result, allowAddWord())
+            syncUnderlinedComposition()
             onChipsChanged()
         }
     }
@@ -356,6 +445,7 @@ class EditorSession(
         } else if (candidatesStart >= 0 && candidatesEnd > candidatesStart) {
             // Host kept a stale composing region with no local composition to sync.
             editor.finishComposingText()
+            underlinedComposition = null
         }
         requestSuggestions()
     }
@@ -393,7 +483,7 @@ class EditorSession(
             val wordBefore = readoptWordAtCursor(rules)
             if (wordBefore != null && editor.setComposingRegion(selEnd - wordBefore.length, selEnd)) {
                 val newComposition = word.readopt(wordBefore, letter)
-                if (editor.setComposingText(newComposition)) {
+                if (sendComposingText(newComposition)) {
                     val expected = selEnd - wordBefore.length + newComposition.length
                     selStart = expected
                     selEnd = expected
@@ -406,6 +496,7 @@ class EditorSession(
                 // suggestions from the committed text so the word is not lost.
                 editor.finishComposingText()
                 word.resetComposition()
+                underlinedComposition = null
                 compositionCursor = -1
                 clearRequestState()
                 syncSelection()
@@ -447,7 +538,7 @@ class EditorSession(
         }
         if (reset) clearForSelection()
         val newComposition = word.appendLetter(letter)
-        val ok = editor.setComposingText(newComposition)
+        val ok = sendComposingText(newComposition)
         val expected = if (base >= 0) base + newComposition.length else -1
         if (ok && expected >= 0) {
             selStart = expected
@@ -477,6 +568,7 @@ class EditorSession(
         val committed = word.boundaryCommit(text)
         val ok = editor.commitText(committed)
         if (ok) editor.finishComposingText()
+        underlinedComposition = null
         compositionCursor = -1
         clearRequestState()
         if (ok && commitBase >= 0) {
@@ -516,6 +608,7 @@ class EditorSession(
             if (remaining.isEmpty()) {
                 word.deleteBackward()
                 editor.commitText("")
+                underlinedComposition = null
                 compositionCursor = -1
                 if (cursor > 0) {
                     selStart = cursor - 1
@@ -523,7 +616,7 @@ class EditorSession(
                 } else {
                     syncSelection()
                 }
-            } else if (editor.setComposingText(remaining)) {
+            } else if (sendComposingText(remaining)) {
                 word.deleteBackward()
                 val expected = if (cursor > 0) cursor - 1 else -1
                 if (expected >= 0) {
@@ -542,6 +635,7 @@ class EditorSession(
                 if (kept.isNotEmpty() && editor.textBeforeCursor(kept.length) != kept) {
                     word.resetComposition()
                     editor.finishComposingText()
+                    underlinedComposition = null
                 }
             }
             requestSuggestions()
@@ -569,6 +663,7 @@ class EditorSession(
             val hadComposition = word.composition.isNotEmpty()
             word.resetComposition()
             if (hadComposition) editor.finishComposingText()
+            underlinedComposition = null
             compositionCursor = -1
             clearRequestState()
         }
@@ -636,6 +731,7 @@ class EditorSession(
             return null
         }
         val pending = word.onEnter()
+        underlinedComposition = null
         compositionCursor = -1
         clearRequestState()
         emitTrace(TraceAction.BOUNDARY, char = "\n", kind = "enter")
@@ -648,11 +744,49 @@ class EditorSession(
     ): ChipApplyOutcome {
         if (applyingChip || chip.kind == SuggestionKind.ADD_WORD) return ChipApplyOutcome.Ignored
         if (!isCurrentChip(chip)) return ChipApplyOutcome.Ignored
-        // Any tap on a current chip is traced, even when the decision below ignores it.
+        return applyChip(chip, slotOf(chip), onApplied)
+    }
+
+    /**
+     * Applies a validated menu candidate with the same text commit rules as an
+     * equivalent strip chip. Menu rows never occupy a slot, so their CHIP trace omits
+     * it; stale rows and the non-editing ADD_WORD/DISMISS rows are rejected first.
+     */
+    fun tapWordMenuItem(
+        item: WordMenuItem,
+        onApplied: (SuggestionChip) -> Unit = {},
+    ): ChipApplyOutcome {
+        if (applyingChip) return ChipApplyOutcome.Ignored
+        if (item.kind == WordMenuItemKind.ADD_WORD || item.kind == WordMenuItemKind.DISMISS) {
+            return ChipApplyOutcome.Ignored
+        }
+        if (!isCurrentMenuItem(item)) return ChipApplyOutcome.Ignored
+        val chip = SuggestionChip(
+            text = item.text,
+            kind = when (item.kind) {
+                WordMenuItemKind.CORRECTION -> SuggestionKind.CORRECTION
+                WordMenuItemKind.SPLIT -> SuggestionKind.SPLIT
+                else -> SuggestionKind.PREFIX
+            },
+            score = item.score,
+            auto = item.auto,
+        )
+        return applyChip(chip, null, onApplied)
+    }
+
+    private fun applyChip(
+        chip: SuggestionChip,
+        slot: Int?,
+        onApplied: (SuggestionChip) -> Unit,
+    ): ChipApplyOutcome {
+        // Applying a current chip or menu row invalidates the unknown-word mark; a later
+        // result may mark the word again.
+        word.clearUnknownWord()
+        // Every accepted chip or menu row is traced, even when the decision below ignores it.
         emitTrace(
             TraceAction.CHIP,
             kind = chip.kind.name,
-            slot = slotOf(chip),
+            slot = slot,
             label = chip.text,
         )
         syncSelection()
@@ -671,6 +805,7 @@ class EditorSession(
         if (staleComposition) {
             word.resetComposition()
             editor.finishComposingText()
+            underlinedComposition = null
             compositionCursor = -1
             clearRequestState()
         }
@@ -697,6 +832,9 @@ class EditorSession(
         when (decision) {
             is ChipTapDecision.Ignore -> {
                 requestSuggestions()
+                // The unknown-word mark was cleared above; drop any host underline that
+                // is still alive even when the request above is deduped or finds no engine.
+                syncUnderlinedComposition()
                 return ChipApplyOutcome.Ignored
             }
             is ChipTapDecision.Replace -> {
@@ -708,9 +846,11 @@ class EditorSession(
                     if (!editor.deleteSurroundingText(decision.deleteCount, 0)) {
                         applyingChip = false
                         requestSuggestions()
+                        syncUnderlinedComposition()
                         return ChipApplyOutcome.Ignored
                     }
                     word.applyChip(chip)
+                    underlinedComposition = null
                     clearRequestState()
                     if (editor.commitText(decision.text)) {
                         onApplied(chip)
@@ -738,6 +878,7 @@ class EditorSession(
                 applyingChip = true
                 try {
                     val base = word.applyChip(chip)
+                    underlinedComposition = null
                     clearRequestState()
                     insertText = ChipCommit.adjustCommitText(base, chip, after, rules)
                     if (!compositionActive && !staleComposition) editor.finishComposingText()

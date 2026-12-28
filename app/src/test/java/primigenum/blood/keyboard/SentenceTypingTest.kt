@@ -69,7 +69,8 @@ private class SentenceEditor : Editor {
 
     override fun extractedSelection(): EditorExtract = EditorExtract(selStart, selEnd)
 
-    override fun setComposingText(text: String): Boolean {
+    override fun setComposingText(text: CharSequence): Boolean {
+        val value = text.toString()
         val start: Int
         val end: Int
         if (composingStart >= 0 && composingEnd >= composingStart) {
@@ -82,9 +83,9 @@ private class SentenceEditor : Editor {
             start = selStart.coerceIn(0, this.text.length)
             end = start
         }
-        replaceRange(start, end, text)
+        replaceRange(start, end, value)
         composingStart = start
-        composingEnd = start + text.length
+        composingEnd = start + value.length
         selStart = composingEnd
         selEnd = composingEnd
         return true

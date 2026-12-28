@@ -214,6 +214,10 @@ data class KeyboardPalette(
     // Blood press reveal gradient; defaults match the accent pair used before K23.
     val pressRevealStart: Int = BloodTheme.ACCENT,
     val pressRevealEnd: Int = BloodTheme.ACCENT_PRESSED,
+    // Unknown-word indicator: dark blood tint with a bright red wavy underline.
+    val wordChipFill: Int = BloodTheme.KEY_FILL_MID,
+    val wordChipText: Int = BloodTheme.TEXT_PRIMARY,
+    val wordUnderline: Int = BloodTheme.DANGER,
 )
 
 /**
@@ -285,6 +289,9 @@ object KeyboardPalettes {
         keyRadiusDp = BloodTheme.RADIUS_KEY_DP,
         chipRadiusDp = BloodTheme.RADIUS_CHIP_DP,
         windowRadiusDp = BloodTheme.RADIUS_WINDOW_DP,
+        wordChipFill = BloodTheme.KEY_FILL_MID,
+        wordChipText = BloodTheme.TEXT_PRIMARY,
+        wordUnderline = BloodTheme.DANGER,
     )
 
     val CLASSIC = KeyboardPalette(
@@ -334,6 +341,9 @@ object KeyboardPalettes {
         keyRadiusDp = 2,
         chipRadiusDp = 2,
         windowRadiusDp = 4,
+        wordChipFill = ClassicTheme.SHIFT_ONCE_BG,
+        wordChipText = ClassicTheme.TEXT_PRIMARY,
+        wordUnderline = BloodTheme.DANGER,
     )
 
     fun forTheme(theme: KeyboardTheme): KeyboardPalette = when (theme) {

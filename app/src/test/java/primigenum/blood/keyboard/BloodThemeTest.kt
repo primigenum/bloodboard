@@ -95,6 +95,27 @@ class BloodThemeTest {
     }
 
     @Test
+    fun wordMarkTokensKeepRedUnderlineReadableInBothThemes() {
+        assertEquals(BloodTheme.KEY_FILL_MID, KeyboardPalettes.BLOOD.wordChipFill)
+        assertEquals(BloodTheme.TEXT_PRIMARY, KeyboardPalettes.BLOOD.wordChipText)
+        assertEquals(BloodTheme.DANGER, KeyboardPalettes.BLOOD.wordUnderline)
+        assertEquals(ClassicTheme.SHIFT_ONCE_BG, KeyboardPalettes.CLASSIC.wordChipFill)
+        assertEquals(ClassicTheme.TEXT_PRIMARY, KeyboardPalettes.CLASSIC.wordChipText)
+        assertEquals(BloodTheme.DANGER, KeyboardPalettes.CLASSIC.wordUnderline)
+        for (theme in KeyboardTheme.entries) {
+            val base = KeyboardPalettes.forTheme(theme)
+            assertTrue(BloodTheme.contrastRatio(base.wordChipText, base.wordChipFill) >= 4.5)
+            assertTrue(BloodTheme.contrastRatio(base.wordUnderline, base.wordChipFill) >= 4.5)
+            assertTrue(BloodTheme.contrastRatio(base.wordUnderline, base.stripBackground) >= 4.5)
+            assertTrue(BloodTheme.contrastRatio(base.wordUnderline, base.popupBackground) >= 4.5)
+            val overridden = KeyboardPalettes.forSettings(theme, "#00ff00")
+            assertEquals(base.wordChipFill, overridden.wordChipFill)
+            assertEquals(base.wordChipText, overridden.wordChipText)
+            assertEquals(base.wordUnderline, overridden.wordUnderline)
+        }
+    }
+
+    @Test
     fun bloodPopupUsesDarkSurfaceAccentBorderAndReadableText() {
         val p = KeyboardPalettes.BLOOD
         assertEquals(BloodTheme.SURFACE, p.popupBackground)

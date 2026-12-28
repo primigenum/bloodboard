@@ -2,6 +2,7 @@ package primigenum.blood.keyboard
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -872,5 +873,186 @@ class WordSessionTest {
         assertFalse(session.autocorrectSuppressed)
         val (_, request) = session.requestFor(TextContext("debera", "", ""))
         assertEquals(SuggestionRequest.ForWord("debera", true), request)
+    }
+
+    private fun markedSession(word: String = "Xkopr"): WordSession {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        typeWord(session, word)
+        val (token, request) = session.requestFor(TextContext(word, "", ""))
+        session.onResult(token, request, EngineResult())
+        assertNotNull(session.unknownWord)
+        return session
+    }
+
+    @Test
+    fun unknownWordMarkedWithCompleteMenuAndAddRowEvenWithThreeChips() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        typeWord(session, "Xkopr")
+        val (token, request) = session.requestFor(TextContext("Xkopr", "", ""))
+        assertEquals(SuggestionRequest.ForWord("Xkopr", true), request)
+        val result = EngineResult(
+            corrections = listOf(
+                correction("co1", 50),
+                correction("co2", 40),
+                correction("co3", 30),
+                correction("co4", 20),
+            ),
+            splits = listOf(split("xo pr", 10)),
+            prefixes = prefixes("pre1", "pre2"),
+        )
+        val chips = session.onResult(token, request, result)
+        assertEquals(3, chips.size)
+        assertTrue(chips.none { it.kind == SuggestionKind.ADD_WORD })
+        assertEquals(
+            listOf("co1", "co2", "xo pr"),
+            chips.map { it.text },
+        )
+        val state = session.unknownWord
+        assertNotNull(state)
+        assertEquals("Xkopr", state!!.word)
+        val candidates = state.menu.filter {
+            it.kind != WordMenuItemKind.ADD_WORD && it.kind != WordMenuItemKind.DISMISS
+        }
+        assertEquals(
+            listOf("co1", "co2", "co3", "co4", "xo pr", "pre1", "pre2"),
+            candidates.map { it.text },
+        )
+        assertEquals(
+            listOf(
+                WordMenuItemKind.CORRECTION,
+                WordMenuItemKind.CORRECTION,
+                WordMenuItemKind.CORRECTION,
+                WordMenuItemKind.CORRECTION,
+                WordMenuItemKind.SPLIT,
+                WordMenuItemKind.PREFIX,
+                WordMenuItemKind.PREFIX,
+            ),
+            candidates.map { it.kind },
+        )
+        assertEquals(candidates.map { it.text }.distinct(), candidates.map { it.text })
+        val add = state.menu.single { it.kind == WordMenuItemKind.ADD_WORD }
+        assertEquals("Xkopr", add.text)
+        assertEquals("A\u00f1adir \u00abXkopr\u00bb al diccionario", add.label)
+        val dismiss = state.menu.last()
+        assertEquals(WordMenuItemKind.DISMISS, dismiss.kind)
+        assertEquals("Desistir", dismiss.label)
+        assertEquals(WordMenuItemKind.ADD_WORD, state.menu[state.menu.size - 2].kind)
+    }
+
+    @Test
+    fun unknownWordNotMarkedForKnownIncompleteNextWordNoneOneScalarInvalidOrMismatch() {
+        fun assertNoMark(result: EngineResult, word: String = "Xkopr") {
+            val session = WordSession()
+            session.resetField(EditorFlags())
+            typeWord(session, word)
+            val (token, request) = session.requestFor(TextContext(word, "", ""))
+            session.onResult(token, request, result)
+            assertNull(session.unknownWord)
+        }
+        assertNoMark(EngineResult(known = true))
+        assertNoMark(EngineResult(complete = false, known = false))
+        assertNoMark(EngineResult(complete = false, known = true))
+        assertNoMark(EngineResult(), word = "x")
+        assertNoMark(EngineResult(), word = "xo pr")
+
+        val next = WordSession()
+        next.resetField(EditorFlags())
+        val (nextToken, nextRequest) = next.requestFor(TextContext("", "", "hola"))
+        assertEquals(SuggestionRequest.ForNextWord("", "hola"), nextRequest)
+        next.onResult(nextToken, nextRequest, EngineResult(nextWords = listOf("muy")))
+        assertNull(next.unknownWord)
+
+        val none = WordSession()
+        none.resetField(EditorFlags())
+        val (noneToken, noneRequest) = none.requestFor(TextContext("", "", ""))
+        assertEquals(SuggestionRequest.None, noneRequest)
+        none.onResult(noneToken, noneRequest, EngineResult())
+        assertNull(none.unknownWord)
+
+        // Request word differs from the current composition: never marks.
+        val mismatch = WordSession()
+        mismatch.resetField(EditorFlags())
+        typeWord(mismatch, "hol")
+        val (token, request) = mismatch.requestFor(TextContext("hol", "", ""))
+        mismatch.appendLetter("a")
+        assertEquals("hola", mismatch.composition)
+        mismatch.onResult(token, request, EngineResult())
+        assertNull(mismatch.unknownWord)
+    }
+
+    @Test
+    fun unknownWordClearedOnEveryWordSessionTransition() {
+        fun assertCleared(action: (WordSession) -> Unit) {
+            val session = markedSession()
+            action(session)
+            assertNull(session.unknownWord)
+        }
+        assertCleared { it.appendLetter("x") }
+        assertCleared { it.readopt("Xkopr", "x") }
+        assertCleared { it.deleteBackward() }
+        assertCleared { it.requestFor(TextContext("Xkopr", "", "")) }
+        assertCleared { it.cancelPending() }
+        assertCleared { it.discardSuggestions() }
+        assertCleared { it.clearChips() }
+        assertCleared { it.resetComposition() }
+        assertCleared { it.resetField(EditorFlags()) }
+        assertCleared { it.boundaryCommit(" ") }
+        assertCleared { it.applyChip(SuggestionChip("Xkoprx", SuggestionKind.PREFIX)) }
+        assertCleared { it.onEnter() }
+        assertCleared { it.suggestionsEnabled = false }
+        assertCleared { it.clearUnknownWord() }
+    }
+
+    @Test
+    fun onResultNeverMarksWithSuggestionsOffStaleTokenAndKeepsCurrentStateOnStale() {
+        // Suggestions disabled before the result arrives: no mark.
+        val off = WordSession()
+        off.resetField(EditorFlags())
+        typeWord(off, "Xkopr")
+        val (offToken, offRequest) = off.requestFor(TextContext("Xkopr", "", ""))
+        off.suggestionsEnabled = false
+        off.onResult(offToken, offRequest, EngineResult())
+        assertNull(off.unknownWord)
+
+        // Suggestions disabled before requesting: None request, no mark even for a ForWord payload.
+        val disabled = WordSession()
+        disabled.resetField(EditorFlags())
+        typeWord(disabled, "Xkopr")
+        disabled.suggestionsEnabled = false
+        val (disabledToken, disabledRequest) = disabled.requestFor(TextContext("Xkopr", "", ""))
+        assertEquals(SuggestionRequest.None, disabledRequest)
+        disabled.onResult(
+            disabledToken,
+            SuggestionRequest.ForWord("Xkopr", true),
+            EngineResult(),
+        )
+        assertNull(disabled.unknownWord)
+
+        // A stale token cannot create a mark with old data.
+        val stale = WordSession()
+        stale.resetField(EditorFlags())
+        typeWord(stale, "Xkopr")
+        val (oldToken, oldRequest) = stale.requestFor(TextContext("Xkopr", "", ""))
+        val (newToken, newRequest) = stale.requestFor(TextContext("Xkopr", "", ""))
+        stale.onResult(oldToken, oldRequest, EngineResult())
+        assertNull(stale.unknownWord)
+
+        // A stale token cannot overwrite the current mark either.
+        stale.onResult(
+            newToken,
+            newRequest,
+            EngineResult(corrections = listOf(correction("actual"))),
+        )
+        val marked = stale.unknownWord
+        assertNotNull(marked)
+        stale.onResult(
+            oldToken,
+            oldRequest,
+            EngineResult(corrections = listOf(correction("viejo"))),
+        )
+        assertEquals(marked, stale.unknownWord)
+        assertTrue(stale.unknownWord!!.menu.none { it.text == "viejo" })
     }
 }

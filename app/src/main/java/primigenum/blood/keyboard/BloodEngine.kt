@@ -323,14 +323,14 @@ class BloodEngine(
         val gen = generation.incrementAndGet()
         if (closed || request == SuggestionRequest.None || status == Status.IDLE || status == Status.UNAVAILABLE) {
             postToMain {
-                if (generation.get() == gen) callback(request, EngineResult())
+                if (generation.get() == gen) callback(request, EngineResult(complete = false))
             }
             return
         }
         val startedAt = clockNanos()
         submit {
             if (generation.get() != gen) return@submit
-            val result = if (status == Status.READY) runRequest(request) else EngineResult()
+            val result = if (status == Status.READY) runRequest(request) else EngineResult(complete = false)
             val elapsed = clockNanos() - startedAt
             if (generation.get() != gen || elapsed > MAX_RESULT_AGE_NANOS) return@submit
             postToMain {
@@ -558,15 +558,15 @@ class BloodEngine(
 
     private fun runRequest(request: SuggestionRequest): EngineResult {
         val activeHandle = handle
-        if (activeHandle == 0L) return EngineResult()
+        if (activeHandle == 0L) return EngineResult(complete = false)
         return try {
             when (request) {
-                SuggestionRequest.None -> EngineResult()
+                SuggestionRequest.None -> EngineResult(complete = false)
                 is SuggestionRequest.ForWord -> runWordRequest(activeHandle, request)
                 is SuggestionRequest.ForNextWord -> runNextWordRequest(activeHandle, request)
             }
         } catch (t: Throwable) {
-            EngineResult()
+            EngineResult(complete = false)
         }
     }
 
@@ -582,9 +582,12 @@ class BloodEngine(
                 maxEdits,
                 request.wantCorrections,
             )
+            var complete = true
             val known = try {
                 backend.isKnown(activeHandle, request.word)
             } catch (t: Throwable) {
+                // An isKnown failure must not look like a valid "unknown" word.
+                complete = false
                 false
             }
             EngineResult(
@@ -592,6 +595,7 @@ class BloodEngine(
                 splits = items.filter { it.kind == SuggestionKind.SPLIT },
                 prefixes = items.filter { it.kind == SuggestionKind.PREFIX },
                 known = known,
+                complete = complete,
             )
         }
     }
@@ -612,7 +616,8 @@ class BloodEngine(
         }
         cacheMisses.incrementAndGet()
         val result = copyResult(compute())
-        cacheStore(key, result)
+        // Incomplete results (exceptions, isKnown failure) must never be served as cache hits.
+        if (result.complete) cacheStore(key, result)
         return copyResult(result)
     }
 
@@ -636,9 +641,11 @@ class BloodEngine(
         prefixes = ArrayList(result.prefixes),
         nextWords = ArrayList(result.nextWords),
         known = result.known,
+        complete = result.complete,
     )
 
     private fun resultBytes(result: EngineResult): Long {
+        // The complete flag is a constant-size boolean and does not enter the byte budget.
         var total = 0L
         for (item in result.corrections) total += item.text.toByteArray(Charsets.UTF_8).size.toLong()
         for (item in result.splits) total += item.text.toByteArray(Charsets.UTF_8).size.toLong()
