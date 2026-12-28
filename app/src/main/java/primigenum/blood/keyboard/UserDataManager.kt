@@ -142,33 +142,39 @@ object UserDataManager {
         if (!LearningStore.isLearnableWord(word)) return load(filesDir, scope, nowEpochDay, onDiag)
         val op = DIAG_VALUE_LEARNING_DELETE
         return try {
-            val blocked = LearningBlocklistStore.add(
-                LearningBlocklistStore.load(filesDir, scope),
-                word,
-            )
-            val blockedKeys = blocked.toSet()
-            val current = LearningStore.load(filesDir, scope, nowEpochDay, blockedKeys)
-            val updated = LearningStore.removeWord(current, word)
-            if (!LearningBlocklistStore.save(filesDir, scope, blocked)) {
-                emitDiag(onDiag, DiagEvent.USER_DATA_DELETE_FAILED, op, detail = 1)
-                return emptySnapshot()
-            }
-            if (!LearningStore.save(filesDir, scope, updated, nowEpochDay)) {
-                emitDiag(onDiag, DiagEvent.USER_DATA_DELETE_FAILED, op, detail = 2)
-                return emptySnapshot()
-            }
-            if (LearningPromotionStore.fileFor(filesDir, scope)?.isFile == true) {
-                val rows = LearningPromotionStore.load(filesDir, scope, nowEpochDay)
-                val key = LearningPromotionStore.fold(word)
-                val next = rows.filterNot {
-                    it.state == PromotionState.CANDIDATE && LearningPromotionStore.fold(it.word) == key
+            LearningFileGate.withLock {
+                try {
+                    val blocked = LearningBlocklistStore.add(
+                        LearningBlocklistStore.load(filesDir, scope),
+                        word,
+                    )
+                    val blockedKeys = blocked.toSet()
+                    val current = LearningStore.load(filesDir, scope, nowEpochDay, blockedKeys)
+                    val updated = LearningStore.removeWord(current, word)
+                    if (!LearningBlocklistStore.save(filesDir, scope, blocked)) {
+                        emitDiag(onDiag, DiagEvent.USER_DATA_DELETE_FAILED, op, detail = 1)
+                        return@withLock emptySnapshot()
+                    }
+                    if (!LearningStore.save(filesDir, scope, updated, nowEpochDay)) {
+                        emitDiag(onDiag, DiagEvent.USER_DATA_DELETE_FAILED, op, detail = 2)
+                        return@withLock emptySnapshot()
+                    }
+                    if (LearningPromotionStore.fileFor(filesDir, scope)?.isFile == true) {
+                        val rows = LearningPromotionStore.load(filesDir, scope, nowEpochDay)
+                        val key = LearningPromotionStore.fold(word)
+                        val next = rows.filterNot {
+                            it.state == PromotionState.CANDIDATE && LearningPromotionStore.fold(it.word) == key
+                        }
+                        if (next != rows && !LearningPromotionStore.save(filesDir, scope, next, nowEpochDay)) {
+                            emitDiag(onDiag, DiagEvent.USER_DATA_DELETE_FAILED, op, detail = 3)
+                            return@withLock emptySnapshot()
+                        }
+                    }
+                    snapshot(filesDir, scope, nowEpochDay)
+                } finally {
+                    LearningFileGate.markExternalChangeLocked()
                 }
-                if (next != rows && !LearningPromotionStore.save(filesDir, scope, next, nowEpochDay)) {
-                    emitDiag(onDiag, DiagEvent.USER_DATA_DELETE_FAILED, op, detail = 3)
-                    return emptySnapshot()
-                }
             }
-            snapshot(filesDir, scope, nowEpochDay)
         } catch (e: Exception) {
             emitDiag(onDiag, DiagEvent.USER_DATA_DELETE_FAILED, op)
             emptySnapshot()
@@ -186,38 +192,44 @@ object UserDataManager {
     ): UserDataSnapshot {
         val scope = validPackId(packId) ?: return emptySnapshot()
         return try {
-            if (!LearningStore.save(filesDir, scope, emptyList())) {
-                emitDiag(
-                    onDiag,
-                    DiagEvent.USER_DATA_SAVE_FAILED,
-                    DIAG_VALUE_LEARNING_CLEAR,
-                    detail = 1,
-                )
-                return emptySnapshot()
-            }
-            if (!LearningBlocklistStore.save(filesDir, scope, emptyList())) {
-                emitDiag(
-                    onDiag,
-                    DiagEvent.USER_DATA_SAVE_FAILED,
-                    DIAG_VALUE_LEARNING_CLEAR,
-                    detail = 2,
-                )
-                return emptySnapshot()
-            }
-            if (LearningPromotionStore.fileFor(filesDir, scope)?.isFile == true) {
-                val rows = LearningPromotionStore.load(filesDir, scope, nowEpochDay)
-                val next = rows.filter { it.state != PromotionState.CANDIDATE }
-                if (next != rows && !LearningPromotionStore.save(filesDir, scope, next, nowEpochDay)) {
-                    emitDiag(
-                        onDiag,
-                        DiagEvent.USER_DATA_SAVE_FAILED,
-                        DIAG_VALUE_LEARNING_CLEAR,
-                        detail = 3,
-                    )
-                    return emptySnapshot()
+            LearningFileGate.withLock {
+                try {
+                    if (!LearningStore.save(filesDir, scope, emptyList())) {
+                        emitDiag(
+                            onDiag,
+                            DiagEvent.USER_DATA_SAVE_FAILED,
+                            DIAG_VALUE_LEARNING_CLEAR,
+                            detail = 1,
+                        )
+                        return@withLock emptySnapshot()
+                    }
+                    if (!LearningBlocklistStore.save(filesDir, scope, emptyList())) {
+                        emitDiag(
+                            onDiag,
+                            DiagEvent.USER_DATA_SAVE_FAILED,
+                            DIAG_VALUE_LEARNING_CLEAR,
+                            detail = 2,
+                        )
+                        return@withLock emptySnapshot()
+                    }
+                    if (LearningPromotionStore.fileFor(filesDir, scope)?.isFile == true) {
+                        val rows = LearningPromotionStore.load(filesDir, scope, nowEpochDay)
+                        val next = rows.filter { it.state != PromotionState.CANDIDATE }
+                        if (next != rows && !LearningPromotionStore.save(filesDir, scope, next, nowEpochDay)) {
+                            emitDiag(
+                                onDiag,
+                                DiagEvent.USER_DATA_SAVE_FAILED,
+                                DIAG_VALUE_LEARNING_CLEAR,
+                                detail = 3,
+                            )
+                            return@withLock emptySnapshot()
+                        }
+                    }
+                    snapshot(filesDir, scope, nowEpochDay)
+                } finally {
+                    LearningFileGate.markExternalChangeLocked()
                 }
             }
-            snapshot(filesDir, scope, nowEpochDay)
         } catch (e: Exception) {
             emitDiag(onDiag, DiagEvent.USER_DATA_DELETE_FAILED, DIAG_VALUE_LEARNING_CLEAR)
             emptySnapshot()
@@ -240,16 +252,17 @@ object UserDataManager {
     private fun validPackId(packId: String?): String? =
         if (packId != null && PackCatalog.ID_PATTERN.matches(packId)) packId else null
 
-    private fun snapshot(filesDir: File, packId: String, nowEpochDay: Long): UserDataSnapshot {
-        val blocked = LearningBlocklistStore.load(filesDir, packId).toSet()
-        val rows = LearningStore.load(filesDir, packId, nowEpochDay, blocked)
-        return UserDataSnapshot(
-            packId = packId,
-            lexicon = UserLexiconStore.load(filesDir, packId),
-            learningWords = LearningStore.uniqueWords(rows),
-            learningRows = rows.size,
-        )
-    }
+    private fun snapshot(filesDir: File, packId: String, nowEpochDay: Long): UserDataSnapshot =
+        LearningFileGate.withLock {
+            val blocked = LearningBlocklistStore.load(filesDir, packId).toSet()
+            val rows = LearningStore.load(filesDir, packId, nowEpochDay, blocked)
+            UserDataSnapshot(
+                packId = packId,
+                lexicon = UserLexiconStore.load(filesDir, packId),
+                learningWords = LearningStore.uniqueWords(rows),
+                learningRows = rows.size,
+            )
+        }
 
     private fun emptySnapshot(): UserDataSnapshot =
         UserDataSnapshot(packId = null, lexicon = emptyList(), learningWords = emptyList(), learningRows = 0)

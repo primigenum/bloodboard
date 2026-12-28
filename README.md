@@ -14,14 +14,14 @@ la app no tiene permiso `INTERNET` ni codigo de red.
 |---|---|
 | Paquete | `primigenum.blood.keyboard` |
 | Servicio IME | `primigenum.blood.keyboard/.TecladoBloodService` |
-| Version | `0.1.27-blood` (versionCode `28`) |
+| Version | `0.1.29-blood` (versionCode `30`) |
 | ABI de la release | `arm64-v8a` |
 | Android | minSdk 28 (Android 9), targetSdk 35, compileSdk 35 |
 | Permisos | ninguno (sin `INTERNET`) |
-| APK release | `bloodboard-0.1.27-blood.apk`, 1264881 bytes |
-| SHA-256 del APK | `4436f1b51d605513da019cd83af1a974c841e76afd1f25421685d23439a0d1d1` |
-| APK debug | `bloodboard-0.1.27-blood-debug.apk`, 4572680 bytes, SHA-256 `3f59e68df925fc56d727afdf3d3fa316cc9babda733fe06af164e459c20de33c` |
-| `mapping.txt` release | 2273720 bytes, SHA-256 `d82caa1a7daa6d366b7f2adb8c15866ae2fd4b4a35988827048227480c10e7ea` |
+| APK release | `bloodboard-0.1.29-blood.apk`, 1314545 bytes |
+| SHA-256 del APK | `3a32f420ec34491d22bb83f2baf646b22f18ec46133ead92cdc066ee54c20de6` |
+| APK debug | `bloodboard-0.1.29-blood-debug.apk`, 4704260 bytes, SHA-256 `8af399dab0b5430549cf380001f9c418b2ec3b3e661a4d3380ab166633cbdff5` |
+| `mapping.txt` release | 2782610 bytes, SHA-256 `a6743a5a938e5e9c5e620110b7bbaade49ee3633260558fadbea1d820e110aa9` |
 | Pack ES del catalogo | `0.2.3` (`es-0.2.3.zip`, 727687 bytes) |
 | Licencia | MIT-0 (ver `LICENSE` y `NOTICE`) |
 
@@ -31,7 +31,7 @@ La distribucion son releases de GitHub en `primigenum/bloodboard`. Hacen falta
 varias porque las URLs de los packs llevan la version del pack y estan fijadas
 dentro del catalogo embebido en el APK:
 
-- `v0.1.0`: APK release `0.1.27-blood`, packs EN/RU 0.1.0, `catalog.json` y `SHA256SUMS` (pendiente de publicar).
+- `v0.1.0`: APK release `0.1.29-blood`, packs EN/RU 0.1.0, `catalog.json` y `SHA256SUMS` (pendiente de publicar).
 - `v0.2.1`: historico, pack ES 0.2.1, `catalog.json` y `SHA256SUMS`.
 - `v0.2.2`: historico, pack ES 0.2.2, `catalog.json` y `SHA256SUMS`.
 - `v0.2.3`: pack ES 0.2.3, `catalog.json` y `SHA256SUMS` (pendiente de publicar).
@@ -47,7 +47,7 @@ Paginas de release:
 
 | Fichero | Bytes | SHA-256 | URL |
 |---|---|---|---|
-| `bloodboard-0.1.27-blood.apk` | 1264881 | `4436f1b51d605513da019cd83af1a974c841e76afd1f25421685d23439a0d1d1` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.27-blood.apk` |
+| `bloodboard-0.1.29-blood.apk` | 1314545 | `3a32f420ec34491d22bb83f2baf646b22f18ec46133ead92cdc066ee54c20de6` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.29-blood.apk` |
 | `en-0.1.0.zip` | 273436 | `725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip` |
 | `ru-0.1.0.zip` | 307024 | `ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip` |
 | `catalog.json` | 1848 | `240d2af26446bea2c6a4c8608388c931d8e31571d9855a42a3c8f8f2c97c1d28` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/catalog.json` |
@@ -76,8 +76,8 @@ descarga nada: los zips se bajan con el navegador o con `gh`/`curl` y se importa
 desde Ajustes. Los assets de `v0.1.0` y de `v0.2.3` estan pendientes de
 publicacion; hasta entonces sus URLs devuelven 404 y los ficheros se entregan en
 local (`teclado_blood_core/build/packs/es-0.2.3.zip`,
-`teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.1.27-blood.apk` y
-`teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.1.27-blood-debug.apk`). Las
+`teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.1.29-blood.apk` y
+`teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.1.29-blood-debug.apk`). Las
 filas de `v0.2.1`/`v0.2.2` son historicas y se conservan como referencia.
 
 ### Verificar integridad
@@ -98,7 +98,7 @@ Salida esperada: todas las lineas indican coincidencia (en locale ingles
 `OK`; en espanol `La suma coincide`):
 
 ```text
-bloodboard-0.1.27-blood.apk: OK
+bloodboard-0.1.29-blood.apk: OK
 catalog.json: OK
 en-0.1.0.zip: OK
 ru-0.1.0.zip: OK
@@ -109,8 +109,8 @@ es-0.2.3.zip: OK
 Alternativa con `curl` para un fichero concreto:
 
 ```sh
-curl -fL -O https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.27-blood.apk
-sha256sum bloodboard-0.1.27-blood.apk
+curl -fL -O https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.29-blood.apk
+sha256sum bloodboard-0.1.29-blood.apk
 ```
 
 El SHA-256 debe ser exactamente el de la tabla. Si no coincide, borra el fichero y
@@ -122,7 +122,7 @@ Requisito: Android 9 o superior en un dispositivo `arm64-v8a` y `adb` con el
 dispositivo autorizado (`adb devices` debe mostrar `<serial> device`).
 
 ```sh
-adb install -r bloodboard-0.1.27-blood.apk
+adb install -r bloodboard-0.1.29-blood.apk
 # Success
 adb shell ime enable primigenum.blood.keyboard/.TecladoBloodService
 adb shell ime set primigenum.blood.keyboard/.TecladoBloodService
@@ -146,7 +146,7 @@ en un dispositivo limpio.
 
 ## Instalacion manual (personas)
 
-1. Descarga `bloodboard-0.1.27-blood.apk` desde la pagina del release `v0.1.0`
+1. Descarga `bloodboard-0.1.29-blood.apk` desde la pagina del release `v0.1.0`
    (`https://github.com/primigenum/bloodboard/releases/tag/v0.1.0`) en el navegador
    del movil.
 2. Toca el `.apk` descargado. Si Android pide permiso para instalar apps
@@ -213,23 +213,37 @@ en un dispositivo limpio.
 - **Chip de prefijo y composicion**: si escribes `deber`, borras una letra y la
   vuelves a teclear, la palabra sigue siendo contexto de las sugerencias: al
   teclear al final de una palabra confirmada la app readopta la palabra completa
-  (no solo la letra nueva) para que el motor proponga `deberías` como prefijo. Al
-  tocar un chip `PREFIX` sin composicion activa la app reemplaza la palabra
-  anterior por el chip (por ejemplo `deber` + `deberías` deja `deberías `) en vez
-  de insertarlo detras; solo reemplaza si el chip extiende la palabra (sin
-  distinguir mayusculas), la palabra tiene 32 escalares o menos y el texto previo
-  coincide, y no hace nada si hay seleccion o el cursor esta a mitad de palabra.
-  Antes de aplicar el chip se comprueba que el texto real antes del cursor
-  (`textBeforeCursor(composition.length)`) coincide con la composicion local: si
-  coincide, aunque el host haya perdido la region de composicion, el chip sigue
-  por la rama de insercion con commit determinista (borra la composicion con
-  `deleteSurroundingText` y luego escribe con `commitText`, con respaldo al
-  `commitText` actual si el borrado falla), de modo que no duplica la palabra;
-  solo si el texto real ya no coincide se limpia la composicion local y el chip
-  se decide como sobre palabra confirmada. Si el campo rechaza la escritura
+  (no solo la letra nueva) para que el motor proponga `deberías` como prefijo; si
+  el campo acepta la region pero ignora la readopcion y duplica la letra nueva, la
+  retira y vuelve al modo de solo la letra. Al tocar un chip `PREFIX` sin
+  composicion activa la app reemplaza la palabra anterior por el chip (por ejemplo
+  `deber` + `deberías` deja `deberías `) en vez de insertarlo detras; solo
+  reemplaza si el chip extiende la palabra (sin distinguir mayusculas), la palabra
+  tiene 32 escalares o menos y el texto previo coincide, y no hace nada si hay
+  seleccion o el cursor esta a mitad de palabra. Antes de aplicar el chip se
+  comprueba que el texto real antes del cursor (`textBeforeCursor(composition.length)`)
+  coincide con la composicion local: si coincide, aunque el host haya perdido la
+  region de composicion, el chip sigue por la rama de insercion, de modo que no
+  duplica la palabra; solo si el texto real ya no coincide se limpia la
+  composicion local y el chip se decide como sobre palabra confirmada. La
+  escritura del chip es verificada (pensada para campos como WhatsApp que ignoran
+  o ensanchan la region de composicion): primero cierra la composicion del host
+  (`finishComposingText`; si falla o no se puede leer el texto, no escribe y
+  bloquea escrituras hasta un callback autoritativo o hasta que una escritura
+  posterior acote la región con `setComposingRegion` aceptado), borra solo si el
+  texto real termina en la palabra/composicion, comprueba cuanto borro el host y
+  restaura lo perdido si borro de menos o de mas; al escribir comprueba que el
+  texto antes del cursor es el prefijo esperado mas el chip y, si el host conservo
+  una region mas ancha y sustituyo texto previo, retira lo insertado y restaura la
+  ventana capturada antes de abortar. Ejemplo en WhatsApp: al escribir `Por cuerto`,
+  tocar el chip `cierto` deja `Por cierto ` sin duplicar texto ni dejar restos de
+  la composición. Si el campo rechaza la escritura
   final, se restaura la palabra anterior o la composicion borrada para no perder
   texto; al borrar con
-  composicion un rechazo de `setComposingText` no avanza el estado local. Si el
+  composicion un rechazo de `setComposingText` no avanza el estado local. Los
+  callbacks atrasados u offsets obsoletos del host no descartan una composicion
+  valida: se conserva mientras `textBeforeCursor` siga coincidiendo con la
+  composicion y la seleccion real este colapsada al final o dentro de ella. Si el
   campo se reinicia con `restarting` y la misma conexion, la composicion no se
   descarta.
 - **Splits y errata unica**: ademas de los splits exactos (`holamundo` ->
@@ -279,12 +293,20 @@ en un dispositivo limpio.
   la altura del teclado ni la geometría de las teclas. Limitación Android: el
   subrayado rojo ondulado garantizado solo se dibuja en la franja del teclado (no
   sobre palabras ya confirmadas). Mientras la palabra en composición es desconocida
-  y permitida, la app intenta además un subrayado estándar del host (recto y sin
-  color, con `UnderlineSpan`) en el texto de la otra app, con el mismo gating
-  (nunca en contraseña, campos restringidos, `noSuggestions`,
-  `noPersonalizedLearning` o sugerencias desactivadas); el host puede ignorarlo o
-  dibujar su propio subrayado. Las trazas `bloodboard-traces-v1` no cambian el
-  formato (aplicar una fila del menú emite `CHIP`/`ADD_WORD` sin `slot`).
+  y permitida, la app intenta además un subrayado rojo en el texto de la otra app:
+  en lugar del texto plano de la composición envía un texto con `UnderlineSpan`
+  estándar y `ForegroundColorSpan` con el color de peligro del tema activo
+  (`#FF4057` en Blood), con el mismo gating (nunca en contraseña, campos
+  restringidos, `noSuggestions`, `noPersonalizedLearning` o sugerencias
+  desactivadas) y solo si la región del host coincide con la composición en curso
+  (cursor al final y texto antes del cursor igual), para no reescribir una región
+  más ancha o desplazada; al desaparecer la marca con composición viva se vuelve
+  al texto plano, y si crear los spans falla se usa texto plano. Desde un IME no
+  hay API para pintar ondulado rojo en el texto de otra app: el host puede ignorar
+  los spans y el rojo del subrayado en el host es best-effort; el ondulado
+  garantizado es el de la franja. Las trazas `bloodboard-traces-v2`: aplicar una
+  fila del menú emite `CHIP`/`ADD_WORD` sin `slot` y el hueco de palabra
+  desconocida cuenta como `null`.
 - **Aprendizaje local**: con **Sugerencias** y el interruptor **Aprender de cómo
   escribes** activos (activado por defecto), la app aprende de la escritura
   (pares y trigramas de palabras confirmadas, delta 1) y refuerza las predicciones
@@ -320,7 +342,12 @@ en un dispositivo limpio.
   nunca cuentan tocar chips, `+ Añadir`, borrar ni seleccionar). Solo cuentan
   palabras de letras Unicode de 2 a 32 escalares con el interruptor **Aprender de
   cómo escribes** activo; en campos de contraseña o restringidos no se cuenta, y
-  desactivar el interruptor pausa las confirmaciones sin borrar datos. Se guarda en
+  desactivar el interruptor pausa las confirmaciones sin borrar datos. La
+  confirmación no bloquea el tecleo: al pulsar frontera o Enter se encola la
+  palabra y un hilo de fondo único (`promotion-worker`, FIFO) consulta el pack y
+  guarda la promoción; el hilo de la interfaz nunca espera al motor ni al disco,
+  las confirmaciones encoladas no se pierden al cerrar el servicio y un fallo solo
+  queda en el diagnóstico. Se guarda en
   `learning_promotions.tsv` (`blood-promotion-v1`, filas
   `word/count/lastSeenEpochDay/state`: `c` candidata, `a` auto-promocionada, `r`
   rechazada al borrarla a mano), con máximo 4000 filas, contador <= 1 000 000,
@@ -384,14 +411,23 @@ en un dispositivo limpio.
   teclado; desactivarlo detiene la grabación sin confirmación. **Exportar trazas**
   pide el mismo aviso (cualquiera podrá leer lo escrito) y, si no hay eventos, avisa
   sin crear fichero; si hay, abre SAF (`bloodboard-trazas.jsonl`, JSONL
-  `bloodboard-traces-v1`). **Borrar** pide confirmación y borra el diagnóstico y las
+  `bloodboard-traces-v2`). **Borrar** pide confirmación y borra el diagnóstico y las
   trazas guardados en el móvil (también la memoria del teclado) sin tocar
   diccionarios, aprendizaje ni ajustes. Los datos viven solo en
   `filesDir/teclado_blood/diag/events.tsv` (diagnóstico: códigos `DiagEvent` e
   enteros, máximo 500 eventos / 64 KiB) y
   `filesDir/teclado_blood/traces/traces.jsonl` (trazas opt-in: máximo 10 000
-  eventos / 4 MiB, campos de texto truncados; `START`, `LETTER`, `BOUNDARY`,
-  `BACKSPACE`, `CHIP`, `ADD_WORD`, `COMMIT`, `SELECTION`, `STOP`).
+  eventos / 4 MiB, campos de texto truncados). El formato v2 mantiene `START`,
+  `LETTER`, `BOUNDARY`, `BACKSPACE`, `CHIP`, `ADD_WORD`, `COMMIT`, `SELECTION` y
+  `STOP` (con `reason` `field_end` al cerrar campo o `disabled` al desactivar las
+  trazas) y añade `RESULT` (fin de petición al motor con `request`, `request_id`,
+  `latency_ms`, `outcome` `ok`/`stale`/`error`/`cancelled`, palabra, composición y
+  chips mostrados) y `HOST` (resultado de operaciones al host: `chip_apply`,
+  `sync_composition` o `reset_composition`, con `ok`, fallo e importe). `RESULT`,
+  `HOST` y `STOP` no releen el campo ni guardan texto nuevo. Un fichero
+  `bloodboard-traces-v1` se sigue leyendo y se reescribe como v2 en el siguiente
+  volcado; el volcado es diferido (750 ms) y en segundo plano, con escritura
+  atómica e incremental.
 - **Toque y simbolos**: cada tecla captura tambien el hueco hasta la mediatriz con
   la vecina (sin zonas muertas) y las teclas de borrar y de cambio de simbolos
   conservan su ancho al pasar a simbolos. El teclado de simbolos tiene 2 paginas:
@@ -419,26 +455,35 @@ en un dispositivo limpio.
   datos antiguos sin la clave o con valores desconocidos usan `€`.
 - **Tecla de idioma**: muestra u oculta la tecla ES/EN/RU de la fila inferior.
 - **APARIENCIA**: tras **TECLADO**, esta tarjeta reúne **Tema** (Blood oscuro o
-  Clásico), **Personalización de «<Tema>»** y **Forma de teclas** (Gota, Cuadrado
-  o Redondo, compartida por ambos temas); TECLADO ya no muestra Tema ni Forma. La
-  fila **Color del borde** de la personalización muestra una muestra y el hex
-  guardado del tema activo, o «Por defecto» si no tiene override; el botón
-  **Elegir color** abre el diálogo **Color del borde**: preview en vivo, rueda de
+  Clásico), **Personalización de «<Tema>»** con dos filas (**Color de acento** y
+  **Color de la letra**) y **Forma de teclas** (Gota, Cuadrado o Redondo,
+  compartida por ambos temas); TECLADO ya no muestra Tema ni Forma. Cada fila
+  muestra una muestra, el hex guardado del tema activo o «Por defecto» si no hay
+  override, el botón **Elegir color** y, si hay color guardado, **Restablecer** en
+  línea. **Elegir color** abre el diálogo **Color de acento** o **Color de la
+  letra** según la fila: preview en vivo (con ambos colores guardados), rueda de
   color, deslizador **Brillo** (0-100), muestra con el hex, **Restablecer** (borra
-  solo el color del tema activo y vuelve a su borde por defecto) y **Hecho**.
-  Cada tema recuerda su propio color al alternar Tema (`border_color_blood` y
-  `border_color_classic` en `bloodboard_settings`, `#RRGGBB` en mayúsculas; sin
-  clave o inválido se usa el color del tema). El cambio se guarda al soltar la
-  rueda o el brillo, al Restablecer y al cerrar; abrir y cerrar el diálogo con
-  BACK o tocando fuera sin cambiar nada no crea claves. Los botones Restablecer y
-  Hecho quedan siempre visibles, también en pantallas cortas u horizontales, con
-  el cuerpo desplazable. El override cambia los bordes de teclas (letras,
-  funcionales, capas, Enter, Shift), las pulsadas y el borde de los popups; en
-  Blood los bordes derivados se aclaran un 15% hacia blanco y el revelado va del
-  color elegido al aclarado; en Clásico solo se aclara la pulsada; sin override
-  la paleta base no cambia (Clásico conserva pressed/popup rojos). No cambian
-  rellenos, textos, la tecla de moneda dorada ni la línea de la franja de
-  sugerencias; el teclado aplica el nuevo borde en vivo.
+  solo el color del tema y la fila activos y vuelve al valor por defecto; en el
+  diálogo de letra se rotula **Restablecer letra**) y **Hecho**. Cada tema
+  recuerda sus dos colores al alternar Tema (`border_color_blood`/`border_color_classic`
+  para el acento y `text_color_blood`/`text_color_classic` para la letra en
+  `bloodboard_settings`, `#RRGGBB` en mayúsculas; sin clave o inválido se usa el
+  valor del tema). El cambio se guarda al soltar la rueda o el brillo, al
+  Restablecer y al cerrar; abrir y cerrar el diálogo con BACK o tocando fuera sin
+  cambiar nada no crea claves. Los botones Restablecer y Hecho quedan siempre
+  visibles, también en pantallas cortas u horizontales, con el cuerpo desplazable.
+  El **color de acento** cambia los bordes de teclas (letras, funcionales, capas,
+  Enter, Shift), las pulsadas y el borde de los popups, y también los rellenos de
+  las teclas funcionales, capas, Enter, Shift (una vez/pulsada), chip pulsado, fila
+  seleccionada de menú/popup y el texto de corrección de la franja; en Blood los
+  bordes derivados se aclaran un 15% hacia blanco y el revelado va del color elegido
+  al aclarado; en Clásico solo se aclara la pulsada. Si hay acento pero no color de
+  letra, los textos sobre rellenos tintados eligen blanco o negro por mayor
+  contraste; el **color de la letra** sobrescribe todos los textos de las teclas y
+  manda sobre ese contraste automático. Sin overrides la paleta base no cambia
+  (Clásico conserva pressed/popup rojos). No cambian los fondos de las teclas de
+  letras, la tecla de moneda dorada, la línea de la franja de sugerencias ni los
+  textos de popups/menú; el teclado aplica los cambios en vivo.
 - **DICCIONARIOS**: lista los packs del catalogo, muestra `Instalado`, `No
   instalado` o `Actualizable`, permite activar, importar con el selector SAF,
   borrar el pack instalado y abrir la pagina del pack en el navegador.
@@ -450,11 +495,11 @@ en un dispositivo limpio.
 - **Ajustes**: se abre solo desde el popup de **Intro** (mantener pulsado); la
   franja de sugerencias no tiene boton de engranaje y los chips usan todo el ancho.
 
-### Prueba en movil (0.1.27-blood)
+### Prueba en movil (0.1.29-blood)
 
 Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+):
 
-1. Instala `bloodboard-0.1.27-blood.apk` (con ADB o manualmente) y activa
+1. Instala `bloodboard-0.1.29-blood.apk` (con ADB o manualmente) y activa
    BloodBoard como teclado. En Ajustes -> pack ES debe aparecer `Instalado 0.2.3`.
 2. Escribe `hol` en un campo de texto y comprueba que la franja muestra `hola` en
    el hueco central; escribe `hola q` y `hola que t` para ver los prefijos de la
@@ -603,34 +648,43 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
     (si el campo cambia, la composicion se reinicia y no se mezcla con la
     anterior).
 38. Abre Ajustes y baja a **APARIENCIA**: comprueba Tema (Blood activo /
-    Clásico), «Personalización de «Blood»» con Color del borde «Por defecto»
-    (muestra roja) y botón Elegir color, y Forma de teclas
-    (Gota/Cuadrado/Redondo). TECLADO no muestra Tema ni Forma; Moneda
-    predeterminada sigue en TECLADO tras Tecla de idioma.
-39. Toca **Elegir color**: se abre el diálogo Color del borde con preview en
-    vivo, rueda de color, Brillo, muestra y hex, y los botones Restablecer y
-    Hecho visibles sin hacer scroll (prueba también con el teclado visible o en
-    horizontal). Cambia el color con la rueda y/o Brillo: la preview y el hex
-    deben cambiar en vivo y guardarse al soltar; toca Hecho y comprueba que la
-    fila muestra el hex y la muestra nueva, y que el teclado Blood usa ese color
-    de borde en letras, funcionales, Enter, Shift y popups sin cambiar rellenos,
-    textos, la tecla de moneda dorada ni la línea de la franja.
-40. Cambia a Tema **Clásico**: la fila de personalización pasa a «Clásico» con
-    Color del borde «Por defecto» (el color de Blood se conserva). Abre su
-    diálogo, elige otro color y toca Hecho: el teclado Clásico aplica ese borde
-    (pulsada aclarada; sin override la paleta base no cambia).
-41. En el diálogo de Clásico toca **Restablecer**: la fila vuelve a «Por
-    defecto», desaparece `border_color_classic` de
+    Clásico), «Personalización de «Blood»» con dos filas **Color de acento**
+    (muestra roja, «Por defecto», botón Elegir color) y **Color de la letra**
+    («Por defecto», botón Elegir color), y Forma de teclas
+    (Gota/Cuadrado/Redondo). Sin overrides no aparece «Restablecer» en línea.
+    TECLADO no muestra Tema ni Forma; Moneda predeterminada sigue en TECLADO
+    tras Tecla de idioma.
+39. Toca **Elegir color** en Color de acento: se abre el diálogo Color de
+    acento con preview en vivo, rueda, Brillo, muestra y hex, y los botones
+    Restablecer y Hecho visibles sin hacer scroll (prueba también con el teclado
+    visible o en horizontal). Cambia con la rueda y/o Brillo: la preview y el hex
+    cambian en vivo y se guardan al soltar; toca Hecho y comprueba que la fila
+    muestra el hex, la muestra y el botón Restablecer en línea, y que el teclado
+    Blood usa ese acento en bordes (letras, funcionales, Enter, Shift, popups) y
+    en rellenos de teclas funcionales, capas, Enter, Shift, chip pulsado y fila
+    seleccionada del menú; la tecla de moneda dorada y la línea de la franja no
+    cambian.
+40. Toca **Elegir color** en Color de la letra y prueba el diálogo Color de la
+    letra (preview con los dos colores, **Restablecer letra**, Hecho): elige un
+    color y ciérralo; los textos de las teclas cambian en vivo, incluidos los que
+    antes elegían blanco o negro por contraste automático, mientras los textos de
+    popups/menú y la franja conservan su estilo. Restablece la letra (fila o
+    diálogo) y comprueba que vuelven los textos del tema o el contraste automático
+    del acento; vuelve a elegir un color de letra distinto y ciérralo para
+    comprobar su persistencia en el paso 42.
+41. Cambia a Tema **Clásico**: las filas pasan a «Clásico» con «Por defecto»
+    (los colores de Blood se conservan). Elige un acento distinto y restáuralo con
+    Restablecer: desaparece `border_color_classic` de
     `shared_prefs/bloodboard_settings.xml` y se conserva `border_color_blood`;
-    toca Hecho y comprueba el teclado Clásico con su borde por defecto.
-42. Vuelve a Tema **Blood**: la fila sigue mostrando el hex guardado
-    (persistencia por tema) y el teclado lo aplica; abre su diálogo y toca
-    **Restablecer**: se borra `border_color_blood`, la fila vuelve a «Por
-    defecto» y el teclado Blood recupera su borde rojo por defecto.
-43. Abre el diálogo y ciérralo con BACK (o tocando fuera) sin tocar rueda ni
-    Brillo: no se crean claves `border_color_*` ni cambia la apariencia.
-    Comprueba que cada tema recuerda su color al alternar Tema y que ningún
-    cambio de borde altera la tecla de moneda ni la franja.
+    toca Hecho y comprueba el teclado Clásico con su paleta.
+42. Vuelve a Tema **Blood**: las filas siguen mostrando los hex guardados
+    (persistencia por tema) y el teclado los aplica; restablece ambos y comprueba
+    que se borran `border_color_blood`/`text_color_blood` y vuelve la paleta base
+    (sin override Clásico conserva pressed/popup rojos).
+43. Abre un diálogo y ciérralo con BACK (o tocando fuera) sin tocar rueda ni
+    Brillo: no se crean claves `border_color_*` ni `text_color_*` ni cambia la
+    apariencia. Comprueba que cada tema recuerda sus dos colores al alternar Tema
+    y que ningún cambio altera la tecla de moneda ni la franja.
 44. Abre Ajustes y comprueba que tras **APRENDIZAJE LOCAL** y antes de **CREDITOS**
     aparece la tarjeta **DIAGNÓSTICO** con su introducción, el resumen
     `Diagnóstico: N eventos / B` y `Trazas: desactivadas · N eventos / B`, el botón
@@ -649,17 +703,37 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
     campo de contraseña y escribe, vuelve a un campo normal y escribe algo más.
 47. Pulsa **Exportar trazas**, acepta el aviso y guarda
     `bloodboard-trazas.jsonl`: debe ser JSONL con primera línea `format`
-    `bloodboard-traces-v1` y eventos con `START`, `LETTER`, `CHIP`, `COMMIT`, etc.;
-    el texto del campo normal aparece en las trazas, pero nada escrito en el campo
-    de contraseña debe aparecer (en campos de contraseña o con
-    `IME_FLAG_NO_PERSONALIZED_LEARNING` no se graba ni se emite `START`/`STOP`).
-    Desactiva el interruptor y comprueba que la grabación se detiene sin
-    confirmación.
+    `bloodboard-traces-v2` y eventos con `START`, `LETTER`, `CHIP`, `COMMIT`,
+    `RESULT` (latencia y resultado de cada petición, con chips mostrados) y `HOST`
+    (resultado de aplicar chips o sincronizar composición); al salir del campo debe
+    aparecer `STOP` con `reason` `field_end` y al desactivar el interruptor `STOP`
+    con `reason` `disabled`; el texto del campo normal aparece en las trazas, pero
+    nada escrito en el campo de contraseña debe aparecer (en campos de contraseña
+    o con `IME_FLAG_NO_PERSONALIZED_LEARNING` no se graba ni se emite
+    `START`/`STOP`). Si ya existía un `traces.jsonl` v1, se carga y se reescribe
+    como v2 en el siguiente volcado. Desactiva el interruptor y comprueba que la
+    grabación se detiene sin confirmación.
 48. Pulsa **Borrar**, cancela y comprueba que los resúmenes no cambian; repite
     aceptando: deben quedar a cero `events.tsv`/`traces.jsonl` sin tocar
     diccionarios, aprendizaje ni ajustes, y tras teclear de nuevo los resúmenes
     vuelven a crecer sin recuperar los datos borrados. Desinstala la app y
     comprueba que también desaparecen `diag/events.tsv` y `traces/traces.jsonl`.
+49. Chip en WhatsApp: en una conversación escribe `Por cuerto` (con el pack ES
+    activo y `cuerto` desconocida) y toca el chip de corrección `cierto`: el campo
+    debe quedar `Por cierto `, sin palabra duplicada ni restos de composición; repite
+    en otros campos (notas, navegador) y comprueba que el chip `PREFIX` sigue
+    reemplazando la palabra sin duplicarla.
+50. Tecleo rapido: escribe varias frases seguidas rapido en un campo normal
+    (incluido cambiar de app y volver): no debe haber bloqueos visibles, ni letras
+    perdidas o duplicadas, ni retrocesos del cursor; las sugerencias pueden llegar
+    con retraso pero el texto tecleado se conserva.
+51. Subrayado rojo en el host: escribe una palabra desconocida en un campo normal
+    (por ejemplo `xqwerty` con el pack ES): en la franja debe verse el subrayado
+    rojo ondulado y, en apps que respetan spans, el texto de la composición se ve
+    subrayado y en rojo; al corregir la palabra o confirmarla desaparece la marca.
+    En campos de contraseña o con `noSuggestions` no debe aparecer ninguno de los
+    dos. Comprueba también que mover el cursor o cambiar de app no deja una
+    composición residual ni corrompe texto.
 
 ## Privacidad
 
@@ -678,9 +752,11 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   en Ajustes -> **DIAGNÓSTICO**, clave `diag_traces_enabled`). Al activarlas se pide
   confirmación y se guardan solo en el móvil, en texto plano sin cifrar, lo que
   escribes (texto antes/después del cursor, palabra y composición en curso) junto con
-  el estado de sugerencias y las predicciones mostradas, en
-  `filesDir/teclado_blood/traces/traces.jsonl` (`bloodboard-traces-v1`, máximo
-  10 000 eventos / 4 MiB, truncado de campos). En campos de contraseña o con
+  el estado de sugerencias, las predicciones mostradas y el resultado/latencia de las
+  peticiones al motor y de las operaciones sobre el campo, en
+  `filesDir/teclado_blood/traces/traces.jsonl` (`bloodboard-traces-v2`, máximo
+  10 000 eventos / 4 MiB, truncado de campos; un fichero v1 se lee y se reescribe
+  como v2). En campos de contraseña o con
   `IME_FLAG_NO_PERSONALIZED_LEARNING` la grabación se suprime por completo (sin
   eventos ni flush mientras el campo siga enfocado). Las trazas se exportan solo a
   mano por el selector SAF (`bloodboard-trazas.jsonl`, con aviso de texto plano),
@@ -750,7 +826,29 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   un chip de prefijo sobre una palabra confirmada la reemplaza (no la duplica) y
   la readopcion de la palabra completa evita perder el contexto tras un callback
   atrasado del campo. Si ves `deberdeberías`, comprueba que la version instalada
-  es `0.1.27-blood` (`versionCode 28`).
+  es `0.1.29-blood` (`versionCode 30`).
+- **Chip que duplicaba texto o dejaba restos de composición en WhatsApp**: corregido
+  en `0.1.28-blood`; el chip cierra la composición del host, comprueba cuánto borra
+  y que el texto escrito coincide con lo esperado, restaura lo perdido si el campo
+  borra de menos o de más y retira lo insertado si el host conservó una región más
+  ancha. Si ves `Por cuertocierto` o restos al tocar un chip, comprueba que la
+  versión instalada es `0.1.29-blood` (`versionCode 30`).
+- **Tecleo con bloqueos o letras perdidas**: corregido en `0.1.28-blood`; la
+  promoción al diccionario se hace en segundo plano (el hilo del teclado no espera
+  al motor ni al disco) y los callbacks atrasados u offsets obsoletos del campo ya
+  no descartan la composición válida. Si notas pausas o letras perdidas, comprueba
+  que la versión instalada es `0.1.29-blood` (`versionCode 30`).
+- **Tecleo con pausas con trazas activas o al borrar**: mejorado en `0.1.29-blood`;
+  las lecturas del campo se reutilizan por accion (sin lecturas extra con trazas),
+  la selección se pide acotada (sin ventanas de 1 M), el ack de selección propio es
+  fast path y el aprendizaje/diagnóstico/trazas escriben en segundo plano sin
+  bloquear el hilo del teclado. Si notas pausas al escribir, comprueba que la
+  versión instalada es `0.1.29-blood` (`versionCode 30`).
+- **Subrayado rojo en el texto de otra app**: solo está garantizado en la franja
+  del teclado (ondulado rojo). En el texto del host la app envía `UnderlineSpan` y
+  `ForegroundColorSpan` con el color de peligro del tema, pero Android no da a un
+  IME una API para pintar ondulado en otra app: algunos hosts ignoran los spans o
+  dibujan su propio subrayado; no es un fallo de BloodBoard.
 - **Emulador x86_64**: la prediccion real solo funciona en `arm64-v8a`; la APK
   release es `arm64-v8a` y el emulador x86_64 usa un stub sin prediccion. Para
   desarrollo usa la APK debug.
@@ -763,8 +861,10 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   en un dispositivo ajeno.
 - **Limites conocidos**: no hay idiomas CJK (sin espacios) ni RTL; la latencia solo
   se ha medido en host x86_64, no en un dispositivo arm64 real; el teclado no
-  predice en el emulador x86_64 (stub). El split tolerante a 1 errata solo actua
-  sobre palabras desconocidas de 5 a 16 caracteres, 2 piezas y no autocorrige
+  predice en el emulador x86_64 (stub). El subrayado ondulado rojo solo está
+  garantizado en la franja del teclado; en el texto del host el subrayado rojo es
+  best-effort (el host puede ignorar los spans). El split tolerante a 1 errata solo
+  actua sobre palabras desconocidas de 5 a 16 caracteres, 2 piezas y no autocorrige
   (`auto=false`), por lo que puede proponer splits en nombres propios o palabras
   extranjeras; las palabras conocidas no pasan. `ha funciona` no se corrige a
   `ha funcionado`: `funciona` es una palabra valida y el motor solo corrige palabras
@@ -783,8 +883,8 @@ export ANDROID_HOME=/opt/android-sdk   # o crea local.properties con sdk.dir=...
 
 La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 4.13.2; despues puedes anadir `--offline`. Resultado esperado: `BUILD SUCCESSFUL`,
-34 suites y 654 tests por variante (los mismos en Debug y Release), y
-`app/build/outputs/apk/debug/bloodboard-0.1.27-blood-debug.apk` (incluye
+38 suites y 815 tests por variante (los mismos en Debug y Release), y
+`app/build/outputs/apk/debug/bloodboard-0.1.29-blood-debug.apk` (incluye
 `arm64-v8a` y un stub x86_64 para emulador).
 
 `assembleRelease` aplica R8 y shrink de recursos y exige la configuracion de firma
@@ -792,7 +892,7 @@ La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 `app/build.gradle.kts`; los valores viven fuera del repositorio). Sin ellas la
 tarea falla a proposito para no publicar un APK sin firmar. La APK release se firma
 con v2/v3 por el mantenimiento del proyecto; no se incluye keystore ni contrasena
-en el repositorio. El APK 0.1.27-blood (`versionCode 28`) se verifico reproducible
+en el repositorio. El APK 0.1.29-blood (`versionCode 30`) se verifico reproducible
 byte a byte en una copia limpia (`./gradlew clean :app:assembleDebug
 :app:assembleRelease --offline --no-build-cache --rerun-tasks`) y esta pendiente de
 publicar.
@@ -828,24 +928,28 @@ app/src/main/java/primigenum/blood/keyboard/   IME, vista del teclado, modelo de
                                                LearningUndo.kt, UserLexiconStore.kt,
                                                LearningStore.kt,
                                                LearningBlocklistStore.kt,
+                                               LearningFileGate.kt, LearningPersistence.kt,
                                                LearningPromotionStore.kt, UserDataManager.kt,
-                                               UserDataTransfer.kt)
-                                               apariencia y color del borde por tema
+                                               UserDataTransfer.kt, PromotionQueue.kt)
+                                               apariencia y colores de acento/letra por tema
                                                (BorderColorUi.kt, BorderPreviewView.kt,
                                                ColorWheelMath.kt, ColorWheelView.kt,
                                                DialogLayout.kt)
-                                               diagnostico y trazas (DiagnosticLog.kt,
+                                               diagnostico y trazas v1/v2 (DiagnosticLog.kt,
                                                TypingTrace.kt, TracePrivacy.kt)
 app/src/main/res/                               recursos, fuentes OFL, method.xml
 app/src/main/assets/catalog.json                catalogo de packs embebido
 app/src/main/assets/licenses/                   textos OFL y CC BY 2.0 FR
 app/src/main/jniLibs/arm64-v8a/                 libteclado_blood.so (motor) y libblood_jni.so
 app/src/debug/                                  DebugActivity y stub x86_64 para emulador
-app/src/test/                                   tests JVM (JUnit 4), 34 suites / 654 tests
+app/src/test/                                   tests JVM (JUnit 4), 38 suites / 815 tests
                                                 (incluye EditorSessionTest.kt,
                                                 SentenceTypingTest.kt,
+                                                SuggestionPolicyTest.kt,
+                                                WordSessionTest.kt,
                                                 LearningStoreTest.kt,
                                                 LearningPromotionStoreTest.kt,
+                                                PromotionQueueTest.kt,
                                                 LearningPolicyTest.kt,
                                                 LearningUndoTest.kt,
                                                 UserDataManagerTest.kt,
@@ -854,6 +958,9 @@ app/src/test/                                   tests JVM (JUnit 4), 34 suites /
                                                 DiagnosticLogTest.kt,
                                                 TypingTraceTest.kt,
                                                 TracePrivacyTest.kt,
+                                                K31ReadCacheTest.kt,
+                                                K31ExtractSelectionTest.kt,
+                                                K31LearningPersistenceTest.kt,
                                                 ColorWheelMathTest.kt,
                                                 BorderColorUiTest.kt,
                                                 DialogLayoutTest.kt)
@@ -899,13 +1006,13 @@ almacenamiento.
    (salida esperada: las cuatro lineas `OK`) y en `../bloodboard-v0.2.3` las dos
    lineas `OK`. Si algun hash falla, detente y reporta el fichero; no instales.
 3. **Comprobar metadatos del APK** (opcional, sin dispositivo):
-   `aapt2 dump permissions bloodboard-0.1.27-blood.apk` debe imprimir solo
+   `aapt2 dump permissions bloodboard-0.1.29-blood.apk` debe imprimir solo
    `package: primigenum.blood.keyboard`;
-   `aapt2 dump badging bloodboard-0.1.27-blood.apk` debe contener
-   `versionCode='28' versionName='0.1.27-blood'`, `minSdkVersion:'28'`,
+   `aapt2 dump badging bloodboard-0.1.29-blood.apk` debe contener
+   `versionCode='30' versionName='0.1.29-blood'`, `minSdkVersion:'28'`,
    `targetSdkVersion:'35'` y `native-code: 'arm64-v8a'`.
 4. **Si hay ADB y dispositivo arm64 autorizado** (`adb devices` muestra
-   `<serial> device`): instala con `adb install -r bloodboard-0.1.27-blood.apk`
+   `<serial> device`): instala con `adb install -r bloodboard-0.1.29-blood.apk`
    (esperado `Success`), activa y selecciona el IME con `adb shell ime enable
    primigenum.blood.keyboard/.TecladoBloodService` y `adb shell ime set
    primigenum.blood.keyboard/.TecladoBloodService`, y confirma con
@@ -967,15 +1074,28 @@ confirmada decide `Replace` validado (cursor a fin de palabra, texto previo
 coincide, extension case-insensitive mas larga que la palabra y
 `codePointCount <= 32`) y nunca `Insert`; la composicion local solo cuenta si
 `textBeforeCursor(composition.length) == composition` y, verificada, el chip se
-aplica de forma determinista borrando la composicion y llamando a `commitText`
-(con fallback si el borrado falla); si `commitText` falla tras borrar, `Replace`
-restaura la palabra original e `Insert` la composicion borrada. `commitLetter` con
+aplica cerrando primero la composicion del host (`finishComposingText`), borrando
+con `deleteSurroundingText` solo si el texto termina en la palabra/composicion,
+comprobando cuanto borro el host y restaurando lo perdido si borro de menos o de
+mas, y verificando al escribir que el texto antes del cursor es el prefijo
+esperado mas el chip; si el host conservo una region mas ancha y sustituyo texto
+previo, retira lo insertado y restaura la ventana capturada antes de abortar. Si
+`commitText` falla tras borrar, `Replace` restaura la palabra original e `Insert`
+la composicion borrada; si `finishComposingText` falla o no se puede leer el texto
+no se escribe hasta un callback autoritativo o hasta que una escritura posterior
+acote la región con `setComposingRegion` aceptado. `onUpdateSelection` tolera
+callbacks atrasados u offsets obsoletos conservando la composicion valida
+(`CompositionSync.reconcileSelection`). `commitLetter` con
 composicion vacia al final de una palabra real la readopta completa con
 `setComposingRegion` + `setComposingText` (respaldo al comportamiento anterior si
-el host no soporta la region; recuperacion si `setComposingText` falla), de modo
+el host no soporta la region, retirada si el host ignora la region y duplica la
+letra, y recuperacion si `setComposingText` falla), de modo
 que el motor recibe `ForWord` de la palabra completa; `deleteBackward` no es
 optimista si `setComposingText` devuelve `false`, y `FieldStartTracker` no
-resetea la composicion con `restarting` y la misma conexion. La franja es estatica, con 3 huecos fijos e iguales
+resetea la composicion con `restarting` y la misma conexion. El subrayado rojo de
+palabra desconocida en el host es best-effort (`UnderlineSpan` +
+`ForegroundColorSpan` con `wordUnderline` del tema, verificado el texto antes del
+cursor antes de reenviar). La franja es estatica, con 3 huecos fijos e iguales
 (izquierda, centro, derecha): el centro lleva `chips[0]`, los chips de palabra
 nueva prefieren la derecha y el resto la izquierda, con respaldo en el otro hueco
 si esta ocupado y desbordes descartados (`SuggestionPolicy.placeInSlots`). `S` incluye los splits
@@ -988,9 +1108,14 @@ hueco libre (hasta 3 en total), no se crea con 3 chips del motor ni sin motor
 diccionario de usuario y el aprendizaje local por pack activo
 (`UserLexiconStore`, `LearningStore`, `LearningPolicy`,
 `LearningBlocklistStore`, `UserDataManager`, `UserDataTransfer`) viven
-en `filesDir/teclado_blood/user/<packId>/` y se gestionan desde Ajustes; el motor
+en `filesDir/teclado_blood/user/<packId>/` y se gestionan desde Ajustes; la
+promocion automatica a los 3 usos confirmados corre en un hilo de fondo FIFO
+(`PromotionQueue`) para no bloquear el tecleo con `is_known` ni con disco; el motor
 los consume mediante `is_known`/`user_add`/`user_clear`/`learn`/`learn_clear`/
-`set_personalization` (ver `PACK_FORMAT.md`). Los packs se descargan fuera de la
+`set_personalization` (ver `PACK_FORMAT.md`). Las trazas opt-in
+(`bloodboard-traces-v2`, con `RESULT`/`HOST`/`STOP reason` y lectura compatible de
+v1) y el diagnostico tecnico se exportan por SAF desde DIAGNOSTICO. Los packs se
+descargan fuera de la
 app (navegador/`gh`/`curl`), se validan por tamano y
 SHA-256 contra el catalogo y se instalan atomicamente mediante el selector SAF;
 el APK base no contiene diccionarios.
@@ -1003,11 +1128,15 @@ proyecto de Anomaly bajo licencia MIT; BloodBoard no es oficial ni tiene
 afiliacion. Las fuentes incluidas (OpenMono Kinky, OpenMono Cond y Anton) son OFL
 1.1 y sus textos completos viajan en el APK. Existe tambien un tema Clasico y tres
 formas de tecla compartidas (Gota, Cuadrado, Redondo). Cada tema puede
-sobrescribir su color de borde desde **APARIENCIA** (`border_color_blood` /
-`border_color_classic`); sin override se usa la paleta base y la tecla de moneda
-dorada y la linea de la franja de sugerencias no cambian. La tecla de moneda
-(`sym_currency`) mantiene un estilo dorado propio en ambos temas (`#FFD166` con
-texto `#0A0A0A` y borde `#FFF1C1`, pulsada `#E0A82E`), distinto del rojo Blood.
+sobrescribir su color de acento y su color de letra desde **APARIENCIA**
+(`border_color_blood`/`border_color_classic` y
+`text_color_blood`/`text_color_classic`); el acento cambia bordes y rellenos
+tintados (funcionales, capas, Enter, Shift, chip pulsado, fila seleccionada),
+con auto-contraste de textos si no hay color de letra; sin overrides se usa la
+paleta base y la tecla de moneda dorada y la linea de la franja de sugerencias no
+cambian. La tecla de moneda (`sym_currency`) mantiene un estilo dorado propio en
+ambos temas (`#FFD166` con texto `#0A0A0A` y borde `#FFF1C1`, pulsada `#E0A82E`),
+distinto del rojo Blood.
 
 ### Como se construyo
 
@@ -1020,16 +1149,16 @@ propias de carga de packs, evaluacion y latencia host.
 
 ### Mediciones reales (2026-12-28)
 
-- APK release 0.1.27-blood: **1264881 bytes** (objetivo <= 2 MB, sin diccionarios
-  dentro), 42 entradas en el zip, 1 dex (`classes.dex` 323292 bytes, SHA-256
-  `94f2272917ed538edd7700830fe78d5c96826a055c6dfe0cebe621261ef918ec`), firmada
+- APK release 0.1.29-blood: **1314545 bytes** (objetivo <= 2 MB, sin diccionarios
+  dentro), 42 entradas en el zip, 1 dex (`classes.dex` 367748 bytes, SHA-256
+  `df7862ccf082c759b46c3f86deed9feaa60f0c34cf1cfa5e4bef513d735414dc`), firmada
   v2/v3 (certificado release `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
   `zipalign -c -P 16 4` correcto, 0 permisos, `classes.dex` sin `DebugActivity`;
   rebuild limpio reproducible byte a byte (APK release/debug y mapping) en
-  `tb-k25/f/rebuild-clean/ws`; SHA-256
-  `4436f1b51d605513da019cd83af1a974c841e76afd1f25421685d23439a0d1d1` (pendiente de
-  publicar). `mapping.txt`: 2273720 bytes, SHA-256
-  `d82caa1a7daa6d366b7f2adb8c15866ae2fd4b4a35988827048227480c10e7ea`.
+  `tb-k31/d/clean`; SHA-256
+  `3a32f420ec34491d22bb83f2baf646b22f18ec46133ead92cdc066ee54c20de6` (pendiente de
+  publicar; copia en `artifacts/bloodboard-0.1.29-blood.apk`). `mapping.txt`: 2782610 bytes, SHA-256
+  `a6743a5a938e5e9c5e620110b7bbaade49ee3633260558fadbea1d820e110aa9`.
 - `libteclado_blood.so` arm64: **526944 bytes**
   (`bd99dacc8c3832d449eec0c5afcac3fb494ad609d608f1ed076236fc9f6580df`, motor Blood
   K25b+K25d: `next_words` con ranking suavizado/interpolado trigrama+bigrama+unigram
@@ -1050,7 +1179,7 @@ propias de carga de packs, evaluacion y latencia host.
   **273436 bytes**, RU 0.1.0 **307024 bytes**; lexicos de 25509, 26207 y 26152
   palabras; 135081, 30049 y 30043 n-gramas (ES: 81 curados + 135000 minados;
   `ngrams.txt` 2096687 bytes).
-- Tests JVM: **34 suites, 654 tests por variante** (Debug y Release, 0 fallos,
+- Tests JVM: **38 suites, 815 tests por variante** (Debug y Release, 0 fallos,
   0 omitidos; desglose por suite en `AGENTS.md`). Tests
   del core Blood: **65/65** (45 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d), lint 0.
 - Evaluacion del motor: **285/285** casos (ES **182/182** con `prefix` 20/20,
@@ -1067,12 +1196,15 @@ propias de carga de packs, evaluacion y latencia host.
   513.755 us y `suggest_ex porejemplo` 462.418 us; mediciones historicas
   2026-12-26 RU 2.323 ms y EN 1.563 ms no re-medidas; no medida en dispositivo
   arm64.
-- APK debug (desarrollo/emulador): 4572680 bytes, SHA-256
-  `3f59e68df925fc56d727afdf3d3fa316cc9babda733fe06af164e459c20de33c` (45 entradas,
-  3 dex: `classes.dex` 2626000, `classes2.dex` 8952, `classes3.dex` 808932 bytes;
+- APK debug (desarrollo/emulador): 4704260 bytes, SHA-256
+  `8af399dab0b5430549cf380001f9c418b2ec3b3e661a4d3380ab166633cbdff5` (45 entradas,
+  3 dex: `classes.dex` 2626000, `classes2.dex` 9180, `classes3.dex` 937296 bytes;
   incluye `arm64-v8a` y stub x86_64).
 - Limites: CJK y RTL fuera de alcance; sin medicion de latencia en movil arm64; el
-  emulador x86_64 no ejecuta prediccion real (stub); el split de 1 errata puede
+  emulador x86_64 no ejecuta prediccion real (stub); el subrayado ondulado rojo
+  solo esta garantizado en la franja del teclado (en el texto del host es
+  best-effort: `UnderlineSpan` + `ForegroundColorSpan` pueden ser ignorados por el
+  host); el split de 1 errata puede
   proponer splits en palabras desconocidas, nombres propios o extranjeras (solo
   palabras desconocidas de 5..16 escalares, 2 piezas, `auto=false`); la correccion
   contextual corta solo actua con `prev1` no vacio sobre palabras desconocidas de

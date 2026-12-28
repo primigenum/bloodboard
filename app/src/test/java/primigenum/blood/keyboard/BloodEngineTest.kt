@@ -7,7 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class BloodEngineTest {
 
@@ -40,6 +42,7 @@ class BloodEngineTest {
         var suggestHandler: ((String, String, String, Int, Boolean) -> List<SuggestExItem>)? = null
         var nextResult = listOf("muy", "los", "las")
         var onSuggest: () -> Unit = {}
+        var onClose: () -> Unit = {}
         var knownResult: Boolean = false
         var userAddResult: Boolean = true
         var userClearResult: Boolean = true
@@ -107,6 +110,7 @@ class BloodEngineTest {
             calls.add("close:$handle")
             closedHandles.add(handle)
             closeThreads.add(Thread.currentThread().name)
+            onClose()
         }
 
         override fun isKnown(handle: Long, word: String): Boolean {
@@ -435,6 +439,179 @@ class BloodEngineTest {
         assertFalse(callbacks.any { it.startsWith("stale:") })
         assertTrue(callbacks.contains("fresh:hola:[hola]"))
         engine.close()
+    }
+
+    @Test
+    fun queuedStaleRequestIsCancelledAndOnlyLatestIsDelivered() {
+        val backend = FakeBackend()
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        backend.suggestHandler = { word, _, _, _, _ ->
+            if (word == "uno") {
+                firstStarted.countDown()
+                assertTrue(releaseFirst.await(3, TimeUnit.SECONDS))
+            }
+            listOf(prefix("p:$word"))
+        }
+        val engine = startReady(backend)
+        backend.calls.clear()
+        val events = CopyOnWriteArrayList<String>()
+        val latest = CountDownLatch(1)
+        engine.request(SuggestionRequest.ForWord("uno", false)) { _, _ -> events.add("uno") }
+        assertTrue(firstStarted.await(3, TimeUnit.SECONDS))
+        engine.request(SuggestionRequest.ForWord("dos", false)) { _, _ -> events.add("dos") }
+        engine.request(SuggestionRequest.ForWord("tres", false)) { request, result ->
+            events.add("tres:${(request as SuggestionRequest.ForWord).word}:${result.prefixes.map { it.text }}")
+            latest.countDown()
+        }
+        releaseFirst.countDown()
+        assertTrue(latest.await(3, TimeUnit.SECONDS))
+        assertTrue(backend.calls.any { it.startsWith("suggestExCtx:42:uno:") })
+        assertFalse(backend.calls.any { it.startsWith("suggestExCtx:42:dos:") })
+        assertTrue(backend.calls.any { it.startsWith("suggestExCtx:42:tres:") })
+        assertEquals(listOf("tres:tres:[p:tres]"), events.toList())
+        engine.close()
+    }
+
+    @Test
+    fun burstKeepsOnlyLatestPendingRequestAndPreservesQueuedLearn() {
+        val backend = FakeBackend()
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        backend.suggestHandler = { word, _, _, _, _ ->
+            if (word == "w0") {
+                firstStarted.countDown()
+                assertTrue(releaseFirst.await(3, TimeUnit.SECONDS))
+            }
+            listOf(prefix("p:$word"))
+        }
+        val engine = startReady(backend)
+        backend.calls.clear()
+        backend.mutationThreads.clear()
+        val events = CopyOnWriteArrayList<String>()
+        val latest = CountDownLatch(1)
+        engine.request(SuggestionRequest.ForWord("w0", false)) { _, _ -> events.add("w0") }
+        assertTrue(firstStarted.await(3, TimeUnit.SECONDS))
+        engine.request(SuggestionRequest.ForWord("w1", false)) { _, _ -> events.add("w1") }
+        val learnDone = CountDownLatch(1)
+        engine.learn("a", "b", "c", 1) { ok ->
+            events.add("learn:$ok")
+            learnDone.countDown()
+        }
+        for (word in listOf("w2", "w3", "w4")) {
+            engine.request(SuggestionRequest.ForWord(word, false)) { _, result ->
+                events.add("$word:${result.prefixes.map { it.text }}")
+                if (word == "w4") latest.countDown()
+            }
+        }
+        releaseFirst.countDown()
+        assertTrue(latest.await(3, TimeUnit.SECONDS))
+        assertTrue(learnDone.await(3, TimeUnit.SECONDS))
+        val suggestWords = backend.calls
+            .filter { it.startsWith("suggestExCtx:") }
+            .map { it.split(":").getOrNull(2) }
+        assertEquals(listOf("w0", "w4"), suggestWords)
+        assertTrue(backend.calls.contains("learn:42:a:b:c:1"))
+        assertEquals(listOf("blood-engine"), backend.mutationThreads)
+        assertEquals(listOf("learn:true", "w4:[p:w4]"), events.toList())
+        engine.close()
+    }
+
+    @Test
+    fun concurrentRequestsWhileEngineBusyDeliverExactlyOneLatestResult() {
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        val threads = 16
+        val iterations = 150
+        val pool = Executors.newFixedThreadPool(threads) { runnable ->
+            Thread(runnable, "blood-engine-requester").apply { isDaemon = true }
+        }
+        val blockStarted = AtomicReference<CountDownLatch>()
+        val blockRelease = AtomicReference<CountDownLatch>()
+        backend.suggestHandler = { word, _, _, _, _ ->
+            if (word.startsWith("blocker")) {
+                blockStarted.get().countDown()
+                blockRelease.get().await(5, TimeUnit.SECONDS)
+            }
+            listOf(prefix("p:$word"))
+        }
+        try {
+            for (iteration in 0 until iterations) {
+                val started = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                blockStarted.set(started)
+                blockRelease.set(release)
+                engine.request(SuggestionRequest.ForWord("blocker$iteration", false)) { _, _ -> }
+                assertTrue("iteration $iteration blocker start", started.await(3, TimeUnit.SECONDS))
+                val begin = CountDownLatch(1)
+                val enqueued = CountDownLatch(threads)
+                val delivered = CountDownLatch(1)
+                val got = CopyOnWriteArrayList<String>()
+                for (t in 0 until threads) {
+                    val word = "it$iteration-t$t"
+                    pool.execute {
+                        begin.await(3, TimeUnit.SECONDS)
+                        engine.request(SuggestionRequest.ForWord(word, false)) { request, result ->
+                            got.add(
+                                "${(request as SuggestionRequest.ForWord).word}:${result.prefixes.map { it.text }}",
+                            )
+                            delivered.countDown()
+                        }
+                        enqueued.countDown()
+                    }
+                }
+                begin.countDown()
+                assertTrue("iteration $iteration enqueue", enqueued.await(3, TimeUnit.SECONDS))
+                release.countDown()
+                assertTrue(
+                    "iteration $iteration: no callback delivered (got=$got)",
+                    delivered.await(3, TimeUnit.SECONDS),
+                )
+                // Drain the engine through one serial request: any orphan pending task
+                // queued before it would run (and deliver its callback) first.
+                requestResult(engine, SuggestionRequest.ForWord("drain$iteration", false))
+                assertEquals("iteration $iteration: got=$got", 1, got.size)
+                assertTrue(
+                    "iteration $iteration: got=$got",
+                    got[0].startsWith("it$iteration-t") && got[0].contains(":[p:it$iteration-t"),
+                )
+            }
+        } finally {
+            pool.shutdownNow()
+            blockRelease.get()?.countDown()
+            engine.close()
+        }
+    }
+
+    @Test
+    fun closeCancelsQueuedPendingRequestAndCloseStillRunsLast() {
+        val backend = FakeBackend()
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        backend.suggestHandler = { word, _, _, _, _ ->
+            if (word == "uno") {
+                firstStarted.countDown()
+                assertTrue(releaseFirst.await(3, TimeUnit.SECONDS))
+            }
+            listOf(prefix("p:$word"))
+        }
+        val engine = startReady(backend)
+        val closeDone = CountDownLatch(1)
+        backend.onClose = { closeDone.countDown() }
+        backend.calls.clear()
+        val delivered = CopyOnWriteArrayList<String>()
+        engine.request(SuggestionRequest.ForWord("uno", false)) { _, _ -> delivered.add("uno") }
+        assertTrue(firstStarted.await(3, TimeUnit.SECONDS))
+        engine.request(SuggestionRequest.ForWord("dos", false)) { _, _ -> delivered.add("dos") }
+        engine.close()
+        releaseFirst.countDown()
+        assertTrue(closeDone.await(3, TimeUnit.SECONDS))
+        val suggestWords = backend.calls
+            .filter { it.startsWith("suggestExCtx:") }
+            .map { it.split(":").getOrNull(2) }
+        assertEquals(listOf("uno"), suggestWords)
+        assertTrue(delivered.isEmpty())
+        assertEquals(listOf("blood-engine"), backend.closeThreads)
     }
 
     @Test

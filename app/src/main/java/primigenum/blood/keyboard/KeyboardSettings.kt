@@ -48,6 +48,8 @@ data class KeyboardSettings(
     val currency: Currency = DEFAULT_CURRENCY,
     val borderColorBlood: String? = null,
     val borderColorClassic: String? = null,
+    val textColorBlood: String? = null,
+    val textColorClassic: String? = null,
 ) {
     companion object {
         const val PREFS_NAME = "bloodboard_settings"
@@ -60,6 +62,8 @@ data class KeyboardSettings(
         const val KEY_CURRENCY = "currency"
         const val KEY_BORDER_COLOR_BLOOD = "border_color_blood"
         const val KEY_BORDER_COLOR_CLASSIC = "border_color_classic"
+        const val KEY_TEXT_COLOR_BLOOD = "text_color_blood"
+        const val KEY_TEXT_COLOR_CLASSIC = "text_color_classic"
 
         const val DEFAULT_AUTOCORRECT = false
         const val DEFAULT_SUGGESTIONS = true
@@ -80,6 +84,8 @@ data class KeyboardSettings(
             currency: String? = null,
             borderColorBlood: String? = null,
             borderColorClassic: String? = null,
+            textColorBlood: String? = null,
+            textColorClassic: String? = null,
         ): KeyboardSettings = KeyboardSettings(
             autocorrect = autocorrect ?: DEFAULT_AUTOCORRECT,
             suggestions = suggestions ?: DEFAULT_SUGGESTIONS,
@@ -90,6 +96,8 @@ data class KeyboardSettings(
             currency = parseCurrency(currency),
             borderColorBlood = parseBorderColor(borderColorBlood),
             borderColorClassic = parseBorderColor(borderColorClassic),
+            textColorBlood = parseTextColor(textColorBlood),
+            textColorClassic = parseTextColor(textColorClassic),
         )
 
         fun parseTheme(raw: String?): KeyboardTheme = KeyboardTheme.fromStorage(raw)
@@ -100,6 +108,9 @@ data class KeyboardSettings(
 
         /** Canonical `#RRGGBB` override or null (default theme border); see [HexColor]. */
         fun parseBorderColor(raw: String?): String? = HexColor.normalize(raw)
+
+        /** Canonical `#RRGGBB` label-color override or null (theme default text); see [HexColor]. */
+        fun parseTextColor(raw: String?): String? = HexColor.normalize(raw)
 
         /** Pack ids share the catalog id shape; unknown or malformed values fall back to null. */
         fun parseActivePack(raw: String?): String? {

@@ -1,6 +1,7 @@
 package primigenum.blood.keyboard
 
 import java.util.concurrent.Callable
+import java.util.concurrent.Future
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -185,10 +186,13 @@ class JniBloodBackend : BloodBackend {
 
 /**
  * Serialized single-thread engine owner. Requests are generation-tagged: a newer
- * request makes older queued or in-flight results stale, and results older than
- * MAX_RESULT_AGE_NANOS are dropped. The UI never waits on this thread except for the
- * bounded synchronous [isKnown] query, which waits at most IS_KNOWN_TIMEOUT_MS and
- * returns false conservatively on timeout, interruption or rejection.
+ * request cancels the trailing queued prediction task (native calls already running
+ * are never interrupted), makes older in-flight results stale, and results older
+ * than MAX_RESULT_AGE_NANOS are dropped. Mutations (`learn`, user dictionary, replay)
+ * are never cancelled and keep their FIFO order relative to requests. The UI never
+ * waits on this thread except for the bounded synchronous [isKnown] query, which
+ * waits at most IS_KNOWN_TIMEOUT_MS and returns false conservatively on timeout,
+ * interruption or rejection; the IME service only calls it from its promotion worker.
  */
 class BloodEngine(
     private val backend: BloodBackend = JniBloodBackend(),
@@ -212,6 +216,11 @@ class BloodEngine(
 
     private val generation = AtomicLong(0L)
     private val closeStarted = AtomicBoolean(false)
+
+    // Last submitted prediction task; a newer request cancels it only if it has not
+    // started yet. Guarded by requestLock to pair a task with its own generation.
+    private val requestLock = Any()
+    private var pendingRequest: Future<*>? = null
 
     @Volatile
     private var closed = false
@@ -320,7 +329,7 @@ class BloodEngine(
     }
 
     fun request(request: SuggestionRequest, callback: (SuggestionRequest, EngineResult) -> Unit) {
-        val gen = generation.incrementAndGet()
+        val gen = synchronized(requestLock) { invalidatePendingLocked() }
         if (closed || request == SuggestionRequest.None || status == Status.IDLE || status == Status.UNAVAILABLE) {
             postToMain {
                 if (generation.get() == gen) callback(request, EngineResult(complete = false))
@@ -328,15 +337,15 @@ class BloodEngine(
             return
         }
         val startedAt = clockNanos()
-        submit {
-            if (generation.get() != gen) return@submit
+        submitRequest(gen, Runnable {
+            if (generation.get() != gen) return@Runnable
             val result = if (status == Status.READY) runRequest(request) else EngineResult(complete = false)
             val elapsed = clockNanos() - startedAt
-            if (generation.get() != gen || elapsed > MAX_RESULT_AGE_NANOS) return@submit
+            if (generation.get() != gen || elapsed > MAX_RESULT_AGE_NANOS) return@Runnable
             postToMain {
                 if (generation.get() == gen) callback(request, result)
             }
-        }
+        })
     }
 
     /**
@@ -346,8 +355,10 @@ class BloodEngine(
      */
     fun close() {
         if (!closeStarted.compareAndSet(false, true)) return
-        closed = true
-        generation.incrementAndGet()
+        synchronized(requestLock) {
+            closed = true
+            invalidatePendingLocked()
+        }
         val closeTask = Runnable {
             val activeHandle = handle
             handle = 0L
@@ -666,6 +677,36 @@ class BloodEngine(
             executor.execute(task)
         } catch (t: Throwable) {
             // Executor already shut down (service destroyed): drop the task quietly.
+        }
+    }
+
+    // Must run under requestLock: bumping the generation and cancelling the previous
+    // queued prediction are one atomic step, so an older caller can never cancel the
+    // pending task of a newer generation. Invariant: at most one prediction is running
+    // and one latest valid request is pending; the latest request is always executed
+    // and delivered unless superseded or closed. Mutations and isKnown callables are
+    // not tracked here, so they are never cancelled.
+    private fun invalidatePendingLocked(): Long {
+        val gen = generation.incrementAndGet()
+        pendingRequest?.cancel(false)
+        pendingRequest = null
+        return gen
+    }
+
+    private fun submitRequest(gen: Long, task: Runnable) {
+        val future = try {
+            executor.submit(task)
+        } catch (t: Throwable) {
+            // Executor already shut down (service destroyed): drop the task quietly.
+            return
+        }
+        synchronized(requestLock) {
+            // A newer request may have arrived while submitting; never keep it pending.
+            if (generation.get() == gen) {
+                pendingRequest = future
+            } else {
+                future.cancel(false)
+            }
         }
     }
 

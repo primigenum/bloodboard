@@ -642,6 +642,57 @@ object CompositionSync {
         }
         return false
     }
+
+    /**
+     * Reconciles a callback that failed the strict check (stale offsets, wider or shifted
+     * candidates region) with the authoritative host selection. The composition is kept
+     * only while the real text before the caret still equals it; when the host selection
+     * is known its caret must also lie at or inside the expected composition span. Without
+     * a host selection the matching text wins and the stale callback offsets are ignored.
+     */
+    fun reconcileSelection(
+        composition: String,
+        newSelStart: Int,
+        newSelEnd: Int,
+        textBeforeCursor: String?,
+        expectedCursor: Int,
+        hostSelStart: Int?,
+        hostSelEnd: Int?,
+    ): SelectionReconcile {
+        if (composition.isEmpty() || textBeforeCursor != composition) {
+            return SelectionReconcile.Clear
+        }
+        if (hostSelStart != null && hostSelEnd != null) {
+            if (hostSelStart != hostSelEnd) return SelectionReconcile.Clear
+            if (expectedCursor >= 0) {
+                val start = expectedCursor - composition.length
+                if (hostSelEnd < start || hostSelEnd > expectedCursor) {
+                    return SelectionReconcile.Clear
+                }
+                return SelectionReconcile.Keep(hostSelEnd, hostSelEnd, expectedCursor)
+            }
+            return SelectionReconcile.Keep(hostSelEnd, hostSelEnd, hostSelEnd)
+        }
+        if (newSelStart != newSelEnd) return SelectionReconcile.Clear
+        // No host selection to trust, but the authoritative text before the real caret
+        // equals the composition: the callback offsets may be stale or invalid, so keep
+        // the word and refresh the caret cache from the known composition end.
+        if (expectedCursor >= 0) {
+            return SelectionReconcile.Keep(expectedCursor, expectedCursor, expectedCursor)
+        }
+        return SelectionReconcile.Keep(newSelEnd, newSelEnd, newSelEnd)
+    }
+}
+
+/** Outcome of reconciling a failed or out-of-range selection callback with the host. */
+sealed class SelectionReconcile {
+    data class Keep(
+        val selStart: Int,
+        val selEnd: Int,
+        val expectedCursor: Int,
+    ) : SelectionReconcile()
+
+    object Clear : SelectionReconcile()
 }
 
 object WireDecoder {

@@ -401,6 +401,131 @@ class KeyboardSettingsTest {
     }
 
     @Test
+    fun textColorDefaultsToNullWithStableStorageKeys() {
+        val defaults = KeyboardSettings()
+        assertNull(defaults.textColorBlood)
+        assertNull(defaults.textColorClassic)
+        assertNull(KeyboardSettings.DEFAULT.textColorBlood)
+        assertNull(KeyboardSettings.DEFAULT.textColorClassic)
+        assertEquals("text_color_blood", KeyboardSettings.KEY_TEXT_COLOR_BLOOD)
+        assertEquals("text_color_classic", KeyboardSettings.KEY_TEXT_COLOR_CLASSIC)
+        val copied = KeyboardSettings.DEFAULT.copy(textColorBlood = "#112233")
+        assertEquals("#112233", copied.textColorBlood)
+        assertNull(copied.textColorClassic)
+        assertEquals("#112233", copied.copy(theme = KeyboardTheme.CLASSIC).textColorBlood)
+        assertNull(copied.copy(textColorBlood = null).textColorBlood)
+    }
+
+    @Test
+    fun fromRawParsesTextColorsAndKeepsPositionalCompatibility() {
+        val positionalNine = KeyboardSettings.fromRaw(
+            false, true, "classic", "round", "en", false, "jpy", "#00ff00", "#aBcDeF",
+        )
+        assertNull(positionalNine.textColorBlood)
+        assertNull(positionalNine.textColorClassic)
+
+        val positionalEleven = KeyboardSettings.fromRaw(
+            false, true, "classic", "round", "en", false, "jpy", "#00ff00", "#aBcDeF",
+            "#123abc", "#ffeE00",
+        )
+        assertEquals("#00FF00", positionalEleven.borderColorBlood)
+        assertEquals("#ABCDEF", positionalEleven.borderColorClassic)
+        assertEquals("#123ABC", positionalEleven.textColorBlood)
+        assertEquals("#FFEE00", positionalEleven.textColorClassic)
+
+        val named = KeyboardSettings.fromRaw(
+            autocorrect = null,
+            suggestions = null,
+            theme = null,
+            textColorBlood = " #00ff00 ",
+            textColorClassic = "#ff0000",
+        )
+        assertNull(named.textColorBlood)
+        assertEquals("#FF0000", named.textColorClassic)
+        assertNull(named.borderColorBlood)
+        assertNull(named.borderColorClassic)
+
+        val hostile = KeyboardSettings.fromRaw(
+            autocorrect = null,
+            suggestions = null,
+            theme = "unknown",
+            textColorBlood = "#00FF00AA",
+            textColorClassic = "white",
+        )
+        assertEquals(KeyboardSettings.DEFAULT, hostile)
+        assertNull(hostile.textColorBlood)
+        assertNull(hostile.textColorClassic)
+        for (raw in listOf(null, "", "000000", "#00000", "#GGGGGG", "#000000AA", " #FFFFFF")) {
+            assertNull("raw=$raw", KeyboardSettings.parseTextColor(raw))
+        }
+        assertEquals("#ABCDEF", KeyboardSettings.parseTextColor("#AbCdEf"))
+    }
+
+    @Test
+    fun preferencesPersistTextColorsNormalizedAndRemoveKeysForNullOrInvalid() {
+        val prefs = FakeSharedPreferences()
+        val store = KeyboardPreferences(prefs)
+        val saved = KeyboardSettings(
+            theme = KeyboardTheme.CLASSIC,
+            borderColorBlood = "#00ff00",
+            textColorBlood = "#00ff00",
+            textColorClassic = "#aBcDeF",
+        )
+        assertTrue(store.save(saved))
+        assertEquals("#00FF00", prefs.values[KeyboardSettings.KEY_TEXT_COLOR_BLOOD])
+        assertEquals("#ABCDEF", prefs.values[KeyboardSettings.KEY_TEXT_COLOR_CLASSIC])
+        assertEquals("#00FF00", prefs.values[KeyboardSettings.KEY_BORDER_COLOR_BLOOD])
+        val loaded = store.load()
+        assertEquals(
+            saved.copy(
+                borderColorBlood = "#00FF00",
+                textColorBlood = "#00FF00",
+                textColorClassic = "#ABCDEF",
+            ),
+            loaded,
+        )
+        assertEquals("#00FF00", loaded.textColorBlood)
+        assertEquals("#ABCDEF", loaded.textColorClassic)
+
+        val cleared = saved.copy(
+            textColorBlood = null,
+            textColorClassic = "not-a-color",
+            borderColorBlood = null,
+            borderColorClassic = null,
+        )
+        assertTrue(store.save(cleared))
+        assertFalse(prefs.values.containsKey(KeyboardSettings.KEY_TEXT_COLOR_BLOOD))
+        assertFalse(prefs.values.containsKey(KeyboardSettings.KEY_TEXT_COLOR_CLASSIC))
+        assertFalse(prefs.values.containsKey(KeyboardSettings.KEY_BORDER_COLOR_BLOOD))
+        assertFalse(prefs.values.containsKey(KeyboardSettings.KEY_BORDER_COLOR_CLASSIC))
+        val loadedCleared = store.load()
+        assertNull(loadedCleared.textColorBlood)
+        assertNull(loadedCleared.textColorClassic)
+
+        // Border and label overrides stay independent per theme.
+        assertTrue(store.save(KeyboardSettings(borderColorBlood = "#123456")))
+        assertEquals("#123456", prefs.values[KeyboardSettings.KEY_BORDER_COLOR_BLOOD])
+        assertFalse(prefs.values.containsKey(KeyboardSettings.KEY_TEXT_COLOR_BLOOD))
+        assertTrue(store.save(KeyboardSettings(textColorClassic = "#654321")))
+        assertFalse(prefs.values.containsKey(KeyboardSettings.KEY_BORDER_COLOR_BLOOD))
+        assertEquals("#654321", prefs.values[KeyboardSettings.KEY_TEXT_COLOR_CLASSIC])
+        val independent = store.load()
+        assertNull(independent.borderColorBlood)
+        assertNull(independent.textColorBlood)
+        assertEquals("#654321", independent.textColorClassic)
+
+        // Hostile stored values are dropped and cleaned on the next save.
+        prefs.values[KeyboardSettings.KEY_TEXT_COLOR_BLOOD] = "#123456AA"
+        prefs.values[KeyboardSettings.KEY_TEXT_COLOR_CLASSIC] = "yellow"
+        val hostile = store.load()
+        assertNull(hostile.textColorBlood)
+        assertNull(hostile.textColorClassic)
+        assertTrue(store.save(hostile))
+        assertFalse(prefs.values.containsKey(KeyboardSettings.KEY_TEXT_COLOR_BLOOD))
+        assertFalse(prefs.values.containsKey(KeyboardSettings.KEY_TEXT_COLOR_CLASSIC))
+    }
+
+    @Test
     fun traceRecordingPreferenceDefaultsOffAndPersistsToggle() {
         val prefs = FakeSharedPreferences()
         val store = KeyboardPreferences(prefs)

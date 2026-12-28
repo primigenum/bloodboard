@@ -51,9 +51,9 @@ object LearningBlocklistStore {
         return base + added
     }
 
-    fun load(filesDir: File, packId: String): List<String> {
-        val file = fileFor(filesDir, packId) ?: return emptyList()
-        return try {
+    fun load(filesDir: File, packId: String): List<String> = LearningFileGate.withLock {
+        val file = fileFor(filesDir, packId) ?: return@withLock emptyList()
+        try {
             if (!file.isFile) emptyList() else parse(file.readText(Charsets.UTF_8))
         } catch (e: Exception) {
             emptyList()
@@ -61,8 +61,9 @@ object LearningBlocklistStore {
     }
 
     // Clearing the blocklist is saving an empty list; the file keeps only its header.
-    fun save(filesDir: File, packId: String, words: List<String>): Boolean {
-        val file = fileFor(filesDir, packId) ?: return false
-        return writeAtomically(file, format(words))
-    }
+    fun save(filesDir: File, packId: String, words: List<String>): Boolean =
+        LearningFileGate.withLock {
+            val file = fileFor(filesDir, packId) ?: return@withLock false
+            writeAtomically(file, format(words))
+        }
 }

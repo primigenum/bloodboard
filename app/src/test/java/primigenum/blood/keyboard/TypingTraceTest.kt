@@ -2,13 +2,32 @@ package primigenum.blood.keyboard
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+private class ManualExecutor : Executor {
+    private val tasks = ArrayDeque<Runnable>()
+    val pending: Int
+        get() = tasks.size
+
+    override fun execute(command: Runnable) {
+        tasks.addLast(command)
+    }
+
+    fun drain() {
+        while (tasks.isNotEmpty()) tasks.removeFirst().run()
+    }
+}
 
 class TypingTraceTest {
 
@@ -48,6 +67,41 @@ class TypingTraceTest {
 
     private fun keysIn(line: String): Set<String> =
         Regex("\"([a-z_0-9]+)\":").findAll(line).map { it.groupValues[1] }.toSet()
+
+    private fun topLevelKeys(line: String): Set<String> {
+        val keys = LinkedHashSet<String>()
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var keyStart = 0
+        var i = 0
+        while (i < line.length) {
+            val c = line[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (c == '\\') {
+                    escaped = true
+                } else if (c == '"') {
+                    if (depth == 1 && i + 1 < line.length && line[i + 1] == ':') {
+                        keys.add(line.substring(keyStart, i))
+                    }
+                    inString = false
+                }
+            } else {
+                when (c) {
+                    '"' -> {
+                        inString = true
+                        keyStart = i + 1
+                    }
+                    '{', '[' -> depth++
+                    '}', ']' -> depth--
+                }
+            }
+            i++
+        }
+        return keys
+    }
 
     @Test
     fun disabledByDefaultDoesNotRecordOrWrite() {
@@ -351,7 +405,7 @@ class TypingTraceTest {
         val badFormatRoot = temp.newFolder("bad-format")
         tracesFile(badFormatRoot).parentFile?.mkdirs()
         tracesFile(badFormatRoot).writeText(
-            headerLine.replace("bloodboard-traces-v1", "bloodboard-traces-v0") + "\n" + ev1 + "\n",
+            headerLine.replace("bloodboard-traces-v2", "bloodboard-traces-v0") + "\n" + ev1 + "\n",
         )
         val badFormat = TraceRecorder(badFormatRoot, { now }, header = header).also { it.load() }
         assertEquals(0, badFormat.eventCount())
@@ -527,7 +581,7 @@ class TypingTraceTest {
             abi = "x".repeat(200) + "\u0001",
         )
         val dirtyText = TraceRecorder(temp.root, { 1L }).exportText(dirty).trimEnd('\n')
-        assertTrue(dirtyText.startsWith("{\"format\":\"bloodboard-traces-v1\",\"app\":\"0.1.25 blood injected\""))
+        assertTrue(dirtyText.startsWith("{\"format\":\"bloodboard-traces-v2\",\"app\":\"0.1.25 blood injected\""))
         assertFalse(dirtyText.contains("\n"))
         assertFalse(dirtyText.contains("\t"))
         assertFalse(dirtyText.contains("\u0001"))
@@ -579,8 +633,1164 @@ class TypingTraceTest {
         assertEquals(exported, tracesFile().readText())
     }
 
+    @Test
+    fun flushRunsOnConfiguredExecutorAndNotBeforeItDrains() {
+        val executor = ManualExecutor()
+        val recorder = TraceRecorder(temp.root, { 100L }, header = header(), ioExecutor = executor)
+        recorder.enabled = true
+        recorder.record(TraceAction.START, state())
+        recorder.flush()
+        assertFalse(tracesFile().exists())
+        assertEquals(1, executor.pending)
+        executor.drain()
+        assertTrue(tracesFile().isFile)
+        assertEquals(1, recorder.rewriteFlushes)
+        assertEquals(0, recorder.appendFlushes)
+        assertEquals(recorder.exportText(header()), tracesFile().readText())
+    }
+
+    @Test
+    fun flushRunsOnBackgroundWorkerThread() {
+        val workerName = AtomicReference("")
+        val pool = Executors.newSingleThreadExecutor { runnable ->
+            Thread({
+                workerName.set(Thread.currentThread().name)
+                runnable.run()
+            }, "trace-test-worker")
+        }
+        try {
+            val recorder = TraceRecorder(temp.root, { 100L }, header = header(), ioExecutor = pool)
+            recorder.enabled = true
+            recorder.record(TraceAction.START, state())
+            recorder.flush()
+            pool.shutdown()
+            assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS))
+            assertEquals("trace-test-worker", workerName.get())
+            assertFalse(workerName.get() == Thread.currentThread().name)
+            assertTrue(tracesFile().isFile)
+            assertEquals(recorder.exportText(header()), tracesFile().readText())
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun flushQueuedBeforeExecutorShutdownStillPersistsAndRejectsLaterWork() {
+        val pool = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "trace-test-worker")
+        }
+        val recorder = TraceRecorder(temp.root, { 100L }, header = header(), ioExecutor = pool)
+        recorder.enabled = true
+        recorder.record(TraceAction.START, state())
+        recorder.flush()
+        pool.shutdown()
+        assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS))
+        assertTrue(tracesFile().isFile)
+        val persisted = tracesFile().readText()
+        assertEquals(recorder.exportText(header()), persisted)
+
+        recorder.record(TraceAction.LETTER, state(before = "a"), char = "a")
+        recorder.flush()
+        assertEquals(2, recorder.eventCount())
+        assertEquals(persisted, tracesFile().readText())
+    }
+
+    @Test
+    fun incrementalFlushAppendsOnlyNewLinesAndSkipsWhenClean() {
+        val executor = ManualExecutor()
+        val recorder = TraceRecorder(temp.root, { 100L }, header = header(), ioExecutor = executor)
+        recorder.enabled = true
+        recorder.record(TraceAction.START, state())
+        recorder.flush()
+        executor.drain()
+        assertEquals(1, recorder.rewriteFlushes)
+        assertEquals(0, recorder.appendFlushes)
+        val before = tracesFile().readBytes()
+
+        recorder.record(TraceAction.LETTER, state(before = "a"), char = "a")
+        recorder.record(TraceAction.BOUNDARY, state(before = "a "), char = " ")
+        recorder.flush()
+        assertEquals(1, executor.pending)
+        assertTrue(tracesFile().readBytes().contentEquals(before))
+        executor.drain()
+        assertEquals(1, recorder.rewriteFlushes)
+        assertEquals(1, recorder.appendFlushes)
+        val after = tracesFile().readBytes()
+        assertTrue(after.size > before.size)
+        assertTrue(after.copyOfRange(0, before.size).contentEquals(before))
+        assertEquals(recorder.exportText(header()), tracesFile().readText())
+
+        val cleanLength = tracesFile().length()
+        recorder.flush()
+        executor.drain()
+        assertEquals(cleanLength, tracesFile().length())
+        assertEquals(1, recorder.appendFlushes)
+        assertEquals(1, recorder.rewriteFlushes)
+
+        val reloaded = TraceRecorder(temp.root, { 100L }, header = header()).also { it.load() }
+        assertEquals(3, reloaded.eventCount())
+        assertEquals(recorder.exportText(header()), reloaded.exportText(header()))
+    }
+
+    @Test
+    fun loadAsyncMergesDiskBeforeBufferedAndAppendsBufferedLines() {
+        val source = TraceRecorder(temp.root, { 0L }, header = header())
+        source.enabled = true
+        source.record(TraceAction.START, state())
+        source.record(TraceAction.LETTER, state(before = "d"), char = "d")
+        source.flush()
+        val diskText = tracesFile().readText()
+
+        val executor = ManualExecutor()
+        val recorder = TraceRecorder(temp.root, { 1_000L }, header = header(), ioExecutor = executor)
+        recorder.loadAsync()
+        recorder.enabled = true
+        recorder.record(TraceAction.LETTER, state(before = "b"), char = "b")
+        recorder.record(TraceAction.LETTER, state(before = "bb"), char = "m")
+        assertFalse(recorder.exportText(header()).contains("\"char\":\"d\""))
+        assertEquals(1, executor.pending)
+        executor.drain()
+        assertEquals(4, recorder.eventCount())
+        assertEquals(diskText, tracesFile().readText())
+        val merged = recorder.exportText(header()).trimEnd('\n').split('\n')
+        assertEquals(5, merged.size)
+        assertTrue(merged[2].contains("\"char\":\"d\""))
+        assertTrue(merged[3].contains("\"char\":\"b\""))
+        assertTrue(merged[4].contains("\"char\":\"m\""))
+        val mergedBytes = recorder.exportText(header()).toByteArray(Charsets.UTF_8).size
+        assertEquals(mergedBytes, recorder.byteSize())
+
+        recorder.flush()
+        executor.drain()
+        assertEquals(0, recorder.rewriteFlushes)
+        assertEquals(1, recorder.appendFlushes)
+        assertEquals(recorder.exportText(header()), tracesFile().readText())
+        assertEquals(tracesFile().length().toInt(), recorder.byteSize())
+        val reloaded = TraceRecorder(temp.root, { 1_000L }, header = header()).also { it.load() }
+        assertEquals(4, reloaded.eventCount())
+        assertEquals(recorder.exportText(header()), reloaded.exportText(header()))
+    }
+
+    @Test
+    fun loadAsyncCapsMergesAndForcesRewriteWhenPruned() {
+        val rootA = temp.newFolder("capped-load")
+        val sourceA = TraceRecorder(rootA, { 0L }, header = header())
+        sourceA.enabled = true
+        for (i in 1..4) sourceA.record(TraceAction.LETTER, state(before = "w$i"), char = "$i")
+        sourceA.flush()
+
+        val execA = ManualExecutor()
+        val capped = TraceRecorder(rootA, { 0L }, maxEvents = 3, header = header(), ioExecutor = execA)
+        capped.enabled = true
+        capped.loadAsync()
+        execA.drain()
+        assertEquals(3, capped.eventCount())
+        val loadedLines = eventLines(capped.exportText(header()))
+        assertEquals(3, loadedLines.size)
+        assertTrue(loadedLines.first().contains("\"char\":\"2\""))
+        assertTrue(loadedLines.last().contains("\"char\":\"4\""))
+        capped.record(TraceAction.LETTER, state(before = "w5"), char = "5")
+        capped.flush()
+        execA.drain()
+        assertEquals(1, capped.rewriteFlushes)
+        assertEquals(0, capped.appendFlushes)
+        assertEquals(capped.exportText(header()), tracesFile(rootA).readText())
+        assertTrue(tracesFile(rootA).readText().contains("\"char\":\"5\""))
+
+        val rootB = temp.newFolder("merged-capped")
+        val sourceB = TraceRecorder(rootB, { 0L }, header = header())
+        sourceB.enabled = true
+        for (i in 1..4) sourceB.record(TraceAction.LETTER, state(before = "w$i"), char = "$i")
+        sourceB.flush()
+
+        val execB = ManualExecutor()
+        val merged = TraceRecorder(rootB, { 0L }, maxEvents = 3, header = header(), ioExecutor = execB)
+        merged.loadAsync()
+        merged.enabled = true
+        merged.record(TraceAction.LETTER, state(before = "b1"), char = "b")
+        merged.record(TraceAction.LETTER, state(before = "b2"), char = "m")
+        assertEquals(1, execB.pending)
+        execB.drain()
+        assertEquals(3, merged.eventCount())
+        val mergedLines = eventLines(merged.exportText(header()))
+        assertEquals(3, mergedLines.size)
+        assertTrue(mergedLines[0].contains("\"char\":\"4\""))
+        assertTrue(mergedLines[1].contains("\"char\":\"b\""))
+        assertTrue(mergedLines[2].contains("\"char\":\"m\""))
+        merged.flush()
+        execB.drain()
+        assertEquals(1, merged.rewriteFlushes)
+        assertEquals(0, merged.appendFlushes)
+        assertEquals(merged.exportText(header()), tracesFile(rootB).readText())
+    }
+
+    @Test
+    fun loadAsyncMissingFileKeepsBufferedEvents() {
+        val executor = ManualExecutor()
+        val recorder = TraceRecorder(temp.root, { 0L }, header = header(), ioExecutor = executor)
+        recorder.loadAsync()
+        recorder.enabled = true
+        recorder.record(TraceAction.START, state())
+        recorder.record(TraceAction.LETTER, state(before = "a"), char = "a")
+        executor.drain()
+        assertEquals(2, recorder.eventCount())
+        assertFalse(tracesFile().exists())
+        recorder.flush()
+        executor.drain()
+        assertEquals(1, recorder.rewriteFlushes)
+        assertEquals(0, recorder.appendFlushes)
+        assertEquals(recorder.exportText(header()), tracesFile().readText())
+    }
+
+    @Test
+    fun clearInvalidatesQueuedLoadAsyncAndFlushWithoutResurrection() {
+        val source = TraceRecorder(temp.root, { 0L }, header = header())
+        source.enabled = true
+        source.record(TraceAction.START, state())
+        source.record(TraceAction.LETTER, state(before = "o"), char = "o")
+        source.flush()
+        assertTrue(tracesFile().isFile)
+        val emptyExport = TraceRecorder(temp.root, { 0L }, header = header()).exportText(header())
+
+        val executor = ManualExecutor()
+        val recorder = TraceRecorder(temp.root, { 0L }, header = header(), ioExecutor = executor)
+        recorder.loadAsync()
+        recorder.clear()
+        executor.drain()
+        assertEquals(0, recorder.eventCount())
+        assertFalse(tracesFile().exists())
+        assertEquals(emptyExport, recorder.exportText(header()))
+
+        val rootFlush = temp.newFolder("clear-flush")
+        val execFlush = ManualExecutor()
+        val flushing = TraceRecorder(rootFlush, { 0L }, header = header(), ioExecutor = execFlush)
+        flushing.enabled = true
+        flushing.record(TraceAction.START, state())
+        flushing.flush()
+        flushing.clear()
+        execFlush.drain()
+        assertFalse(tracesFile(rootFlush).exists())
+        assertEquals(0, flushing.eventCount())
+        assertEquals(0, flushing.rewriteFlushes)
+
+        flushing.record(TraceAction.LETTER, state(before = "n"), char = "n")
+        flushing.flush()
+        execFlush.drain()
+        assertTrue(tracesFile(rootFlush).isFile)
+        val text = tracesFile(rootFlush).readText()
+        assertEquals(flushing.exportText(header()), text)
+        assertFalse(text.contains("\"action\":\"START\""))
+        assertTrue(text.contains("\"action\":\"LETTER\""))
+        assertEquals(1, flushing.rewriteFlushes)
+        assertEquals(0, flushing.appendFlushes)
+    }
+
+    @Test
+    fun cancelPendingFlushSkipsQueuedFlushesButKeepsBufferedEvents() {
+        val executor = ManualExecutor()
+        val recorder = TraceRecorder(temp.root, { 0L }, header = header(), ioExecutor = executor)
+        recorder.enabled = true
+        recorder.record(TraceAction.START, state())
+        recorder.flush()
+        recorder.cancelPendingFlush()
+        executor.drain()
+        assertFalse(tracesFile().exists())
+        assertEquals(1, recorder.eventCount())
+        assertEquals(0, recorder.rewriteFlushes)
+
+        recorder.record(TraceAction.LETTER, state(before = "a"), char = "a")
+        recorder.flush()
+        recorder.flush()
+        recorder.cancelPendingFlush()
+        executor.drain()
+        assertFalse(tracesFile().exists())
+        assertEquals(2, recorder.eventCount())
+        assertEquals(0, recorder.rewriteFlushes)
+        assertEquals(0, recorder.appendFlushes)
+
+        recorder.flush()
+        executor.drain()
+        assertTrue(tracesFile().isFile)
+        assertEquals(1, recorder.rewriteFlushes)
+        assertEquals(recorder.exportText(header()), tracesFile().readText())
+        assertEquals(2, recorder.eventCount())
+    }
+
+    @Test
+    fun disablingBeforeDrainPersistsCapturedEventsButRejectsNewOnes() {
+        val executor = ManualExecutor()
+        val recorder = TraceRecorder(temp.root, { 0L }, header = header(), ioExecutor = executor)
+        recorder.enabled = true
+        recorder.record(TraceAction.START, state())
+        recorder.record(TraceAction.STOP, state())
+        recorder.flush()
+        recorder.enabled = false
+        executor.drain()
+        assertTrue(tracesFile().isFile)
+        val text = tracesFile().readText()
+        assertEquals(recorder.exportText(header()), text)
+        assertTrue(text.contains("\"action\":\"START\""))
+        assertTrue(text.contains("\"action\":\"STOP\""))
+        assertEquals(2, recorder.eventCount())
+
+        recorder.record(TraceAction.LETTER, state(before = "z"), char = "z")
+        assertEquals(2, recorder.eventCount())
+        recorder.flush()
+        executor.drain()
+        assertEquals(text, tracesFile().readText())
+        assertEquals(1, recorder.rewriteFlushes)
+        assertEquals(0, recorder.appendFlushes)
+
+        val rootEmpty = temp.newFolder("disabled-empty")
+        val execEmpty = ManualExecutor()
+        val disabled = TraceRecorder(rootEmpty, { 0L }, header = header(), ioExecutor = execEmpty)
+        disabled.flush()
+        execEmpty.drain()
+        assertFalse(tracesFile(rootEmpty).exists())
+        assertEquals(0, disabled.rewriteFlushes)
+    }
+
+    @Test
+    fun missingOrTamperedFileFallsBackToRewrite() {
+        val executor = ManualExecutor()
+        val recorder = TraceRecorder(temp.root, { 0L }, header = header(), ioExecutor = executor)
+        recorder.enabled = true
+        recorder.record(TraceAction.START, state())
+        recorder.flush()
+        executor.drain()
+        assertEquals(1, recorder.rewriteFlushes)
+
+        val file = tracesFile()
+        assertTrue(file.delete())
+        recorder.record(TraceAction.LETTER, state(before = "a"), char = "a")
+        recorder.flush()
+        executor.drain()
+        assertTrue(file.isFile)
+        assertEquals(2, recorder.rewriteFlushes)
+        assertEquals(0, recorder.appendFlushes)
+        assertEquals(recorder.exportText(header()), file.readText())
+
+        file.writeText(file.readText() + "garbage\n")
+        recorder.record(TraceAction.LETTER, state(before = "ab"), char = "b")
+        recorder.flush()
+        executor.drain()
+        assertEquals(3, recorder.rewriteFlushes)
+        assertEquals(0, recorder.appendFlushes)
+        assertEquals(recorder.exportText(header()), file.readText())
+        assertFalse(file.readText().contains("garbage"))
+    }
+
+    @Test
+    fun prunedOrCorruptDiskStateForcesCompactRewrite() {
+        val pruneRoot = temp.newFolder("prune")
+        val execPrune = ManualExecutor()
+        val pruned = TraceRecorder(pruneRoot, { 0L }, maxEvents = 2, header = header(), ioExecutor = execPrune)
+        pruned.enabled = true
+        pruned.record(TraceAction.START, state())
+        pruned.record(TraceAction.LETTER, state(before = "a"), char = "a")
+        pruned.flush()
+        execPrune.drain()
+        assertEquals(1, pruned.rewriteFlushes)
+        assertTrue(tracesFile(pruneRoot).readText().contains("\"action\":\"START\""))
+        pruned.record(TraceAction.LETTER, state(before = "ab"), char = "b")
+        pruned.flush()
+        execPrune.drain()
+        assertEquals(2, pruned.rewriteFlushes)
+        assertEquals(0, pruned.appendFlushes)
+        assertEquals(pruned.exportText(header()), tracesFile(pruneRoot).readText())
+        assertFalse(tracesFile(pruneRoot).readText().contains("\"action\":\"START\""))
+
+        val corruptRoot = temp.newFolder("corrupt")
+        val source = TraceRecorder(corruptRoot, { 0L }, header = header())
+        source.enabled = true
+        source.record(TraceAction.START, state())
+        source.flush()
+        val corruptFile = tracesFile(corruptRoot)
+        corruptFile.appendText("garbage line\n")
+        val execCorrupt = ManualExecutor()
+        val loaded = TraceRecorder(corruptRoot, { 0L }, header = header(), ioExecutor = execCorrupt)
+        loaded.loadAsync()
+        execCorrupt.drain()
+        assertEquals(1, loaded.eventCount())
+        loaded.enabled = true
+        loaded.record(TraceAction.STOP, state())
+        loaded.flush()
+        execCorrupt.drain()
+        assertEquals(1, loaded.rewriteFlushes)
+        assertEquals(0, loaded.appendFlushes)
+        val fixed = corruptFile.readText()
+        assertFalse(fixed.contains("garbage"))
+        assertEquals(loaded.exportText(header()), fixed)
+        assertEquals(2, loaded.eventCount())
+    }
+
+    @Test
+    fun blockingLoadRunsOnIoExecutorAndCompletesBeforeReturning() {
+        val source = TraceRecorder(temp.root, { 0L }, header = header())
+        source.enabled = true
+        source.record(TraceAction.START, state())
+        source.flush()
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val loaded = TraceRecorder(temp.root, { 0L }, header = header(), ioExecutor = pool)
+            loaded.load()
+            assertEquals(1, loaded.eventCount())
+            assertEquals(source.exportText(header()), loaded.exportText(header()))
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun byteSizeMatchesFlushWithPruningAndLoads() {
+        val tinyHeader = TraceHeader("", 0, 0, "")
+        var now = 0L
+        val recorder = TraceRecorder(temp.root, { now }, maxBytes = 500, header = tinyHeader)
+        recorder.enabled = true
+        for (i in 1..10) {
+            now = i.toLong()
+            recorder.record(TraceAction.BOUNDARY, state())
+        }
+        assertEquals(10, recorder.eventCount())
+        val predicted = recorder.byteSize()
+        assertTrue(predicted <= 500)
+        recorder.flush()
+        assertEquals(tracesFile().length().toInt(), predicted)
+        assertEquals(predicted, recorder.byteSize())
+        assertTrue(recorder.eventCount() < 10)
+        assertEquals(tracesFile().length().toInt(), recorder.byteSize())
+        val loaded = TraceRecorder(temp.root, { now }, maxBytes = 500, header = tinyHeader).also { it.load() }
+        assertEquals(recorder.byteSize(), loaded.byteSize())
+        assertEquals(tracesFile().length().toInt(), loaded.byteSize())
+    }
+
+    @Test
+    fun asyncWriteFailureLeavesBufferIntactAndDoesNotThrow() {
+        val blocked = File(temp.root, "teclado_blood")
+        blocked.writeText("not a directory")
+        val executor = ManualExecutor()
+        val recorder = TraceRecorder(temp.root, { 0L }, header = header(), ioExecutor = executor)
+        recorder.enabled = true
+        recorder.record(TraceAction.START, state())
+        recorder.flush()
+        executor.drain()
+        assertEquals(1, recorder.eventCount())
+        assertEquals(0, recorder.rewriteFlushes)
+        assertEquals("not a directory", blocked.readText())
+    }
+
+    @Test
+    fun v2EventLinesHaveSchemaOrderAndLeanStop() {
+        var now = 0L
+        val recorder = TraceRecorder(temp.root, { now }, header = header())
+        recorder.enabled = true
+
+        now = 10L
+        recorder.record(
+            TraceAction.RESULT,
+            state(
+                request = "ForWord",
+                word = "hola",
+                chips = listOf(TraceChip("CORRECTION", 1, "hola2")),
+            ),
+            requestId = 7L,
+            latencyMs = 42L,
+            outcome = "ok",
+        )
+        for ((index, outcome) in listOf("stale", "error", "cancelled").withIndex()) {
+            now = 20L + index
+            recorder.record(
+                TraceAction.RESULT,
+                state(request = "ForNextWord", prev1 = "Hola"),
+                requestId = 8L + index,
+                latencyMs = 5L,
+                outcome = outcome,
+            )
+        }
+        now = 30L
+        recorder.record(
+            TraceAction.HOST,
+            state(request = "ForWord"),
+            op = "chip_apply",
+            hostOk = false,
+            failed = listOf("finish_composing", "delete_surrounding"),
+            decision = "Replace",
+            deleteCount = 4L,
+        )
+        now = 31L
+        recorder.record(
+            TraceAction.HOST,
+            state(request = "ForWord"),
+            op = "sync_composition",
+            hostOk = true,
+        )
+        now = 32L
+        recorder.record(
+            TraceAction.HOST,
+            state(),
+            op = "reset_composition",
+            hostOk = true,
+        )
+        now = 40L
+        recorder.record(TraceAction.STOP, state(), stopReason = "field_end")
+
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(8, lines.size)
+        assertEquals(
+            "{\"t\":10,\"action\":\"RESULT\",\"request\":\"ForWord\",\"request_id\":7," +
+                "\"latency_ms\":42,\"outcome\":\"ok\",\"word\":\"hola\",\"composition\":\"\"," +
+                "\"chips\":[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"hola2\"}]," +
+                "\"before\":\"\",\"after\":\"\",\"prev1\":\"\",\"prev2\":\"\"," +
+                "\"pack\":\"es 0.2.3\",\"engine\":\"READY\",\"autocorrect\":false," +
+                "\"suggestions\":true}",
+            lines[0],
+        )
+        assertEquals(
+            setOf(
+                "t", "action", "request", "request_id", "latency_ms", "outcome",
+                "word", "composition", "chips", "before", "after", "prev1", "prev2",
+                "pack", "engine", "autocorrect", "suggestions",
+            ),
+            topLevelKeys(lines[0]),
+        )
+        assertEquals(listOf("stale", "error", "cancelled"), lines.subList(1, 4).map {
+            Regex("\"outcome\":\"([a-z]+)\"").find(it)!!.groupValues[1]
+        })
+        assertEquals(
+            "{\"t\":30,\"action\":\"HOST\",\"op\":\"chip_apply\",\"ok\":false," +
+                "\"failed\":[\"finish_composing\",\"delete_surrounding\"]," +
+                "\"decision\":\"Replace\",\"delete_count\":4," +
+                "\"before\":\"\",\"after\":\"\",\"word\":\"\",\"composition\":\"\"," +
+                "\"prev1\":\"\",\"prev2\":\"\",\"request\":\"ForWord\",\"pack\":\"es 0.2.3\"," +
+                "\"engine\":\"READY\",\"autocorrect\":false,\"suggestions\":true,\"chips\":[]}",
+            lines[4],
+        )
+        assertEquals(
+            setOf(
+                "t", "action", "op", "ok", "failed", "decision", "delete_count",
+                "before", "after", "word", "composition", "prev1", "prev2", "request",
+                "pack", "engine", "autocorrect", "suggestions", "chips",
+            ),
+            topLevelKeys(lines[4]),
+        )
+        assertEquals(
+            setOf(
+                "t", "action", "op", "ok", "failed", "before", "after", "word",
+                "composition", "prev1", "prev2", "request", "pack", "engine",
+                "autocorrect", "suggestions", "chips",
+            ),
+            topLevelKeys(lines[5]),
+        )
+        assertFalse(lines[5].contains("\"decision\""))
+        assertFalse(lines[5].contains("\"delete_count\""))
+        assertTrue(lines[5].contains("\"op\":\"sync_composition\""))
+        assertEquals("{\"t\":40,\"action\":\"STOP\",\"reason\":\"field_end\"}", lines[7])
+        assertEquals(setOf("t", "action", "reason"), topLevelKeys(lines[7]))
+        assertFalse(lines[7].contains("\"before\""))
+
+        recorder.flush()
+        val reloaded = TraceRecorder(temp.root, { now }, header = header()).also { it.load() }
+        assertEquals(8, reloaded.eventCount())
+        assertEquals(recorder.exportText(header()), reloaded.exportText(header()))
+    }
+
+    @Test
+    fun canonicalV2LoadFlushesAppendOnlyAndRoundTripsExportTextAndLoadAsync() {
+        var now = 0L
+        val source = TraceRecorder(temp.root, { now }, header = header())
+        source.enabled = true
+        now = 10L
+        source.record(TraceAction.START, state())
+        now = 20L
+        source.record(
+            TraceAction.RESULT,
+            state(request = "ForWord", word = "hola"),
+            requestId = 1L,
+            latencyMs = 8L,
+            outcome = "ok",
+        )
+        now = 30L
+        source.record(
+            TraceAction.HOST,
+            state(request = "ForWord"),
+            op = "sync_composition",
+            hostOk = true,
+        )
+        now = 40L
+        source.record(TraceAction.STOP, state(), stopReason = "field_end")
+        source.flush()
+        val canonical = tracesFile().readText()
+
+        val loader = TraceRecorder(temp.root, { now }, header = header())
+        loader.load()
+        assertEquals(4, loader.eventCount())
+        assertEquals(canonical, loader.exportText(header()))
+        loader.enabled = true
+        now = 50L
+        loader.record(TraceAction.LETTER, state(before = "h", word = "h"), char = "h")
+        loader.flush()
+        assertEquals(0, loader.rewriteFlushes)
+        assertEquals(1, loader.appendFlushes)
+        val appended = tracesFile().readText()
+        assertTrue(appended.startsWith(canonical))
+        assertEquals(loader.exportText(header()), appended)
+
+        val executor = ManualExecutor()
+        val async = TraceRecorder(temp.root, { now }, header = header(), ioExecutor = executor)
+        async.loadAsync()
+        executor.drain()
+        assertEquals(5, async.eventCount())
+        assertEquals(appended, async.exportText(header()))
+    }
+
+    @Test
+    fun v1LoadRewritesToV2OnNextFlushThenAppendsIncrementally() {
+        val legacy = LEGACY_HEADER_LINE + "\n" +
+            "{\"t\":10,\"action\":\"START\",\"before\":\"\",\"after\":\"\",\"word\":\"\"," +
+            "\"composition\":\"\",\"prev1\":\"\",\"prev2\":\"\",\"request\":\"\"," +
+            "\"pack\":\"\",\"engine\":\"IDLE\",\"autocorrect\":false," +
+            "\"suggestions\":true,\"chips\":[]}\n" +
+            "{\"t\":20,\"action\":\"STOP\"}\n"
+        tracesFile().parentFile?.mkdirs()
+        tracesFile().writeText(legacy)
+
+        val recorder = TraceRecorder(temp.root, { 1_000L }, header = header())
+        recorder.load()
+        assertEquals(2, recorder.eventCount())
+        val exported = recorder.exportText(header())
+        assertTrue(exported.startsWith(HEADER_LINE + "\n"))
+        assertTrue(exported.contains("{\"t\":20,\"action\":\"STOP\",\"reason\":\"disabled\"}"))
+        assertTrue(exported.contains("\"pack\":\"\",\"engine\":\"IDLE\""))
+
+        recorder.enabled = true
+        recorder.flush()
+        assertEquals(1, recorder.rewriteFlushes)
+        assertEquals(0, recorder.appendFlushes)
+        assertEquals(exported, tracesFile().readText())
+
+        recorder.record(TraceAction.LETTER, state(before = "a", word = "a"), char = "a")
+        recorder.flush()
+        assertEquals(1, recorder.rewriteFlushes)
+        assertEquals(1, recorder.appendFlushes)
+        val appended = tracesFile().readText()
+        assertTrue(appended.startsWith(exported))
+        val reloaded = TraceRecorder(temp.root, { 1_000L }, header = header()).also { it.load() }
+        assertEquals(3, reloaded.eventCount())
+        assertEquals(recorder.exportText(header()), reloaded.exportText(header()))
+    }
+
+    @Test
+    fun loadAsyncAcceptsV1AndMergesBufferedEventsBeforeRewriting() {
+        val legacy = LEGACY_HEADER_LINE + "\n" +
+            "{\"t\":5,\"action\":\"START\",\"suggestions\":true}\n"
+        tracesFile().parentFile?.mkdirs()
+        tracesFile().writeText(legacy)
+
+        val executor = ManualExecutor()
+        val recorder = TraceRecorder(temp.root, { 500L }, header = header(), ioExecutor = executor)
+        recorder.loadAsync()
+        recorder.enabled = true
+        recorder.record(TraceAction.LETTER, state(before = "n"), char = "n")
+        executor.drain()
+        assertEquals(2, recorder.eventCount())
+        val merged = eventLines(recorder.exportText(header()))
+        assertEquals(2, merged.size)
+        assertTrue(merged[0].contains("\"action\":\"START\""))
+        assertTrue(merged[1].contains("\"char\":\"n\""))
+
+        recorder.flush()
+        executor.drain()
+        assertEquals(1, recorder.rewriteFlushes)
+        assertEquals(0, recorder.appendFlushes)
+        val rewritten = tracesFile().readText()
+        assertTrue(rewritten.startsWith(HEADER_LINE + "\n"))
+        assertEquals(recorder.exportText(header()), rewritten)
+    }
+
+    @Test
+    fun v2LoadSkipsMalformedLinesAndNormalizesUnknownEnums() {
+        val root = temp.newFolder("v2-malformed")
+        val file = tracesFile(root)
+        file.parentFile?.mkdirs()
+        val validResult = "{\"t\":1,\"action\":\"RESULT\",\"request\":\"ForWord\"," +
+            "\"request_id\":1,\"latency_ms\":9,\"outcome\":\"ok\",\"word\":\"hola\"," +
+            "\"composition\":\"\",\"chips\":[],\"before\":\"\",\"after\":\"\"," +
+            "\"prev1\":\"\",\"prev2\":\"\",\"pack\":\"es 1\",\"engine\":\"READY\"," +
+            "\"autocorrect\":false,\"suggestions\":true}"
+        val normalizedHost = "{\"t\":2,\"action\":\"HOST\",\"op\":\"sync_composition\"," +
+            "\"ok\":false,\"failed\":[\"bogus\",\"finish_composing\",\"bogus\"]," +
+            "\"decision\":\"weird\",\"delete_count\":3,\"before\":\"\",\"after\":\"\"," +
+            "\"word\":\"\",\"composition\":\"\",\"prev1\":\"\",\"prev2\":\"\"," +
+            "\"request\":\"ForWord\",\"pack\":\"es 1\",\"engine\":\"READY\"," +
+            "\"autocorrect\":false,\"suggestions\":true,\"chips\":[]}"
+        val text = buildString {
+            append(HEADER_LINE).append('\n')
+            append(validResult).append('\n')
+            append(normalizedHost).append('\n')
+            append("{\"t\":3,\"action\":\"RESULT\",\"request\":\"ForWord\",\"request_id\":2,\"latency_ms\":1}\n")
+            append("{\"t\":4,\"action\":\"RESULT\",\"request\":\"ForWord\",\"request_id\":2,\"latency_ms\":1,\"outcome\":\"bogus\"}\n")
+            append("{\"t\":5,\"action\":\"RESULT\",\"request\":\"ForWord\",\"request_id\":2,\"latency_ms\":-1,\"outcome\":\"ok\"}\n")
+            append("{\"t\":6,\"action\":\"RESULT\",\"request\":\"ForWord\",\"request_id\":\"x\",\"latency_ms\":1,\"outcome\":\"ok\"}\n")
+            append("{\"t\":7,\"action\":\"HOST\",\"op\":\"bogus\",\"ok\":true,\"failed\":[]}\n")
+            append("{\"t\":8,\"action\":\"HOST\",\"op\":\"chip_apply\",\"ok\":true,\"failed\":\"x\"}\n")
+            append("{\"t\":9,\"action\":\"HOST\",\"op\":\"chip_apply\",\"ok\":\"yes\",\"failed\":[]}\n")
+            append("{\"t\":10,\"action\":\"HOST\",\"op\":\"chip_apply\",\"ok\":true,\"failed\":[],\"delete_count\":-2}\n")
+            append("{\"t\":11,\"action\":\"STOP\",\"reason\":5}\n")
+        }
+        file.writeText(text)
+
+        val recorder = TraceRecorder(root, { 0L }, header = header()).also { it.load() }
+        assertEquals(2, recorder.eventCount())
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(2, lines.size)
+        assertTrue(lines[0].contains("\"outcome\":\"ok\""))
+        assertTrue(lines[1].contains("\"failed\":[\"other\",\"finish_composing\"]"))
+        assertTrue(lines[1].contains("\"decision\":\"other\""))
+        assertTrue(lines[1].contains("\"delete_count\":3"))
+
+        val unknownRoot = temp.newFolder("unknown-format")
+        tracesFile(unknownRoot).parentFile?.mkdirs()
+        tracesFile(unknownRoot).writeText(
+            HEADER_LINE.replace("bloodboard-traces-v2", "bloodboard-traces-v9") + "\n" +
+                validResult + "\n",
+        )
+        val unknown = TraceRecorder(unknownRoot, { 0L }, header = header()).also { it.load() }
+        assertEquals(0, unknown.eventCount())
+    }
+
+    @Test
+    fun recordDropsInvalidV2ShapesAndNormalizesFields() {
+        val recorder = TraceRecorder(temp.root, { 100L }, header = header())
+        recorder.enabled = true
+        recorder.record(TraceAction.RESULT, state(), requestId = 1L, outcome = "ok")
+        recorder.record(TraceAction.RESULT, state(), requestId = 1L, latencyMs = 1L, outcome = "bogus")
+        recorder.record(TraceAction.RESULT, state(), requestId = 1L, latencyMs = -5L, outcome = "ok")
+        recorder.record(TraceAction.HOST, state(), hostOk = true)
+        recorder.record(TraceAction.HOST, state(), op = "bogus", hostOk = true)
+        recorder.record(TraceAction.HOST, state(), op = "chip_apply")
+        recorder.record(
+            TraceAction.HOST,
+            state(request = "ForWord"),
+            op = "chip_apply",
+            hostOk = true,
+            failed = listOf("bogus", "delete_surrounding", "bogus"),
+            decision = "Weird",
+            deleteCount = -2L,
+        )
+        recorder.record(TraceAction.STOP, state())
+        recorder.record(TraceAction.STOP, state(), stopReason = "field_end")
+        assertEquals(4, recorder.eventCount())
+
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(4, lines.size)
+        assertTrue(lines[0].contains("\"latency_ms\":0,\"outcome\":\"ok\""))
+        assertTrue(lines[1].contains("\"failed\":[\"other\",\"delete_surrounding\"]"))
+        assertTrue(lines[1].contains("\"decision\":\"other\""))
+        assertTrue(lines[1].contains("\"delete_count\":0"))
+        assertEquals("{\"t\":0,\"action\":\"STOP\",\"reason\":\"disabled\"}", lines[2])
+        assertEquals("{\"t\":0,\"action\":\"STOP\",\"reason\":\"field_end\"}", lines[3])
+    }
+
+    @Test
+    fun v2CapsAndByteSizeCoverResultHostAndStop() {
+        val tinyHeader = TraceHeader("", 0, 0, "")
+        var now = 0L
+        val recorder = TraceRecorder(temp.root, { now }, maxBytes = 700, header = tinyHeader)
+        recorder.enabled = true
+        for (i in 1..20) {
+            now = i * 10L
+            recorder.record(
+                TraceAction.RESULT,
+                state(
+                    request = "ForWord",
+                    word = "w$i",
+                    pack = "",
+                    engine = "",
+                    chips = listOf(TraceChip("CORRECTION", 1, "w${i}x")),
+                ),
+                requestId = i.toLong(),
+                latencyMs = i.toLong(),
+                outcome = if (i % 2 == 0) "ok" else "stale",
+            )
+            recorder.record(
+                TraceAction.HOST,
+                state(request = "ForWord", pack = "", engine = ""),
+                op = "sync_composition",
+                hostOk = i % 2 == 0,
+                failed = if (i % 2 == 0) emptyList() else listOf("set_composing"),
+            )
+        }
+        recorder.record(TraceAction.STOP, state(pack = "", engine = ""), stopReason = "field_end")
+        val predicted = recorder.byteSize()
+        assertTrue(predicted <= 700)
+        recorder.flush()
+        assertEquals(tracesFile().length().toInt(), predicted)
+        assertEquals(predicted, recorder.byteSize())
+        val exported = recorder.exportText(tinyHeader)
+        assertTrue(exported.trimEnd('\n').endsWith("{\"t\":200,\"action\":\"STOP\",\"reason\":\"field_end\"}"))
+        val loaded = TraceRecorder(temp.root, { now }, maxBytes = 700, header = tinyHeader)
+            .also { it.load() }
+        assertEquals(recorder.eventCount(), loaded.eventCount())
+        assertEquals(recorder.byteSize(), loaded.byteSize())
+        assertEquals(exported, loaded.exportText(tinyHeader))
+
+        val capRoot = temp.newFolder("v2-events-cap")
+        now = 0L
+        val capped = TraceRecorder(capRoot, { now }, maxEvents = 3, header = tinyHeader)
+        capped.enabled = true
+        for (i in 1..5) {
+            now = 300L + i
+            capped.record(
+                TraceAction.HOST,
+                state(pack = "", engine = ""),
+                op = "reset_composition",
+                hostOk = true,
+            )
+        }
+        assertEquals(3, capped.eventCount())
+        val kept = eventLines(capped.exportText(tinyHeader))
+        assertEquals(3, kept.size)
+        assertTrue(kept.first().startsWith("{\"t\":303,"))
+        assertTrue(kept.last().startsWith("{\"t\":305,"))
+    }
+
+    @Test
+    fun recordCompletesWhileFlushSerializationIsBlockedOnWorker() {
+        val executor = ManualExecutor()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val recorder = TraceRecorder(
+            temp.root,
+            { 0L },
+            header = header(),
+            ioExecutor = executor,
+            eventLine = { event, st ->
+                if (st.word == "halt") {
+                    entered.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+                traceEventLine(event, st)
+            },
+        )
+        recorder.enabled = true
+        recorder.record(TraceAction.LETTER, state(word = "halt"), char = "h")
+        recorder.flush()
+        val worker = Thread { executor.drain() }
+        worker.start()
+        try {
+            assertTrue(entered.await(10, TimeUnit.SECONDS))
+            val done = CountDownLatch(1)
+            val recordThread = Thread {
+                recorder.record(TraceAction.LETTER, state(word = "main"), char = "m")
+                done.countDown()
+            }
+            recordThread.start()
+            assertTrue("record blocked while worker serialized", done.await(10, TimeUnit.SECONDS))
+            recordThread.join(5_000)
+        } finally {
+            release.countDown()
+            worker.join(10_000)
+        }
+        assertFalse(worker.isAlive)
+
+        assertEquals(2, recorder.eventCount())
+        recorder.flush()
+        executor.drain()
+        val text = tracesFile().readText()
+        assertEquals(2, eventLines(text).size)
+        assertEquals(recorder.exportText(header()), text)
+    }
+
+    @Test
+    fun byteSizeSerializesOutsideTheRecorderLock() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val recorder = TraceRecorder(
+            temp.root,
+            { 0L },
+            maxEvents = 2000,
+            header = header(),
+            eventLine = { event, st ->
+                if (st.word == "halt") {
+                    entered.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+                traceEventLine(event, st)
+            },
+        )
+        recorder.enabled = true
+        for (i in 0 until 100) {
+            recorder.record(TraceAction.LETTER, state(word = "w$i"), char = "a")
+        }
+        recorder.record(TraceAction.LETTER, state(word = "halt"), char = "h")
+        val sizeResult = AtomicReference<Int>()
+        val sizeThread = Thread { sizeResult.set(recorder.byteSize()) }
+        sizeThread.start()
+        try {
+            assertTrue(entered.await(10, TimeUnit.SECONDS))
+            val done = CountDownLatch(1)
+            val recordThread = Thread {
+                recorder.record(TraceAction.LETTER, state(word = "main"), char = "m")
+                done.countDown()
+            }
+            recordThread.start()
+            assertTrue("record blocked while byteSize serialized", done.await(10, TimeUnit.SECONDS))
+            recordThread.join(5_000)
+        } finally {
+            release.countDown()
+            sizeThread.join(10_000)
+        }
+        assertFalse(sizeThread.isAlive)
+        assertTrue((sizeResult.get() ?: 0) > 0)
+        assertEquals(102, recorder.eventCount())
+    }
+
+    @Test
+    fun exportTextSerializesOutsideTheRecorderLock() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val recorder = TraceRecorder(
+            temp.root,
+            { 0L },
+            header = header(),
+            eventLine = { event, st ->
+                if (st.word == "halt") {
+                    entered.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+                traceEventLine(event, st)
+            },
+        )
+        recorder.enabled = true
+        recorder.record(TraceAction.LETTER, state(word = "halt"), char = "h")
+        val exportResult = AtomicReference<String>()
+        val exportThread = Thread { exportResult.set(recorder.exportText(header())) }
+        exportThread.start()
+        try {
+            assertTrue(entered.await(10, TimeUnit.SECONDS))
+            val done = CountDownLatch(1)
+            val recordThread = Thread {
+                recorder.record(TraceAction.LETTER, state(word = "main"), char = "m")
+                done.countDown()
+            }
+            recordThread.start()
+            assertTrue("record blocked while exportText serialized", done.await(10, TimeUnit.SECONDS))
+            recordThread.join(5_000)
+        } finally {
+            release.countDown()
+            exportThread.join(10_000)
+        }
+        assertFalse(exportThread.isAlive)
+        val exported = exportResult.get() ?: ""
+        assertEquals(1, eventLines(exported).size)
+        assertEquals(2, recorder.eventCount())
+    }
+
+    @Test
+    fun loadAsyncMergeSerializesOutsideTheRecorderLockAndMergesNewRecords() {
+        val root = temp.newFolder("merge-lock")
+        val source = TraceRecorder(root, { 0L }, header = header())
+        source.enabled = true
+        source.record(TraceAction.LETTER, state(word = "halt"), char = "d")
+        source.record(TraceAction.LETTER, state(word = "disk2"), char = "e")
+        source.flush()
+        val executor = ManualExecutor()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val haltCalls = AtomicInteger(0)
+        val recorder = TraceRecorder(
+            root,
+            { 1_000L },
+            header = header(),
+            ioExecutor = executor,
+            eventLine = { event, st ->
+                if (st.word == "halt" && haltCalls.incrementAndGet() == 2) {
+                    entered.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+                traceEventLine(event, st)
+            },
+        )
+        recorder.enabled = true
+        recorder.loadAsync()
+        val worker = Thread { executor.drain() }
+        worker.start()
+        try {
+            assertTrue(entered.await(10, TimeUnit.SECONDS))
+            val done = CountDownLatch(1)
+            val recordThread = Thread {
+                recorder.record(TraceAction.LETTER, state(word = "main"), char = "m")
+                done.countDown()
+            }
+            recordThread.start()
+            assertTrue("record blocked while loadAsync merged", done.await(10, TimeUnit.SECONDS))
+            recordThread.join(5_000)
+        } finally {
+            release.countDown()
+            worker.join(10_000)
+        }
+        assertFalse(worker.isAlive)
+        assertEquals(3, recorder.eventCount())
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(3, lines.size)
+        assertEquals(1, lines.count { it.contains("\"char\":\"d\"") })
+        assertEquals(1, lines.count { it.contains("\"char\":\"e\"") })
+        assertEquals(1, lines.count { it.contains("\"char\":\"m\"") })
+    }
+
+    @Test
+    fun largeRewritePruneSizesAndPrunesOutsideTheRecorderLock() {
+        val root = temp.newFolder("large-prune")
+        val executor = ManualExecutor()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val largeSizes = AtomicInteger(0)
+        val recorder = TraceRecorder(
+            root,
+            { 0L },
+            header = header(),
+            ioExecutor = executor,
+            textSize = { text ->
+                if (text.length > 100_000) {
+                    largeSizes.incrementAndGet()
+                    entered.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+                text.toByteArray(Charsets.UTF_8).size
+            },
+        )
+        recorder.enabled = true
+        val bigState = state(
+            before = "a".repeat(256),
+            after = "b".repeat(64),
+            word = "palabra",
+            composition = "palabra",
+            prev1 = "hola",
+            prev2 = "que",
+            request = "ForWord",
+            pack = "es 0.2.3",
+            engine = "READY",
+            autocorrect = true,
+            suggestions = true,
+        )
+        repeat(10_000) {
+            recorder.record(TraceAction.LETTER, bigState, char = "a")
+        }
+        recorder.flush()
+        val worker = Thread { executor.drain() }
+        worker.start()
+        try {
+            assertTrue(entered.await(10, TimeUnit.SECONDS))
+            val done = CountDownLatch(1)
+            val recordThread = Thread {
+                recorder.record(TraceAction.LETTER, bigState, char = "z")
+                done.countDown()
+            }
+            recordThread.start()
+            assertTrue(
+                "record blocked while large rewrite sized/pruned",
+                done.await(10, TimeUnit.SECONDS),
+            )
+            recordThread.join(5_000)
+        } finally {
+            release.countDown()
+            worker.join(20_000)
+        }
+        assertFalse(worker.isAlive)
+        assertEquals(1, largeSizes.get())
+        assertEquals(1, recorder.rewriteFlushes)
+        assertTrue(recorder.eventCount() < 10_001)
+        assertTrue(recorder.eventCount() > 1)
+        val lines = eventLines(tracesFile(root).readText())
+        assertEquals(recorder.eventCount() - 1, lines.size)
+        assertTrue(recorder.exportText(header()).contains("\"char\":\"z\""))
+    }
+
+    @Test
+    fun concurrentRecordsWithFlushByteSizeAndExportStayBoundedAndConsistent() {
+        val root = temp.newFolder("stress")
+        val recorder = TraceRecorder(root, { 0L }, maxEvents = 5000, header = header())
+        recorder.enabled = true
+        val threads = 3
+        val perThread = 80
+        val total = threads * perThread
+        val start = CountDownLatch(1)
+        val producersDone = CountDownLatch(threads)
+        val errors = AtomicReference<Throwable?>(null)
+        val producers = (0 until threads).map { producer ->
+            Thread {
+                try {
+                    start.await()
+                    for (i in 0 until perThread) {
+                        recorder.record(
+                            TraceAction.LETTER,
+                            state(before = "p$producer-$i", word = "w$producer"),
+                            char = "a",
+                        )
+                    }
+                } catch (t: Throwable) {
+                    errors.compareAndSet(null, t)
+                } finally {
+                    producersDone.countDown()
+                }
+            }
+        }
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "stress-traces").apply { isDaemon = true }
+        }
+        val flusherErrors = AtomicReference<Throwable?>(null)
+        val flusherDone = CountDownLatch(1)
+        val flusher = Thread {
+            try {
+                var flushes = 0
+                while (producersDone.count > 0) {
+                    if (flushes < 20) {
+                        flushes++
+                        recorder.flush()
+                    }
+                    assertTrue(recorder.byteSize() >= 0)
+                    val text = recorder.exportText(header())
+                    assertTrue(text.startsWith("{\"format\":\"bloodboard-traces-v2\""))
+                    Thread.yield()
+                }
+            } catch (t: Throwable) {
+                flusherErrors.compareAndSet(null, t)
+            } finally {
+                flusherDone.countDown()
+            }
+        }
+        producers.forEach { it.start() }
+        flusher.start()
+        start.countDown()
+        assertTrue(producersDone.await(20, TimeUnit.SECONDS))
+        assertTrue(flusherDone.await(20, TimeUnit.SECONDS))
+        producers.forEach { it.join(5_000) }
+        flusher.join(5_000)
+        assertNull(errors.get())
+        assertNull(flusherErrors.get())
+        assertEquals(total, recorder.eventCount())
+
+        recorder.flush()
+        executor.shutdown()
+        assertTrue(executor.awaitTermination(20, TimeUnit.SECONDS))
+        val text = tracesFile(root).readText()
+        val lines = eventLines(text)
+        assertEquals(total, lines.size)
+        assertEquals(total, lines.count { it.startsWith("{\"t\":0,\"action\":\"LETTER\"") })
+        assertEquals(recorder.exportText(header()), text)
+        assertEquals(text.toByteArray(Charsets.UTF_8).size, recorder.byteSize())
+        assertTrue(recorder.byteSize() <= TraceRecorder.DEFAULT_MAX_BYTES)
+
+        val reloaded = TraceRecorder(root, { 0L }, maxEvents = 5000, header = header())
+            .also { it.load() }
+        assertEquals(total, reloaded.eventCount())
+        assertEquals(text, reloaded.exportText(header()))
+    }
+
     private companion object {
         const val HEADER_LINE =
+            "{\"format\":\"bloodboard-traces-v2\",\"app\":\"0.1.25-blood\",\"app_code\":26,\"android_api\":35,\"abi\":\"arm64-v8a\"}"
+        const val LEGACY_HEADER_LINE =
             "{\"format\":\"bloodboard-traces-v1\",\"app\":\"0.1.25-blood\",\"app_code\":26,\"android_api\":35,\"abi\":\"arm64-v8a\"}"
     }
 }

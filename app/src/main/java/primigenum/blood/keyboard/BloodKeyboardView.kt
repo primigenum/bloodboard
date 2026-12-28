@@ -50,7 +50,8 @@ class BloodKeyboardView(
     private val typefaces = BloodTypefaces(resources)
 
     private var keyboardTheme: KeyboardTheme = KeyboardTheme.DEFAULT
-    private var borderOverride: String? = null
+    private var accentOverride: String? = null
+    private var textOverride: String? = null
     private var palette: KeyboardPalette = KeyboardPalettes.forTheme(keyboardTheme)
     private var chipCornerRadius = palette.chipRadiusDp * density
     private var windowCornerRadius = palette.windowRadiusDp * density
@@ -211,12 +212,18 @@ class BloodKeyboardView(
     /** Applies persisted theme and suggestion visibility without rebuilding the view. */
     fun setSettings(settings: KeyboardSettings) {
         var changed = false
-        val nextBorderOverride = BorderColorUi.overrideHex(settings, settings.theme)
+        val nextAccentOverride = BorderColorUi.overrideHex(settings, settings.theme, ColorTarget.ACCENT)
+        val nextTextOverride = BorderColorUi.overrideHex(settings, settings.theme, ColorTarget.TEXT)
         val themeChanged = keyboardTheme != settings.theme
-        if (themeChanged || borderOverride != nextBorderOverride) {
+        if (themeChanged || accentOverride != nextAccentOverride || textOverride != nextTextOverride) {
             keyboardTheme = settings.theme
-            borderOverride = nextBorderOverride
-            palette = KeyboardPalettes.forSettings(settings.theme, nextBorderOverride)
+            accentOverride = nextAccentOverride
+            textOverride = nextTextOverride
+            palette = KeyboardPalettes.forSettings(
+                settings.theme,
+                nextAccentOverride,
+                nextTextOverride,
+            )
             chipCornerRadius = palette.chipRadiusDp * density
             windowCornerRadius = palette.windowRadiusDp * density
             if (themeChanged) {
@@ -291,8 +298,7 @@ class BloodKeyboardView(
 
     /** Reflects automatic sentence capitalization from the host editor into the shift key. */
     fun applyAutoCapitalize(active: Boolean) {
-        controller.applyAutoCapitalize(active)
-        invalidate()
+        if (controller.applyAutoCapitalize(active)) invalidate()
     }
 
     /** Bottom navigation/gesture inset kept clear below the bottom key row. */

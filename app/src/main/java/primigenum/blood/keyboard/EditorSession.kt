@@ -6,7 +6,23 @@ import kotlin.math.abs
 // cursor moves and chip commits. Android InputConnection calls go through Editor and
 // engine calls through SuggestionEngine so every transition stays JVM-testable.
 
-private const val SELECTION_TEXT_LIMIT = 1_000_000
+// Upper bound for host text reads that derive or verify the caret prefix: the
+// selection fallback when ExtractedText is unavailable, uncertain composing-span
+// bounds and chip prefix capture/verification/restore. Beyond this bound the action
+// aborts safely (unknown selection, false, null/hostUnsafe) instead of asking the
+// host for a huge document prefix read.
+private const val HOST_TEXT_LIMIT = 4096
+
+// Upper bound for the selection-context scan used by the CHIP snapshot: rebuilding the
+// text before a previous caret that sits before the selection reads at most this many
+// chars backwards so a chip ignored with a far selection never asks for a huge read.
+private const val SELECTION_CONTEXT_SCAN = 4096
+
+// Upper bound for the forward gap read when the previous caret sits after the selection
+// range: the snapshot only keeps 256 chars before that caret, so this covers moderate
+// gaps (e.g. 5004 chars) while staying far from a 1M field read; larger gaps degrade to
+// an empty prefix through the coverage rule in selectionTraceSnapshot.
+private const val SELECTION_GAP_SCAN = 16384
 
 data class EditorExtract(val selectionStart: Int, val selectionEnd: Int)
 
@@ -17,12 +33,43 @@ data class EditorTraceEvent(
     val kind: String? = null,
     val slot: Int? = null,
     val label: String? = null,
+    val textSnapshot: TraceTextSnapshot? = null,
+    val requestId: Long? = null,
+    val latencyMs: Long? = null,
+    val outcome: String? = null,
+    val op: String? = null,
+    val hostOk: Boolean? = null,
+    val failed: List<String> = emptyList(),
+    val decision: String? = null,
+    val deleteCount: Long? = null,
+    val stopReason: String? = null,
+    // Explicit state for read-free v2 events (RESULT/HOST); null keeps the snapshot path.
+    val word: String? = null,
+    val composition: String? = null,
+    val prev1: String? = null,
+    val prev2: String? = null,
+    val request: String? = null,
+    val chips: List<TraceChip>? = null,
 )
 
 private fun boundaryKind(text: String): String = when (text) {
     " " -> "space"
     "\n" -> "enter"
     else -> "punct"
+}
+
+/** Result of verifying a chip deletion against the authoritative host text/caret. */
+private enum class ChipDeleteOutcome {
+    DELETED,
+    NOT_DELETED,
+    CORRUPTED,
+}
+
+/** Result of committing a chip text and verifying the expected host text afterwards. */
+private enum class ChipCommitOutcome {
+    COMMITTED,
+    REJECTED,
+    MISMATCH,
 }
 
 interface Editor {
@@ -91,6 +138,7 @@ class EditorSession(
     private val onChipsChanged: () -> Unit = {},
     private val compositionStyler: (text: String, underline: Boolean) -> CharSequence =
         { text, _ -> text },
+    private val traceClockMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     val word = WordSession()
 
@@ -99,6 +147,17 @@ class EditorSession(
     var selEnd: Int = -1
         private set
     private var compositionCursor: Int = -1
+    // Last composing span reported by the host through onUpdateSelection candidates;
+    // -1 means unknown. Used to refuse rewriting a wider span during underline sync.
+    private var hostComposingStart: Int = -1
+    private var hostComposingEnd: Int = -1
+    // Set when finishComposingText() is rejected: the host may still own a wider
+    // composing region, so writes must re-resolve or abort and underline resyncs wait.
+    private var hostCompositionUncertain: Boolean = false
+    // Set when finishComposingText() accepted the close but the host may keep the
+    // composing span alive (finishKeepsComposing); the next write re-bounds it to the
+    // selection range or caret point before touching text.
+    private var hostSpanNeedsBound: Boolean = false
     private var lastRequestContext: TextContext? = null
     private var lastRequestEngine: SuggestionEngine? = null
     private var lastRequestPosition: Int = -1
@@ -107,12 +166,65 @@ class EditorSession(
     // plain or when the host has not accepted the styled text yet.
     private var underlinedComposition: String? = null
 
+    // Bounded text cache shared by one action's reads; any host write or selection/text
+    // change invalidates it. The key is the session selection the read was taken at.
+    private class CachedText(val text: String, val limit: Int)
+
+    private var beforeCache: CachedText? = null
+    private var afterCache: CachedText? = null
+    private var cacheSelStart: Int = -1
+    private var cacheSelEnd: Int = -1
+
+    // Expected onUpdateSelection ack for our own last write: matching selection and
+    // candidates confirm it without reads or a resend.
+    private class ExpectedAck(
+        val selStart: Int,
+        val selEnd: Int,
+        val candStart: Int,
+        val candEnd: Int,
+    )
+
+    private var expectedAck: ExpectedAck? = null
+    private var selectionConfirmed: Boolean = false
+    // Set once a host callback matches our own expected write in this field; from then on
+    // the expected selection of an accepted write is trusted across lagging callbacks.
+    private var hostAckProven: Boolean = false
+
     // Assigned by the IME service only while recording is enabled and the field is not
-    // private; null keeps the typing path free of tracing work.
+    // private; null keeps the typing path free of tracing work. Dropping the sink discards
+    // any pending traced request without emitting (private field / tracing disabled).
     var traceSink: ((EditorTraceEvent) -> Unit)? = null
+        set(value) {
+            field = value
+            if (value == null) pendingTrace = null
+        }
+
+    private class PendingTrace(
+        val requestId: Long,
+        val token: Long,
+        val request: SuggestionRequest,
+        val sentAtMs: Long,
+    )
+
+    private class HostOps {
+        val failed = LinkedHashSet<String>()
+        var attempted: Boolean = false
+        var deleteCount: Long? = null
+
+        fun record(op: String, ok: Boolean) {
+            attempted = true
+            if (!ok) failed.add(op)
+        }
+    }
+
+    private var traceRequestSeq: Long = 0L
+    private var pendingTrace: PendingTrace? = null
+    private var hostOps: HostOps? = null
 
     val flags: EditorFlags
         get() = word.flags
+    val hostCompositionUnsafe: Boolean
+        get() = hostCompositionUncertain || hostSpanNeedsBound
     var autocorrectEnabled: Boolean
         get() = word.autocorrectEnabled
         set(value) { word.autocorrectEnabled = value }
@@ -137,13 +249,24 @@ class EditorSession(
     val autocorrectSuppressed: Boolean
         get() = word.autocorrectSuppressed
 
-    fun resetField(newFlags: EditorFlags) {
+    fun resetField(newFlags: EditorFlags, keepHostCompositionFlags: Boolean = false) {
         word.resetField(newFlags)
         selStart = -1
         selEnd = -1
         compositionCursor = -1
+        resetHostComposition()
+        // A reset in the same connection (settings/pack change) must not drop the host
+        // protection when the preceding prepare failed to bound a surviving span.
+        if (!keepHostCompositionFlags) {
+            hostCompositionUncertain = false
+            hostSpanNeedsBound = false
+        }
         applyingChip = false
         underlinedComposition = null
+        pendingTrace = null
+        clearSelectionConfirmation()
+        hostAckProven = false
+        invalidateTextCache()
         clearRequestState()
     }
 
@@ -184,27 +307,217 @@ class EditorSession(
      * the plain or underlined presentation instead of trusting a stale one.
      */
     private fun sendComposingText(text: String): Boolean {
+        if (!ensureHostSpanReadyForWrite()) return false
         val underline = shouldUnderlineComposition(text)
-        val ok = editor.setComposingText(composingText(text, underline))
+        val ok = hostSetComposingText(composingText(text, underline))
         if (ok) underlinedComposition = if (underline) text else null
         return ok
+    }
+
+    private fun resetHostComposition() {
+        hostComposingStart = -1
+        hostComposingEnd = -1
+    }
+
+    /**
+     * Closes the host composing span at [boundStart]..[boundEnd]. finishComposingText()
+     * returning true does not prove the span is gone: a host may keep the composing
+     * region alive, so the explicit setComposingRegion bound replaces any surviving span
+     * with the safe range before the caller writes. The bound is attempted even when
+     * finish is rejected, since an accepted setComposingRegion narrows the surviving
+     * region regardless (same contract as resolveUncertainHostComposition). If the bound
+     * is rejected too, the uncertain flag mirrors the rejected finish and callers abort
+     * or re-resolve. A host that ignores setComposingRegion while returning true remains
+     * an accepted residual limit (Editor exposes no span query).
+     */
+    private fun closeHostCompositionAt(boundStart: Int, boundEnd: Int): Boolean {
+        val finished = hostFinishComposingText()
+        resetHostComposition()
+        hostSpanNeedsBound = false
+        if (boundStart >= 0 && boundEnd >= boundStart &&
+            hostSetComposingRegion(boundStart, boundEnd)
+        ) {
+            hostComposingStart = boundStart
+            hostComposingEnd = boundEnd
+            hostCompositionUncertain = false
+            return true
+        }
+        hostCompositionUncertain = !finished
+        return finished
+    }
+
+    /**
+     * Closes the host composing span without writing the bound yet. A successful
+     * finishComposingText() may leave the span alive (finishKeepsComposing), so the next
+     * write must bound it to the selection/caret that is current at that moment; awaiting
+     * the write avoids creating a zero-length composing region when nothing follows and
+     * keeps moved carets from inheriting the old span. A rejected close raises the
+     * uncertain flag until a bounded write or authoritative callback proves the region.
+     */
+    private fun closeHostComposition(): Boolean {
+        val finished = hostFinishComposingText()
+        resetHostComposition()
+        hostCompositionUncertain = !finished
+        hostSpanNeedsBound = finished
+        return finished
+    }
+
+    /**
+     * Prepares the host composing span for a write at the current selection. A rejected
+     * finish is re-resolved; a span that may have survived a successful finish is re-bound
+     * to the selection range (or caret point) so commitText/setComposingText replace only
+     * the intended text. A host that rejects the bound after an accepted finish is trusted
+     * to have closed the span (hosts without setComposingRegion support must keep typing);
+     * only a rejected finish keeps blocking through resolveUncertainHostComposition.
+     */
+    private fun ensureHostSpanReadyForWrite(): Boolean {
+        if (hostCompositionUncertain) return resolveUncertainHostComposition()
+        if (!hostSpanNeedsBound) return true
+        val start = selStart
+        val end = selEnd
+        if (start < 0 || end < 0) return false
+        val boundStart = minOf(start, end)
+        val boundEnd = maxOf(start, end)
+        if (!hostSetComposingRegion(boundStart, boundEnd)) {
+            // The pending flag follows an accepted finishComposingText(), so a host without
+            // setComposingRegion support is trusted to have closed the span instead of
+            // blocking every following write. The double fault (finish lied and the host
+            // also rejects or ignores the region) stays an accepted residual limit.
+            hostSpanNeedsBound = false
+            hostCompositionUncertain = false
+            return true
+        }
+        hostComposingStart = boundStart
+        hostComposingEnd = boundEnd
+        hostCompositionUncertain = false
+        hostSpanNeedsBound = false
+        return true
+    }
+
+    private fun setHostComposingRegion(start: Int, end: Int): Boolean {
+        val ok = hostSetComposingRegion(start, end)
+        if (ok) {
+            hostCompositionUncertain = false
+            hostSpanNeedsBound = false
+        }
+        return ok
+    }
+
+    private fun noteHostComposition(end: Int, length: Int) {
+        if (end >= 0 && length >= 0) {
+            hostComposingStart = end - length
+            hostComposingEnd = end
+            hostCompositionUncertain = false
+            hostSpanNeedsBound = false
+        } else {
+            resetHostComposition()
+        }
+    }
+
+    /**
+     * Resolves an uncertain host composing span before any write. When
+     * finishComposingText was rejected the host may still own a wider region, so a
+     * bounded setComposingRegion narrows it to the safe operation span: the selection
+     * range, the current local composition ending at the caret, or the caret point.
+     * Returns false without touching the host when bounds are invalid or the host
+     * rejects the region; callers must then skip the edit and keep the flag so the
+     * local word and the original text stay intact. The prefix read is bounded by
+     * [HOST_TEXT_LIMIT] because resolving the span needs absolute host offsets; a null
+     * or capped read aborts without writing. A host that returns true while ignoring
+     * setComposingRegion (double fault not observable through the Editor API) remains
+     * an accepted residual limit.
+     */
+    private fun resolveUncertainHostComposition(): Boolean {
+        if (!hostCompositionUncertain) return true
+        hostSpanNeedsBound = false
+        val before = editor.textBeforeCursor(HOST_TEXT_LIMIT) ?: return false
+        if (before.length >= HOST_TEXT_LIMIT) return false
+        val startSel = selStart
+        val endSel = selEnd
+        val hasRange = startSel >= 0 && endSel >= 0 && startSel != endSel
+        val composition = word.composition
+        val start: Int
+        val end: Int
+        if (hasRange) {
+            start = minOf(startSel, endSel)
+            end = maxOf(startSel, endSel)
+            // textBeforeCursor stops at the selection boundary, so the selection end is
+            // checked against the selected text length instead of the prefix length.
+            if (start < 0 || start > before.length) return false
+            val selected = editor.selectedText()
+            if (selected != null && selected.length != end - start) return false
+        } else {
+            val range = when {
+                composition.isNotEmpty() && endSel >= composition.length &&
+                    before.endsWith(composition) -> (endSel - composition.length) to endSel
+                endSel >= 0 -> endSel to endSel
+                startSel >= 0 -> startSel to startSel
+                else -> return false
+            }
+            start = range.first
+            end = range.second
+            if (start < 0 || end < start || end > before.length) return false
+        }
+        if (start < 0 || end < start) return false
+        if (!hostSetComposingRegion(start, end)) return false
+        hostComposingStart = start
+        hostComposingEnd = end
+        hostCompositionUncertain = false
+        hostSpanNeedsBound = false
+        return true
+    }
+
+    /**
+     * The host exposes no composing-span query, so a resend is trusted only when the
+     * caret is collapsed at the known composition end, the last host-reported composing
+     * span (if any) is exactly the composed word and the text before it equals it.
+     */
+    private fun hostCompositionVerified(composed: String): Boolean {
+        if (composed.isEmpty()) return false
+        if (selStart < 0 || selEnd < 0 || selStart != selEnd) return false
+        if (compositionCursor >= 0 && compositionCursor != selEnd) return false
+        if (hostComposingStart >= 0 || hostComposingEnd >= 0) {
+            if (hostComposingStart != selEnd - composed.length ||
+                hostComposingEnd != selEnd
+            ) {
+                return false
+            }
+        }
+        return editor.textBeforeCursor(composed.length) == composed
+    }
+
+    private fun sendVerifiedComposingText(text: String, underline: Boolean): Boolean {
+        val cursor = selEnd
+        if (!ensureHostSpanReadyForWrite()) return false
+        if (!hostSetComposingText(composingText(text, underline))) return false
+        underlinedComposition = if (underline) text else null
+        selStart = cursor
+        selEnd = cursor
+        compositionCursor = cursor
+        noteHostComposition(cursor, text.length)
+        expectHostAck()
+        return true
     }
 
     /**
      * Reconciles the host composing span with the current unknown-word mark after an
      * engine result. Once the mark disappears while the composition is still alive the
-     * composition is resent as plain text; an empty composition is never sent.
+     * composition is resent as plain text; an empty composition is never sent. A resend
+     * is skipped unless the host still shows the exact composition at the caret, so a
+     * wider or shifted host region is never overwritten.
      */
     private fun syncUnderlinedComposition() {
+        if (hostCompositionUncertain) return
         val composed = word.composition
         val wanted = word.unknownWord?.word?.takeIf {
             it == composed && composed.isNotEmpty()
         }
         if (wanted != null) {
             if (underlinedComposition == wanted) return
-            if (editor.setComposingText(composingText(composed, underline = true))) {
-                underlinedComposition = wanted
-            }
+            if (!hostCompositionVerified(composed)) return
+            val ops = HostOps()
+            withHostOps(ops) { sendVerifiedComposingText(composed, underline = true) }
+            emitHostTrace("sync_composition", ops)
             return
         }
         if (underlinedComposition == null) return
@@ -212,30 +525,161 @@ class EditorSession(
             underlinedComposition = null
             return
         }
-        if (editor.setComposingText(composingText(composed, underline = false))) {
-            underlinedComposition = null
+        if (!hostCompositionVerified(composed)) return
+        val ops = HostOps()
+        withHostOps(ops) { sendVerifiedComposingText(composed, underline = false) }
+        emitHostTrace("sync_composition", ops)
+    }
+
+    private fun invalidateTextCache() {
+        beforeCache = null
+        afterCache = null
+        cacheSelStart = -1
+        cacheSelEnd = -1
+    }
+
+    private fun cacheMatchesSelection(): Boolean =
+        cacheSelStart == selStart && cacheSelEnd == selEnd
+
+    private fun textCacheValid(): Boolean =
+        cacheMatchesSelection() && beforeCache != null && afterCache != null
+
+    private fun deriveBefore(cached: CachedText, limit: Int): String? {
+        if (cached.limit >= limit) return cached.text.takeLast(limit)
+        // A short answer means the host reached the text start, so a longer read matches.
+        if (cached.text.length < cached.limit) return cached.text
+        return null
+    }
+
+    private fun deriveAfter(cached: CachedText, limit: Int): String? {
+        if (cached.limit >= limit) return cached.text.take(limit)
+        if (cached.text.length < cached.limit) return cached.text
+        return null
+    }
+
+    private fun readBefore(limit: Int): String? {
+        val safeLimit = limit.coerceAtLeast(0)
+        if (cacheMatchesSelection()) {
+            val cached = beforeCache
+            if (cached != null) {
+                val derived = deriveBefore(cached, safeLimit)
+                if (derived != null) return derived
+            }
         }
+        val value = try {
+            editor.textBeforeCursor(safeLimit)
+        } catch (_: Throwable) {
+            null
+        }
+        if (value == null) return null
+        if (!cacheMatchesSelection()) {
+            beforeCache = null
+            afterCache = null
+            cacheSelStart = selStart
+            cacheSelEnd = selEnd
+        }
+        beforeCache = CachedText(value, safeLimit)
+        return value
+    }
+
+    private fun readAfter(limit: Int): String? {
+        val safeLimit = limit.coerceAtLeast(0)
+        if (cacheMatchesSelection()) {
+            val cached = afterCache
+            if (cached != null) {
+                val derived = deriveAfter(cached, safeLimit)
+                if (derived != null) return derived
+            }
+        }
+        val value = try {
+            editor.textAfterCursor(safeLimit)
+        } catch (_: Throwable) {
+            null
+        }
+        if (value == null) return null
+        if (!cacheMatchesSelection()) {
+            beforeCache = null
+            afterCache = null
+            cacheSelStart = selStart
+            cacheSelEnd = selEnd
+        }
+        afterCache = CachedText(value, safeLimit)
+        return value
+    }
+
+    /** Cached text before the cursor without touching the editor; null when no cache. */
+    fun cachedTextBeforeCursor(length: Int): String? {
+        if (!cacheMatchesSelection()) return null
+        val cached = beforeCache ?: return null
+        return deriveBefore(cached, length.coerceAtLeast(0))
+    }
+
+    private fun clearSelectionConfirmation() {
+        expectedAck = null
+        selectionConfirmed = false
+    }
+
+    private fun expectHostAck() {
+        if (selStart < 0 || selEnd < 0) return
+        expectedAck = ExpectedAck(selStart, selEnd, hostComposingStart, hostComposingEnd)
+    }
+
+    private fun ownWriteSelectionTrusted(): Boolean {
+        if (!hostAckProven) return false
+        val ack = expectedAck ?: return false
+        return ack.selStart == selStart && ack.selEnd == selEnd
+    }
+
+    // Text cache read right after our own accepted write can seed the next action even
+    // without an ack callback (cold typing keeps its single pair); external/callback
+    // reads without that provenance do not survive a new action's EXT sync.
+    private fun ownWriteCacheTrusted(): Boolean {
+        val ack = expectedAck ?: return false
+        return ack.selStart == selStart && ack.selEnd == selEnd
+    }
+
+    private fun noteHostWrite() {
+        invalidateTextCache()
+        clearSelectionConfirmation()
     }
 
     /**
      * Reads the real host selection. Unlike the old cache-only path, a failed extraction
-     * resets the offsets to unknown instead of keeping stale values; the selected-text
-     * fallback keeps a cached selection when the host cannot return selected text.
+     * falls back to a bounded text read ([HOST_TEXT_LIMIT]) and resets the offsets to
+     * unknown (-1) whenever the host cannot return text up to the caret (null or at the
+     * cap) instead of keeping stale values or asking for a huge prefix read; the
+     * selected-text fallback keeps a cached selection when the host cannot return
+     * selected text. A selection confirmed by the host ack can skip the extraction while
+     * the text cache is still valid and the host composition is not uncertain.
      */
     fun syncSelection(): Boolean {
-        val extracted = editor.extractedSelection()
-        if (extracted != null && extracted.selectionStart >= 0 && extracted.selectionEnd >= 0) {
-            selStart = extracted.selectionStart
-            selEnd = extracted.selectionEnd
+        if (!hostCompositionUncertain && textCacheValid() &&
+            (selectionConfirmed || ownWriteSelectionTrusted())
+        ) {
             return true
         }
-        val before = editor.textBeforeCursor(SELECTION_TEXT_LIMIT)
-        if (before == null || before.length >= SELECTION_TEXT_LIMIT) {
+        val extracted = editor.extractedSelection()
+        if (extracted != null && extracted.selectionStart >= 0 && extracted.selectionEnd >= 0) {
+            val changed = extracted.selectionStart != selStart || extracted.selectionEnd != selEnd
+            val cacheReusable = !changed && cacheMatchesSelection() &&
+                (selectionConfirmed || ownWriteCacheTrusted())
+            selStart = extracted.selectionStart
+            selEnd = extracted.selectionEnd
+            if (changed) clearSelectionConfirmation()
+            // An unconfirmed EXT read starts a new action: cached text from an earlier
+            // external read may be stale even when the selection offsets are equal.
+            if (!cacheReusable) invalidateTextCache()
+            return true
+        }
+        clearSelectionConfirmation()
+        invalidateTextCache()
+        val before = editor.textBeforeCursor(HOST_TEXT_LIMIT)
+        if (before == null || before.length >= HOST_TEXT_LIMIT) {
             selStart = -1
             selEnd = -1
             return false
         }
-        val after = editor.textAfterCursor(SELECTION_TEXT_LIMIT)
+        val after = editor.textAfterCursor(HOST_TEXT_LIMIT)
         if (after == null) {
             selStart = -1
             selEnd = -1
@@ -277,6 +721,111 @@ class EditorSession(
         return state.menu.any { it == item }
     }
 
+    /**
+     * Captures the bounded editor text shared by every trace event of one action.
+     * Returns null without touching the editor when tracing is off; when on, the
+     * snapshot derives from the action's text cache with no extra editor reads.
+     */
+    private fun captureTraceSnapshot(): TraceTextSnapshot? {
+        if (traceSink == null) return null
+        val before = if (cacheMatchesSelection()) {
+            beforeCache?.let { deriveBefore(it, TraceRecorder.MAX_BEFORE_SCALARS) }
+        } else {
+            null
+        }.orEmpty()
+        val after = if (cacheMatchesSelection()) {
+            afterCache?.let { deriveAfter(it, TraceRecorder.MAX_AFTER_SCALARS) }
+        } else {
+            null
+        }.orEmpty()
+        return TraceTextSnapshot(before, after)
+    }
+
+    /**
+     * Builds the CHIP pre-mutation snapshot from this action's live reads: the full
+     * pre-window and the trace-bounded text after the caret. Returns null while tracing
+     * is off so the OFF path keeps its minimal read lengths.
+     */
+    private fun chipTraceSnapshot(preWindow: String?, after: String?): TraceTextSnapshot? {
+        if (traceSink == null) return null
+        val before = preWindow?.takeLast(TraceRecorder.MAX_BEFORE_SCALARS).orEmpty()
+        val tail = after.orEmpty().take(TraceRecorder.MAX_AFTER_SCALARS)
+        return TraceTextSnapshot(before, tail)
+    }
+
+    /**
+     * Keeps a CHIP snapshot live when a selection ignored the chip: reconstructs the text
+     * immediately before [caret] from the current selection window (before + selected +
+     * after). Every branch shares one coverage rule: only text that reaches [caret] is
+     * emitted, and a short or missing read degrades to empty, never text after [caret].
+     * The backwards read is bounded by [SELECTION_CONTEXT_SCAN] and the forward gap read
+     * supplied in [after] by [SELECTION_GAP_SCAN]; both call sites
+     * run in every trace mode to keep OFF/ON call parity, OFF only asking for length 1.
+     */
+    private fun selectionTraceSnapshot(
+        caret: Int,
+        after: String?,
+        traceReads: Boolean,
+    ): TraceTextSnapshot? {
+        val rangeStart = minOf(selStart, selEnd)
+        val rangeEnd = maxOf(selStart, selEnd)
+        val gapBefore = (rangeStart - caret).coerceAtLeast(0)
+        val beforeLimit = if (traceReads) {
+            minOf(gapBefore + TraceRecorder.MAX_BEFORE_SCALARS, SELECTION_CONTEXT_SCAN)
+        } else {
+            1
+        }
+        val before = readBefore(beforeLimit)
+        val selected = editor.selectedText()
+        if (!traceReads) return null
+        val prefix = when {
+            // Text before the selection read backwards from rangeStart: drop the part
+            // between the caret and the selection start, never keep post-caret text.
+            caret <= rangeStart -> {
+                val text = before.orEmpty()
+                if (text.length > gapBefore) text.dropLast(gapBefore) else ""
+            }
+            caret <= rangeEnd -> {
+                // Coverage rule for every branch: only emit text that actually reaches
+                // the caret; a short or missing read degrades to empty instead of a
+                // prefix ending far from it.
+                val inside = caret - rangeStart
+                if (selected == null || selected.length < inside) {
+                    ""
+                } else {
+                    before.orEmpty() + selected.take(inside)
+                }
+            }
+            else -> {
+                val gapAfter = caret - rangeEnd
+                if (selected == null ||
+                    selected.length < rangeEnd - rangeStart ||
+                    after == null ||
+                    after.length < gapAfter
+                ) {
+                    ""
+                } else {
+                    before.orEmpty() + selected + after.take(gapAfter)
+                }
+            }
+        }
+        return chipTraceSnapshot(prefix.takeLast(TraceRecorder.MAX_BEFORE_SCALARS), after)
+    }
+
+    /**
+     * Builds the post-commit snapshot for a chip action from the prefix and inserted
+     * text it already knows; the suffix after the caret is unchanged by the chip.
+     */
+    private fun derivedChipSnapshot(
+        pre: TraceTextSnapshot?,
+        prefix: String,
+        inserted: String,
+    ): TraceTextSnapshot? {
+        if (pre == null) return null
+        val before = (prefix + inserted).takeLast(TraceRecorder.MAX_BEFORE_SCALARS)
+        return TraceTextSnapshot(before, pre.after)
+    }
+
     /** Emits a trace action to the service sink; a failing sink never breaks editing. */
     private fun emitTrace(
         action: TraceAction,
@@ -284,13 +833,186 @@ class EditorSession(
         kind: String? = null,
         slot: Int? = null,
         label: String? = null,
+        snapshot: TraceTextSnapshot? = null,
     ) {
         val sink = traceSink ?: return
         try {
-            sink(EditorTraceEvent(action, char, kind, slot, label))
+            val text = snapshot ?: captureTraceSnapshot()
+            sink(EditorTraceEvent(action, char, kind, slot, label, text))
         } catch (_: Throwable) {
             // Tracing is best effort and must never throw into the IME.
         }
+    }
+
+    /** Delivers a read-free v2 event (RESULT/HOST/STOP); never reads the editor. */
+    private fun deliverTrace(event: EditorTraceEvent) {
+        val sink = traceSink ?: return
+        try {
+            sink(event)
+        } catch (_: Throwable) {
+            // Tracing is best effort and must never throw into the IME.
+        }
+    }
+
+    private fun requestNameOf(request: SuggestionRequest): String = when (request) {
+        is SuggestionRequest.ForWord -> "ForWord"
+        is SuggestionRequest.ForNextWord -> "ForNextWord"
+        SuggestionRequest.None -> "None"
+    }
+
+    private fun placedTraceChips(chips: List<SuggestionChip>): List<TraceChip> =
+        SuggestionPolicy.placeInSlots(chips)
+            .mapIndexedNotNull { slot, chip ->
+                chip?.let { TraceChip(it.kind.name, slot, it.text) }
+            }
+            .take(TraceRecorder.MAX_CHIPS)
+
+    private fun emitTraceResult(
+        pending: PendingTrace,
+        outcome: String,
+        latencyMs: Long,
+        chips: List<TraceChip>,
+        composition: String,
+    ) {
+        val request = pending.request
+        val wordText: String
+        val prev1: String
+        val prev2: String
+        when (request) {
+            is SuggestionRequest.ForWord -> {
+                wordText = request.word
+                prev1 = request.prev
+                prev2 = request.prev2
+            }
+            is SuggestionRequest.ForNextWord -> {
+                wordText = ""
+                prev1 = request.current
+                prev2 = request.prev
+            }
+            SuggestionRequest.None -> {
+                wordText = ""
+                prev1 = ""
+                prev2 = ""
+            }
+        }
+        deliverTrace(
+            EditorTraceEvent(
+                action = TraceAction.RESULT,
+                requestId = pending.requestId,
+                latencyMs = latencyMs,
+                outcome = outcome,
+                word = wordText,
+                composition = composition,
+                prev1 = prev1,
+                prev2 = prev2,
+                request = requestNameOf(request),
+                chips = chips,
+            ),
+        )
+    }
+
+    private fun beginTracedRequest(token: Long, request: SuggestionRequest): PendingTrace? {
+        if (traceSink == null) return null
+        val now = traceClockMs()
+        pendingTrace?.let { previous ->
+            val latency = (now - previous.sentAtMs).coerceAtLeast(0L)
+            emitTraceResult(previous, "cancelled", latency, emptyList(), word.composition)
+        }
+        val fresh = PendingTrace(++traceRequestSeq, token, request, now)
+        pendingTrace = fresh
+        return fresh
+    }
+
+    private fun finishTracedRequest(traced: PendingTrace?, token: Long, result: EngineResult) {
+        if (traced == null) return
+        if (pendingTrace !== traced) return
+        val now = traceClockMs()
+        val latency = (now - traced.sentAtMs).coerceAtLeast(0L)
+        val current = token == word.currentToken && word.suggestionsEnabled
+        val outcome = when {
+            !current -> "stale"
+            !result.complete -> "error"
+            else -> "ok"
+        }
+        val chips = if (outcome == "ok") placedTraceChips(word.chips) else emptyList()
+        pendingTrace = null
+        emitTraceResult(traced, outcome, latency, chips, word.composition)
+    }
+
+    private fun emitHostTrace(
+        op: String,
+        ops: HostOps,
+        force: Boolean = false,
+        decision: String? = null,
+        deleteCount: Long? = null,
+        request: String = requestNameOf(word.currentRequest),
+    ) {
+        if (!force && !ops.attempted) return
+        deliverTrace(
+            EditorTraceEvent(
+                action = TraceAction.HOST,
+                op = op,
+                hostOk = ops.failed.isEmpty(),
+                failed = ops.failed.toList(),
+                decision = decision,
+                deleteCount = deleteCount,
+                word = "",
+                composition = "",
+                prev1 = "",
+                prev2 = "",
+                request = request,
+                chips = emptyList(),
+            ),
+        )
+    }
+
+    private inline fun <T> withHostOps(ops: HostOps, block: () -> T): T {
+        val previous = hostOps
+        hostOps = ops
+        return try {
+            block()
+        } finally {
+            hostOps = previous
+        }
+    }
+
+    private fun hostFinishComposingText(): Boolean {
+        val ok = editor.finishComposingText()
+        hostOps?.record("finish_composing", ok)
+        noteHostWrite()
+        return ok
+    }
+
+    private fun hostSetComposingText(text: CharSequence): Boolean {
+        val ok = editor.setComposingText(text)
+        hostOps?.record("set_composing", ok)
+        noteHostWrite()
+        return ok
+    }
+
+    private fun hostSetComposingRegion(start: Int, end: Int): Boolean {
+        val ok = editor.setComposingRegion(start, end)
+        hostOps?.record("set_composing_region", ok)
+        noteHostWrite()
+        return ok
+    }
+
+    private fun hostCommitText(text: String): Boolean {
+        val ok = editor.commitText(text)
+        hostOps?.record("commit_text", ok)
+        noteHostWrite()
+        return ok
+    }
+
+    private fun hostDeleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+        val ok = editor.deleteSurroundingText(beforeLength, afterLength)
+        hostOps?.let { ops ->
+            ops.attempted = true
+            if (ops.deleteCount == null) ops.deleteCount = beforeLength.toLong()
+            if (!ok) ops.failed.add("delete_surrounding")
+        }
+        noteHostWrite()
+        return ok
     }
 
     /** Slot (0..2) the chip occupies in the fixed strip, or null when it is not displayed. */
@@ -310,21 +1032,37 @@ class EditorSession(
         emitTrace(TraceAction.ADD_WORD, slot = null, label = item.text)
     }
 
-    private fun clearForSelection() {
+    private fun clearForSelection(): Boolean {
+        clearSelectionConfirmation()
+        if (!resolveUncertainHostComposition()) return false
         val hadComposition = word.composition.isNotEmpty()
+        val hadHostSpan = hostComposingStart >= 0 || hostComposingEnd >= 0
+        if ((hadComposition || hadHostSpan) && !closeHostComposition()) return false
         word.resetComposition()
-        if (hadComposition) editor.finishComposingText()
         underlinedComposition = null
         compositionCursor = -1
+        resetHostComposition()
         clearRequestState()
+        return true
+    }
+
+    private fun clearForSelectionWithTrace(): Boolean {
+        val ops = HostOps()
+        val ok = withHostOps(ops) { clearForSelection() }
+        emitHostTrace("reset_composition", ops)
+        return ok
     }
 
     fun resetComposition() {
+        clearSelectionConfirmation()
+        if (!resolveUncertainHostComposition()) return
         val hadComposition = word.composition.isNotEmpty()
+        val hadHostSpan = hostComposingStart >= 0 || hostComposingEnd >= 0
+        if ((hadComposition || hadHostSpan) && !closeHostComposition()) return
         word.resetComposition()
-        if (hadComposition) editor.finishComposingText()
         underlinedComposition = null
         compositionCursor = -1
+        resetHostComposition()
         clearRequestState()
         onChipsChanged()
     }
@@ -332,7 +1070,7 @@ class EditorSession(
     fun requestSuggestions() {
         if (applyingChip) return
         if (hasSelection()) {
-            clearForSelection()
+            clearForSelectionWithTrace()
             onChipsChanged()
             return
         }
@@ -344,8 +1082,11 @@ class EditorSession(
             return
         }
         val rules = rulesProvider()
-        val before = editor.textBeforeCursor(TextContextParser.LOOKBEHIND_CHARS) ?: word.composition
-        val after = editor.textAfterCursor(1)
+        val traceReads = traceSink != null
+        val before = readBefore(
+            if (traceReads) TraceRecorder.MAX_BEFORE_SCALARS else TextContextParser.LOOKBEHIND_CHARS,
+        ) ?: word.composition
+        val after = readAfter(if (traceReads) TraceRecorder.MAX_AFTER_SCALARS else 1)
         val context = TextContextParser.parse(before, rules)
         val composition = word.composition
         val effectiveContext = if (composition.isNotEmpty()) {
@@ -397,38 +1138,84 @@ class EditorSession(
         }
         // Drop rendered chips before waiting so an old chip cannot pair with the new request.
         onChipsChanged()
+        val traced = beginTracedRequest(token, request)
         bloodEngine.request(request) { requestOut, result ->
             word.onResult(token, requestOut, result, allowAddWord())
+            finishTracedRequest(traced, token, result)
             syncUnderlinedComposition()
             onChipsChanged()
         }
     }
 
+    /**
+     * Applies a host selection callback. Returns true when it was a no-op fast path
+     * (ack of our own write or duplicate of the current state) so callers can skip
+     * follow-up work such as auto-capitalization.
+     */
     fun onUpdateSelection(
         newSelStart: Int,
         newSelEnd: Int,
         candidatesStart: Int = -1,
         candidatesEnd: Int = -1,
-    ) {
-        if (applyingChip) return
+    ): Boolean {
+        if (applyingChip) return false
+        // Ack of our own last write: the host confirmed the expected selection and
+        // candidates, so no read, resync or suggestion request is needed.
+        val ack = expectedAck
+        if (ack != null && !hostCompositionUncertain &&
+            newSelStart == ack.selStart && newSelEnd == ack.selEnd &&
+            candidatesStart == ack.candStart && candidatesEnd == ack.candEnd
+        ) {
+            expectedAck = null
+            hostCompositionUncertain = false
+            selectionConfirmed = true
+            hostAckProven = true
+            selStart = newSelStart
+            selEnd = newSelEnd
+            hostComposingStart = candidatesStart
+            hostComposingEnd = candidatesEnd
+            emitTrace(
+                TraceAction.SELECTION,
+                kind = if (newSelStart == newSelEnd) "collapse" else "range",
+            )
+            return true
+        }
+        // Duplicate callback (same selection and candidates as current state): drop it.
+        if (newSelStart == selStart && newSelEnd == selEnd &&
+            candidatesStart == hostComposingStart && candidatesEnd == hostComposingEnd
+        ) {
+            return true
+        }
+        expectedAck = null
+        selectionConfirmed = false
+        // The host reports its real selection here, so a previous failed finish no longer
+        // blocks underline resyncs; a pending bound stays pending because the callback
+        // does not prove the surviving composing span gone (the next write bounds it).
+        hostCompositionUncertain = false
         val selectionChanged = newSelStart != selStart || newSelEnd != selEnd
         selStart = newSelStart
         selEnd = newSelEnd
+        if (selectionChanged) invalidateTextCache()
+        // One shared read pair feeds the snapshot, the composition check and the request.
+        val traceReads = traceSink != null
+        val beforeLimit = maxOf(
+            if (traceReads) TraceRecorder.MAX_BEFORE_SCALARS else TextContextParser.LOOKBEHIND_CHARS,
+            word.composition.length,
+        )
+        readBefore(beforeLimit)
+        readAfter(if (traceReads) TraceRecorder.MAX_AFTER_SCALARS else 1)
         if (selectionChanged) {
             emitTrace(
                 TraceAction.SELECTION,
                 kind = if (newSelStart == newSelEnd) "collapse" else "range",
             )
         }
-        if (newSelStart != newSelEnd) {
-            clearForSelection()
-            onChipsChanged()
-            return
-        }
         val composition = word.composition
         if (composition.isNotEmpty()) {
-            val before = editor.textBeforeCursor(composition.length)
-            if (CompositionSync.shouldResetOnSelection(
+            val before = readBefore(composition.length)
+            val collapsed = newSelStart == newSelEnd
+            val strictReset = !collapsed ||
+                CompositionSync.shouldResetOnSelection(
                     composition,
                     newSelStart,
                     newSelEnd,
@@ -437,17 +1224,74 @@ class EditorSession(
                     candidatesEnd,
                     expectedCursor = compositionCursor,
                 )
-            ) {
-                clearForSelection()
-            } else {
+            val callbackDiffersFromExpected = compositionCursor >= 0 &&
+                (newSelStart != compositionCursor || newSelEnd != compositionCursor)
+            if (!strictReset && !callbackDiffersFromExpected) {
                 compositionCursor = newSelEnd
+                hostComposingStart = candidatesStart
+                hostComposingEnd = candidatesEnd
+            } else {
+                // The strict check can be tripped by stale callbacks or a wider host
+                // region; keep the word only when the real host state still matches it.
+                val host = editor.extractedSelection()
+                when (
+                    val kept = CompositionSync.reconcileSelection(
+                        composition,
+                        newSelStart,
+                        newSelEnd,
+                        before,
+                        compositionCursor,
+                        host?.selectionStart,
+                        host?.selectionEnd,
+                    )
+                ) {
+                    is SelectionReconcile.Keep -> {
+                        selStart = kept.selStart
+                        selEnd = kept.selEnd
+                        compositionCursor = kept.expectedCursor
+                        // The prefetched pair was read from the host's real state, so it
+                        // matches the kept selection; rekey it to avoid another read.
+                        if (beforeCache != null || afterCache != null) {
+                            cacheSelStart = selStart
+                            cacheSelEnd = selEnd
+                        }
+                        val callbackMatchesHost = host != null &&
+                            host.selectionStart == newSelStart &&
+                            host.selectionEnd == newSelEnd
+                        if (callbackMatchesHost) {
+                            hostComposingStart = candidatesStart
+                            hostComposingEnd = candidatesEnd
+                        } else {
+                            resetHostComposition()
+                        }
+                    }
+                    SelectionReconcile.Clear -> clearForSelectionWithTrace()
+                }
             }
+        } else if (newSelStart != newSelEnd) {
+            clearForSelectionWithTrace()
         } else if (candidatesStart >= 0 && candidatesEnd > candidatesStart) {
             // Host kept a stale composing region with no local composition to sync.
-            editor.finishComposingText()
+            val ops = HostOps()
+            withHostOps(ops) { closeHostComposition() }
+            emitHostTrace("reset_composition", ops)
             underlinedComposition = null
         }
         requestSuggestions()
+        return false
+    }
+
+    /**
+     * Invalidates cached text and selection state after the service writes directly to
+     * the host (Enter commit/newline, suggestions-off paths) outside the session wrappers.
+     * The caret becomes unknown so the next request/auto-cap read fresh host state.
+     */
+    fun noteDirectHostWrite() {
+        noteHostWrite()
+        selStart = -1
+        selEnd = -1
+        resetHostComposition()
+        clearRequestState()
     }
 
     /**
@@ -458,9 +1302,9 @@ class EditorSession(
      */
     private fun readoptWordAtCursor(rules: PackRules?): String? {
         if (selStart < 0 || selEnd < 0 || selStart != selEnd) return null
-        val after = editor.textAfterCursor(1) ?: return null
+        val after = readAfter(1) ?: return null
         if (TextContextParser.isMidWord(after, rules)) return null
-        val window = editor.textBeforeCursor(TextContextParser.LOOKBEHIND_CHARS) ?: return null
+        val window = readBefore(TextContextParser.LOOKBEHIND_CHARS) ?: return null
         var start = window.length
         while (start > 0 && TextContextParser.isWordChar(window[start - 1], rules)) start--
         if (start == 0 && window.length >= TextContextParser.LOOKBEHIND_CHARS) return null
@@ -473,42 +1317,87 @@ class EditorSession(
         return word
     }
 
+    /**
+     * Android offers no composing-span query to verify setComposingRegion before writing.
+     * After the readopt setComposingText, a host that ignored the region shows a caret
+     * delta larger than the appended letter (and duplicated word text); detect it so the
+     * caller can roll back to the letter-only path.
+     */
+    private fun readoptInsertedDuplicate(
+        readopted: String,
+        wordBefore: String,
+        expectedCursor: Int,
+    ): Boolean {
+        val extracted = editor.extractedSelection()
+        if (extracted != null) {
+            return extracted.selectionStart != expectedCursor ||
+                extracted.selectionEnd != expectedCursor
+        }
+        val probe = editor.textBeforeCursor(readopted.length + wordBefore.length)
+            ?: return true
+        return probe.length >= readopted.length + wordBefore.length &&
+            probe.endsWith(wordBefore + readopted)
+    }
+
     fun commitLetter(letter: String) {
         if (applyingChip) return
         syncSelection()
+        if (!resolveUncertainHostComposition()) return
         val hadSelection = selectionNonEmpty()
         val oldComposition = word.composition
         if (!hadSelection && oldComposition.isEmpty()) {
             val rules = rulesProvider()
             val wordBefore = readoptWordAtCursor(rules)
-            if (wordBefore != null && editor.setComposingRegion(selEnd - wordBefore.length, selEnd)) {
-                val newComposition = word.readopt(wordBefore, letter)
-                if (sendComposingText(newComposition)) {
-                    val expected = selEnd - wordBefore.length + newComposition.length
-                    selStart = expected
-                    selEnd = expected
-                    compositionCursor = expected
+            if (wordBefore != null && setHostComposingRegion(selEnd - wordBefore.length, selEnd)) {
+                val readopted = word.readopt(wordBefore, letter)
+                val expected = selEnd - wordBefore.length + readopted.length
+                if (sendComposingText(readopted)) {
+                    if (!readoptInsertedDuplicate(readopted, wordBefore, expected)) {
+                        selStart = expected
+                        selEnd = expected
+                        compositionCursor = expected
+                        noteHostComposition(expected, readopted.length)
+                        expectHostAck()
+                        requestSuggestions()
+                        emitTrace(TraceAction.LETTER, char = letter)
+                        return
+                    }
+                    // Host returned true from setComposingRegion without creating the
+                    // region: remove the duplicated insertion and fall through to the
+                    // letter-only path so the word is never doubled.
+                    val repaired = hostDeleteSurroundingText(readopted.length, 0)
+                    val closed = closeHostComposition()
+                    word.resetComposition()
+                    underlinedComposition = null
+                    compositionCursor = -1
+                    resetHostComposition()
+                    clearRequestState()
+                    syncSelection()
+                    if (!repaired || !closed) {
+                        requestSuggestions()
+                        emitTrace(TraceAction.LETTER, char = letter)
+                        return
+                    }
+                } else {
+                    // Host rejected the edit after marking the region: close it and recover
+                    // suggestions from the committed text so the word is not lost.
+                    closeHostComposition()
+                    word.resetComposition()
+                    underlinedComposition = null
+                    compositionCursor = -1
+                    resetHostComposition()
+                    clearRequestState()
+                    syncSelection()
                     requestSuggestions()
                     emitTrace(TraceAction.LETTER, char = letter)
                     return
                 }
-                // Host rejected the edit after marking the region: close it and recover
-                // suggestions from the committed text so the word is not lost.
-                editor.finishComposingText()
-                word.resetComposition()
-                underlinedComposition = null
-                compositionCursor = -1
-                clearRequestState()
-                syncSelection()
-                requestSuggestions()
-                emitTrace(TraceAction.LETTER, char = letter)
-                return
             }
         }
         val reset = if (hadSelection) {
             true
         } else if (oldComposition.isNotEmpty()) {
-            val before = editor.textBeforeCursor(oldComposition.length)
+            val before = readBefore(oldComposition.length)
             CompositionSync.shouldResetOnSelection(
                 oldComposition,
                 selStart,
@@ -536,7 +1425,7 @@ class EditorSession(
                 else -> -1
             }
         }
-        if (reset) clearForSelection()
+        if (reset && !clearForSelection()) return
         val newComposition = word.appendLetter(letter)
         val ok = sendComposingText(newComposition)
         val expected = if (base >= 0) base + newComposition.length else -1
@@ -544,8 +1433,11 @@ class EditorSession(
             selStart = expected
             selEnd = expected
             compositionCursor = expected
+            noteHostComposition(expected, newComposition.length)
+            expectHostAck()
         } else {
             compositionCursor = -1
+            resetHostComposition()
             syncSelection()
         }
         requestSuggestions()
@@ -555,8 +1447,9 @@ class EditorSession(
     fun commitBoundary(text: String): BoundaryOutcome {
         if (applyingChip) return BoundaryOutcome("", "", false)
         syncSelection()
+        if (!resolveUncertainHostComposition()) return BoundaryOutcome("", "", false)
         val hadSelection = selectionNonEmpty()
-        if (hadSelection) clearForSelection()
+        if (hadSelection && !clearForSelection()) return BoundaryOutcome("", "", false)
         val oldComposition = word.composition
         val commitBase = when {
             hadSelection && selStart >= 0 && selEnd >= 0 -> minOf(selStart, selEnd)
@@ -565,15 +1458,20 @@ class EditorSession(
             selStart >= 0 -> selStart
             else -> -1
         }
+        if (!ensureHostSpanReadyForWrite()) return BoundaryOutcome("", "", false)
         val committed = word.boundaryCommit(text)
-        val ok = editor.commitText(committed)
-        if (ok) editor.finishComposingText()
+        val ok = hostCommitText(committed)
+        val finished = if (ok) hostFinishComposingText() else false
+        hostCompositionUncertain = !(ok && finished)
+        hostSpanNeedsBound = ok && finished
         underlinedComposition = null
         compositionCursor = -1
+        resetHostComposition()
         clearRequestState()
         if (ok && commitBase >= 0) {
             selStart = commitBase + committed.length
             selEnd = selStart
+            expectHostAck()
         } else {
             syncSelection()
         }
@@ -586,13 +1484,16 @@ class EditorSession(
     fun deleteBackward() {
         if (applyingChip) return
         syncSelection()
+        if (!resolveUncertainHostComposition()) return
         if (selectionNonEmpty()) {
             val selectionStart = if (selStart >= 0 && selEnd >= 0) minOf(selStart, selEnd) else -1
-            clearForSelection()
-            val deleted = editor.commitText("")
+            if (!clearForSelection()) return
+            if (!ensureHostSpanReadyForWrite()) return
+            val deleted = hostCommitText("")
             if (deleted && selectionStart >= 0) {
                 selStart = selectionStart
                 selEnd = selectionStart
+                expectHostAck()
             } else {
                 syncSelection()
             }
@@ -607,12 +1508,14 @@ class EditorSession(
             val remaining = previousComposition.dropLast(1)
             if (remaining.isEmpty()) {
                 word.deleteBackward()
-                editor.commitText("")
+                val committed = hostCommitText("")
                 underlinedComposition = null
                 compositionCursor = -1
+                resetHostComposition()
                 if (cursor > 0) {
                     selStart = cursor - 1
                     selEnd = cursor - 1
+                    if (committed) expectHostAck()
                 } else {
                     syncSelection()
                 }
@@ -623,18 +1526,22 @@ class EditorSession(
                     selStart = expected
                     selEnd = expected
                     compositionCursor = expected
+                    noteHostComposition(expected, remaining.length)
+                    expectHostAck()
                 } else {
                     compositionCursor = -1
+                    resetHostComposition()
                     syncSelection()
                 }
             } else {
                 // The host rejected the edit: never advance the local word optimistically.
                 compositionCursor = -1
+                resetHostComposition()
                 syncSelection()
                 val kept = word.composition
                 if (kept.isNotEmpty() && editor.textBeforeCursor(kept.length) != kept) {
                     word.resetComposition()
-                    editor.finishComposingText()
+                    closeHostComposition()
                     underlinedComposition = null
                 }
             }
@@ -642,13 +1549,16 @@ class EditorSession(
             emitTrace(TraceAction.BACKSPACE)
             return
         }
+        if (!ensureHostSpanReadyForWrite()) return
         word.deleteBackward()
-        val deleted = editor.deleteSurroundingText(1, 0)
+        val deleted = hostDeleteSurroundingText(1, 0)
         if (!deleted) {
             editor.sendDeleteKey()
+            noteHostWrite()
         } else if (cursor > 0) {
             selStart = cursor - 1
             selEnd = cursor - 1
+            expectHostAck()
         } else {
             syncSelection()
         }
@@ -658,17 +1568,29 @@ class EditorSession(
 
     fun moveCursor(steps: Int) {
         if (steps == 0 || applyingChip) return
+        clearSelectionConfirmation()
         syncSelection()
-        if (word.composition.isNotEmpty()) {
-            val hadComposition = word.composition.isNotEmpty()
+        if (!resolveUncertainHostComposition()) return
+        val hadComposition = word.composition.isNotEmpty()
+        val hadHostSpan = hadComposition || hostComposingStart >= 0 || hostComposingEnd >= 0 ||
+            hostSpanNeedsBound
+        val needSettle = hadComposition || hadHostSpan || hostCompositionUncertain
+        if (hadComposition) {
             word.resetComposition()
-            if (hadComposition) editor.finishComposingText()
             underlinedComposition = null
             compositionCursor = -1
             clearRequestState()
         }
+        // The cached or resolved span is stale once the selection moves; the close runs
+        // after every setSelection so a surviving span is settled at the new caret or
+        // collapsed selection, and pending writes re-bound it there.
+        resetHostComposition()
+        fun settle() {
+            if (needSettle) closeHostComposition()
+        }
         var remaining = steps
         if (selStart < 0 || selEnd < 0) {
+            settle()
             fallbackDpad(remaining)
             return
         }
@@ -677,13 +1599,16 @@ class EditorSession(
             val edge = CursorMotion.selectionEdge(selStart, selEnd, remaining)
             val collapsed = editor.setSelection(edge, edge)
             if (!collapsed) {
+                settle()
                 fallbackDpad(remaining - directionSign(remaining))
                 return
             }
             selStart = edge
             selEnd = edge
+            noteHostWrite()
             remaining -= directionSign(remaining)
             if (remaining == 0) {
+                settle()
                 requestSuggestions()
                 return
             }
@@ -693,11 +1618,13 @@ class EditorSession(
         val beforeLen = editor.textBeforeCursor(span)?.length
         val afterLen = editor.textAfterCursor(span)?.length
         if (beforeLen == null || afterLen == null) {
+            settle()
             fallbackDpad(remaining)
             return
         }
         val target = CursorMotion.moveCaret(caret, remaining, beforeLen, afterLen)
         if (target == caret) {
+            settle()
             requestSuggestions()
             return
         }
@@ -705,15 +1632,21 @@ class EditorSession(
         if (moved) {
             selStart = target
             selEnd = target
+            noteHostWrite()
             clearRequestState()
+            settle()
             requestSuggestions()
         } else {
+            settle()
             fallbackDpad(remaining)
         }
     }
 
     private fun fallbackDpad(steps: Int) {
-        if (steps != 0) editor.sendDpad(steps)
+        if (steps != 0) {
+            editor.sendDpad(steps)
+            noteHostWrite()
+        }
         syncSelection()
         clearRequestState()
         requestSuggestions()
@@ -723,9 +1656,31 @@ class EditorSession(
 
     fun onEnter(): String? {
         if (applyingChip) return null
+        clearSelectionConfirmation()
         syncSelection()
+        if (!resolveUncertainHostComposition()) return null
+        if (hostSpanNeedsBound) {
+            val start = selStart
+            val end = selEnd
+            if (start < 0 || end < 0) return null
+            val composition = word.composition
+            val before = if (composition.isNotEmpty()) {
+                editor.textBeforeCursor(composition.length)
+            } else {
+                null
+            }
+            // A live composition keeps its span so the service commitText replaces it
+            // instead of appending a duplicate; a bare caret only needs the span bounded
+            // to the caret for the direct newline fallback.
+            val keepComposition = start == end && composition.isNotEmpty() &&
+                end >= composition.length && before == composition
+            val boundStart = if (keepComposition) end - composition.length else minOf(start, end)
+            val boundEnd = if (keepComposition) end else maxOf(start, end)
+            if (!closeHostCompositionAt(boundStart, boundEnd)) return null
+        }
         if (selectionNonEmpty()) {
-            clearForSelection()
+            if (!clearForSelection()) return null
+            if (!ensureHostSpanReadyForWrite()) return null
             onChipsChanged()
             emitTrace(TraceAction.BOUNDARY, char = "\n", kind = "enter")
             return null
@@ -733,9 +1688,42 @@ class EditorSession(
         val pending = word.onEnter()
         underlinedComposition = null
         compositionCursor = -1
+        resetHostComposition()
         clearRequestState()
         emitTrace(TraceAction.BOUNDARY, char = "\n", kind = "enter")
         return pending
+    }
+
+    /**
+     * Prepares the host for a direct service write outside the typing path (suggestions
+     * switched off, no suggestions, field or pack transitions): syncs the selection,
+     * closes the host composition and bounds any surviving composing region to the
+     * current selection range or caret. The bound is attempted even when
+     * finishComposingText() is rejected, mirroring closeHostCompositionAt. Returns false
+     * when finish was rejected and the bound was rejected too, or when the selection is
+     * unknown and any span/composition is still at risk (no range to bound, so the write
+     * is skipped), so callers must skip the direct write instead of corrupting text.
+     */
+    fun prepareHostForDirectWrite(): Boolean {
+        syncSelection()
+        val start = selStart
+        val end = selEnd
+        if (start < 0 || end < 0) {
+            // Without a known range there is no safe bound to issue; trusting an accepted
+            // finishComposingText() would let a host that keeps its span alive replace
+            // the text. Keep the protection raised and let the caller skip the write.
+            if (hostSpanNeedsBound || hostCompositionUncertain) return false
+            if (word.composition.isNotEmpty() || underlinedComposition != null) {
+                hostCompositionUncertain = true
+                return false
+            }
+            val finished = hostFinishComposingText()
+            resetHostComposition()
+            hostSpanNeedsBound = false
+            hostCompositionUncertain = !finished
+            return finished
+        }
+        return closeHostCompositionAt(minOf(start, end), maxOf(start, end))
     }
 
     fun tapChip(
@@ -774,25 +1762,275 @@ class EditorSession(
         return applyChip(chip, null, onApplied)
     }
 
+    /**
+     * Reads the authoritative host text immediately before the caret as a bounded suffix
+     * of at most [HOST_TEXT_LIMIT] chars for chip verification and restoration. A field
+     * prefix longer than the cap is truncated at its start: callers only compare or
+     * restore suffixes ending at the caret, and absolute caret offsets come from
+     * extractedSelection. Null means the host read failed and callers abort without
+     * editing.
+     */
+    private fun completeTextBeforeCursor(): String? =
+        editor.textBeforeCursor(HOST_TEXT_LIMIT)
+
+    /**
+     * Deletes [word] before the collapsed caret only after the authoritative text still
+     * ends with it, then verifies how much the host really removed. Under- or
+     * over-deletion is treated as an uncertain host: the lost characters are restored
+     * from the captured window and the caller aborts the chip instead of committing over
+     * corrupted text. The window is the bounded suffix from [completeTextBeforeCursor].
+     * Restoring uses the real host caret from extractedSelection; the probe inference
+     * (and the beforeCaret/window-length caret fallbacks) only runs for a complete window
+     * (< [HOST_TEXT_LIMIT]). With a truncated window and no post-delete caret only the
+     * relative checks stay: the word still before the caret means NOT_DELETED, an intact
+     * prefix tail means the exact delete (DELETED), and anything else aborts with
+     * CORRUPTED without writing because the lost prefix is unknown. An over-deletion
+     * beyond a truncated window is not restored even with a real post-delete caret.
+     */
+    private fun deleteVerifiedBeforeCursor(word: String): ChipDeleteOutcome {
+        val count = word.length
+        if (count == 0) return ChipDeleteOutcome.NOT_DELETED
+        val window = completeTextBeforeCursor() ?: return ChipDeleteOutcome.NOT_DELETED
+        if (window.length < count || !window.endsWith(word)) {
+            return ChipDeleteOutcome.NOT_DELETED
+        }
+        val beforeSel = editor.extractedSelection()
+        if (beforeSel != null && beforeSel.selectionStart != beforeSel.selectionEnd) {
+            return ChipDeleteOutcome.NOT_DELETED
+        }
+        val beforeCaret = if (beforeSel != null &&
+            beforeSel.selectionStart == beforeSel.selectionEnd
+        ) {
+            beforeSel.selectionEnd
+        } else {
+            null
+        }
+        if (!ensureHostSpanReadyForWrite()) return ChipDeleteOutcome.NOT_DELETED
+        if (!hostDeleteSurroundingText(count, 0)) return ChipDeleteOutcome.NOT_DELETED
+        val prefix = window.dropLast(count)
+        val tailLen = if (prefix.isEmpty()) 1 else prefix.length
+        fun tailMatches(): Boolean {
+            val tail = editor.textBeforeCursor(tailLen) ?: return false
+            return if (prefix.isEmpty()) tail.isEmpty() else tail == prefix
+        }
+        val afterSel = editor.extractedSelection()
+        val afterCaret = if (afterSel != null &&
+            afterSel.selectionStart == afterSel.selectionEnd
+        ) {
+            afterSel.selectionEnd
+        } else {
+            null
+        }
+        val extractedDeleted = if (beforeCaret != null && afterCaret != null &&
+            afterCaret <= beforeCaret
+        ) {
+            beforeCaret - afterCaret
+        } else {
+            null
+        }
+        val truncated = window.length >= HOST_TEXT_LIMIT
+        if (truncated && afterCaret == null) {
+            // Without a post-delete caret a truncated window cannot reveal how much extra
+            // text the host removed (the capped probe saturates and a caret derived from
+            // beforeCaret would bind setComposingRegion to a wrong offset); never derive
+            // or restore from it. Keep only the unambiguous relative checks.
+            return when {
+                editor.textBeforeCursor(count) == word -> ChipDeleteOutcome.NOT_DELETED
+                tailMatches() -> ChipDeleteOutcome.DELETED
+                else -> ChipDeleteOutcome.CORRUPTED
+            }
+        }
+        val deleted = when {
+            extractedDeleted != null -> extractedDeleted
+            !truncated -> {
+                // Without an extracted selection, infer the real delta from the text
+                // before the caret: the untouched part must equal a prefix of the window.
+                val probe = editor.textBeforeCursor(window.length)
+                    ?: return ChipDeleteOutcome.CORRUPTED
+                var kept = minOf(probe.length, window.length)
+                while (kept > 0 && !probe.endsWith(window.substring(0, kept))) kept--
+                window.length - kept
+            }
+            else -> {
+                // A truncated window cannot be probed reliably even with a post-delete
+                // caret; accept only the exact relative outcomes and abort otherwise.
+                return when {
+                    editor.textBeforeCursor(count) == word -> ChipDeleteOutcome.NOT_DELETED
+                    tailMatches() -> ChipDeleteOutcome.DELETED
+                    else -> ChipDeleteOutcome.CORRUPTED
+                }
+            }
+        }
+        if (deleted < 0) return ChipDeleteOutcome.CORRUPTED
+        if (deleted == 0) {
+            return if (editor.textBeforeCursor(count) == word) {
+                ChipDeleteOutcome.NOT_DELETED
+            } else {
+                ChipDeleteOutcome.CORRUPTED
+            }
+        }
+        if (deleted == count && tailMatches()) return ChipDeleteOutcome.DELETED
+        // A truncated window cannot prove how much text before it was lost; restoring
+        // only the suffix would leave an unknown prefix missing, so abort without writing.
+        if (deleted > window.length && truncated) {
+            return ChipDeleteOutcome.CORRUPTED
+        }
+        val restoreText = when {
+            deleted < count -> word.takeLast(deleted)
+            deleted >= window.length -> window
+            else -> window.takeLast(deleted)
+        }
+        // The session selection can lag behind over/under-deletion, so use the real host
+        // caret (extractedSelection) or, only on a complete window, the full-prefix length
+        // or beforeCaret offset. Bound any surviving composing span to that caret before
+        // commitText so the restore inserts at the caret instead of replacing a stale
+        // prefix span; without a known caret on a truncated window, skip the restore.
+        val caret = afterCaret ?: if (!truncated) {
+            beforeCaret?.let { (it - deleted).coerceAtLeast(0) }
+                ?: (window.length - deleted).coerceAtLeast(0)
+        } else {
+            null
+        }
+        if (caret == null) return ChipDeleteOutcome.CORRUPTED
+        val closed = closeHostCompositionAt(caret, caret)
+        if (restoreText.isNotEmpty() && closed) {
+            hostCommitText(restoreText)
+            if (editor.textBeforeCursor(window.length) != window) {
+                repairRestoredPrefix(window)
+            }
+        }
+        return ChipDeleteOutcome.CORRUPTED
+    }
+
+    /**
+     * Repairs the text before the caret to equal [window] after a restore commit that
+     * still mismatched (for example a host keeping a wider composing span alive). Removes
+     * the mismatched trailing part and appends the missing suffix; returns whether the
+     * captured window is intact again. A truncated [window] needs the real host caret;
+     * without it the repair is skipped instead of binding the composing span to a wrong
+     * absolute offset.
+     */
+    private fun repairRestoredPrefix(window: String): Boolean {
+        val probe = editor.textBeforeCursor(window.length) ?: return false
+        if (probe == window) return true
+        var kept = minOf(probe.length, window.length)
+        while (kept > 0 && !probe.endsWith(window.substring(0, kept))) kept--
+        val extracted = editor.extractedSelection()
+        val caret = if (extracted != null &&
+            extracted.selectionStart == extracted.selectionEnd
+        ) {
+            extracted.selectionStart
+        } else if (window.length < HOST_TEXT_LIMIT) {
+            window.length
+        } else {
+            return false
+        }
+        if (!closeHostCompositionAt(caret, caret)) return false
+        val bad = probe.length - kept
+        if (bad > 0 && !hostDeleteSurroundingText(bad, 0)) return false
+        val missing = window.substring(kept)
+        if (missing.isNotEmpty() && !hostCommitText(missing)) return false
+        return editor.textBeforeCursor(window.length) == window
+    }
+
+    /**
+     * Commits [text] and verifies the authoritative text before the caret equals the
+     * expected prefix plus [text]. A host that kept a wider composing region replaces
+     * that span during commit instead of inserting at the caret; the mismatch is only
+     * observable in the real result, so remove the inserted text and restore the
+     * captured [preWindow] before aborting the chip.
+     */
+    private fun commitVerifiedChipText(
+        text: String,
+        expectedPrefix: String,
+        preWindow: String,
+    ): ChipCommitOutcome {
+        if (!hostCommitText(text)) return ChipCommitOutcome.REJECTED
+        val expected = expectedPrefix + text
+        if (editor.textBeforeCursor(expected.length) == expected) {
+            return ChipCommitOutcome.COMMITTED
+        }
+        restoreAfterMismatchedCommit(text, preWindow)
+        return ChipCommitOutcome.MISMATCH
+    }
+
+    /**
+     * Restores [preWindow] after a mismatched chip commit removed the inserted text.
+     * [preWindow] may be a bounded suffix in long fields: the suffix comparison and
+     * missing tail are relative to the caret, and a truncated window requires the real
+     * host caret (extractedSelection) so the composing span is never bound to a wrong
+     * absolute offset; without it the restore is skipped. A replacement wider than the
+     * captured suffix can only restore the bounded suffix (documented limit).
+     */
+    private fun restoreAfterMismatchedCommit(inserted: String, preWindow: String) {
+        if (inserted.isEmpty()) return
+        if (editor.textBeforeCursor(inserted.length) != inserted) return
+        // Use the real host caret (not the stale session selection) to bound any
+        // surviving composing span before deleting and restoring the prefix.
+        val extracted = editor.extractedSelection()
+        val caret = if (extracted != null &&
+            extracted.selectionStart == extracted.selectionEnd &&
+            extracted.selectionEnd >= inserted.length
+        ) {
+            extracted.selectionEnd
+        } else if (preWindow.length < HOST_TEXT_LIMIT) {
+            inserted.length
+        } else {
+            return
+        }
+        if (!closeHostCompositionAt(caret, caret)) return
+        if (!hostDeleteSurroundingText(inserted.length, 0)) return
+        val probe = editor.textBeforeCursor(preWindow.length) ?: return
+        var kept = minOf(probe.length, preWindow.length)
+        while (kept > 0 && !probe.endsWith(preWindow.substring(0, kept))) kept--
+        val missing = preWindow.drop(kept)
+        if (missing.isNotEmpty()) hostCommitText(missing)
+    }
+
     private fun applyChip(
         chip: SuggestionChip,
         slot: Int?,
         onApplied: (SuggestionChip) -> Unit,
     ): ChipApplyOutcome {
+        // Caret before any selection sync: a chip ignored by a newly appeared selection
+        // still reports the live text up to the caret that requested it.
+        val previousCaret = if (selStart >= 0 && selStart == selEnd) selStart else -1
+        clearSelectionConfirmation()
+        syncSelection()
+        if (!resolveUncertainHostComposition()) return ChipApplyOutcome.Ignored
         // Applying a current chip or menu row invalidates the unknown-word mark; a later
         // result may mark the word again.
         word.clearUnknownWord()
-        // Every accepted chip or menu row is traced, even when the decision below ignores it.
-        emitTrace(
-            TraceAction.CHIP,
-            kind = chip.kind.name,
-            slot = slot,
-            label = chip.text,
-        )
+        // Chip decisions verify the live host text directly; drop any cached text so a
+        // host-side change without callback cannot feed stale context to the request.
+        invalidateTextCache()
         syncSelection()
         val hasSel = selectionNonEmpty()
         val rules = rulesProvider()
-        val after = editor.textAfterCursor(1)
+        // These reads seed the pre-mutation snapshot from this action's live text, so an
+        // unconfirmed cache from an earlier action never leaks into the trace. With tracing
+        // on the same call sites request the snapshot maxima and decisions derive from it.
+        val traceReads = traceSink != null
+        // A selection that appeared after the caret needs enough live text after the
+        // range to rebuild the text before that caret for the CHIP snapshot; the same
+        // call site keeps OFF/ON parity with the minimal read while tracing is off.
+        val selectionRangeEnd = if (selStart >= 0 && selEnd >= 0) {
+            maxOf(selStart, selEnd)
+        } else {
+            0
+        }
+        val selectionGapAfter = if (hasSel && previousCaret > selectionRangeEnd) {
+            minOf(previousCaret - selectionRangeEnd, SELECTION_GAP_SCAN)
+        } else {
+            0
+        }
+        val after = readAfter(
+            if (traceReads) {
+                maxOf(TraceRecorder.MAX_AFTER_SCALARS, selectionGapAfter)
+            } else {
+                1
+            },
+        )
         val midWord = TextContextParser.isMidWord(after, rules)
         val cursorAtWordEnd = ChipCommit.isCursorAtWordEnd(after, rules)
         val localComposition = word.composition
@@ -800,24 +2038,63 @@ class EditorSession(
         // The local composition only counts while the host still shows it before the cursor;
         // otherwise the chip is decided like a committed-word tap.
         val compositionActive = localComposition.isNotEmpty() &&
-            editor.textBeforeCursor(localComposition.length) == localComposition
+            readBefore(
+                if (traceReads) {
+                    maxOf(localComposition.length + 1, TraceRecorder.MAX_BEFORE_SCALARS)
+                } else {
+                    localComposition.length + 1
+                },
+            )?.endsWith(localComposition) == true
         val staleComposition = localComposition.isNotEmpty() && !compositionActive
-        if (staleComposition) {
-            word.resetComposition()
-            editor.finishComposingText()
-            underlinedComposition = null
-            compositionCursor = -1
-            clearRequestState()
-        }
         val previousTextMatches: Boolean? =
             if (!compositionActive && !hasSel && request is SuggestionRequest.ForWord &&
                 request.word.isNotEmpty()
             ) {
-                val window = editor.textBeforeCursor(request.word.length + 1)
+                val window = readBefore(
+                    if (traceReads) {
+                        maxOf(request.word.length + 1, TraceRecorder.MAX_BEFORE_SCALARS)
+                    } else {
+                        request.word.length + 1
+                    },
+                )
                 ChipCommit.previousWordMatches(window, request.word, rules)
             } else {
                 null
             }
+        // Some paths (ForNextWord, selection) reach the decision without a before read;
+        // remember that so the Ignore CHIP snapshot can still request live text.
+        val commonHasBefore = cacheMatchesSelection() && beforeCache != null
+        // Fallback pre-mutation snapshot from the common reads (Ignore and stale abort);
+        // applied branches refresh it from their full pre-window read.
+        val commonTraceSnapshot = captureTraceSnapshot()
+        invalidateTextCache()
+        var preTraceSnapshot: TraceTextSnapshot? = commonTraceSnapshot
+        if (staleComposition) {
+            val closed = closeHostComposition()
+            word.resetComposition()
+            underlinedComposition = null
+            compositionCursor = -1
+            clearRequestState()
+            if (!closed) {
+                // The host may still own the stale span; abort before deciding or writing.
+                // Every accepted chip or menu row is traced, even when it is ignored.
+                val snapshot = if (hasSel && previousCaret >= 0) {
+                    selectionTraceSnapshot(previousCaret, after, traceReads)
+                } else {
+                    commonTraceSnapshot
+                }
+                invalidateTextCache()
+                emitTrace(
+                    TraceAction.CHIP,
+                    kind = chip.kind.name,
+                    slot = slot,
+                    label = chip.text,
+                    snapshot = snapshot,
+                )
+                syncSelection()
+                return ChipApplyOutcome.Ignored
+            }
+        }
         val decision = ChipCommit.decide(
             request = request,
             chip = chip,
@@ -829,8 +2106,50 @@ class EditorSession(
             textAfterCursor = after,
             rules = rules,
         )
+        val traceRequestName = requestNameOf(request)
         when (decision) {
             is ChipTapDecision.Ignore -> {
+                val chipSnapshot = when {
+                    hasSel && previousCaret >= 0 -> {
+                        val snapshot = selectionTraceSnapshot(
+                            previousCaret,
+                            after,
+                            traceReads,
+                        )
+                        invalidateTextCache()
+                        snapshot
+                    }
+                    commonHasBefore -> commonTraceSnapshot
+                    else -> {
+                        // The ignored branch still traces the live text before the caret;
+                        // one read keeps OFF/ON call parity (minimal length while OFF).
+                        val liveBefore = readBefore(
+                            if (traceReads) TraceRecorder.MAX_BEFORE_SCALARS else 1,
+                        )
+                        val snapshot = if (traceReads) {
+                            chipTraceSnapshot(liveBefore, commonTraceSnapshot?.after)
+                        } else {
+                            null
+                        }
+                        invalidateTextCache()
+                        snapshot
+                    }
+                }
+                emitTrace(
+                    TraceAction.CHIP,
+                    kind = chip.kind.name,
+                    slot = slot,
+                    label = chip.text,
+                    snapshot = chipSnapshot,
+                )
+                emitHostTrace(
+                    "chip_apply",
+                    HostOps(),
+                    force = true,
+                    decision = "Ignore",
+                    deleteCount = 0L,
+                    request = traceRequestName,
+                )
                 requestSuggestions()
                 // The unknown-word mark was cleared above; drop any host underline that
                 // is still alive even when the request above is deduped or finds no engine.
@@ -839,67 +2158,233 @@ class EditorSession(
             }
             is ChipTapDecision.Replace -> {
                 var applied = false
+                var hostUnsafe = false
+                var postTraceSnapshot: TraceTextSnapshot? = null
+                val original = (request as? SuggestionRequest.ForWord)?.word.orEmpty()
+                val chipOps = HostOps()
+                val previousHostOps = hostOps
+                hostOps = chipOps
                 applyingChip = true
                 try {
-                    // Close any host composing region left over before deleting or committing.
-                    if (!compositionActive && !staleComposition) editor.finishComposingText()
-                    if (!editor.deleteSurroundingText(decision.deleteCount, 0)) {
-                        applyingChip = false
-                        requestSuggestions()
-                        syncUnderlinedComposition()
-                        return ChipApplyOutcome.Ignored
-                    }
-                    word.applyChip(chip)
-                    underlinedComposition = null
-                    clearRequestState()
-                    if (editor.commitText(decision.text)) {
-                        onApplied(chip)
-                        applied = true
+                    val preWindow = completeTextBeforeCursor()
+                    preTraceSnapshot = chipTraceSnapshot(preWindow, after)
+                    emitTrace(
+                        TraceAction.CHIP,
+                        kind = chip.kind.name,
+                        slot = slot,
+                        label = chip.text,
+                        snapshot = preTraceSnapshot,
+                    )
+                    if (preWindow == null) {
+                        hostCompositionUncertain = true
+                        hostSpanNeedsBound = false
+                        hostUnsafe = true
+                    } else if (!hostFinishComposingText()) {
+                        // The host still owns a possibly wider composing region: leave
+                        // caches untouched and write nothing until an authoritative callback.
+                        hostCompositionUncertain = true
+                        hostSpanNeedsBound = false
+                        hostUnsafe = true
                     } else {
-                        // The word was already deleted: restore it instead of losing text.
-                        val original = (request as? SuggestionRequest.ForWord)?.word.orEmpty()
-                        if (original.isNotEmpty()) editor.commitText(original)
+                        hostCompositionUncertain = false
+                        hostSpanNeedsBound = false
+                        resetHostComposition()
+                        underlinedComposition = null
+                        if (original.isNotEmpty() && decision.deleteCount == original.length) {
+                            when (deleteVerifiedBeforeCursor(original)) {
+                                ChipDeleteOutcome.DELETED -> {
+                                    val expectedPrefix = completeTextBeforeCursor()
+                                    if (expectedPrefix == null) {
+                                        hostCommitText(original)
+                                    } else {
+                                        word.applyChip(chip)
+                                        clearRequestState()
+                                        when (
+                                            commitVerifiedChipText(
+                                                decision.text,
+                                                expectedPrefix,
+                                                preWindow,
+                                            )
+                                        ) {
+                                            ChipCommitOutcome.COMMITTED -> {
+                                                hostCompositionUncertain = false
+                                                hostSpanNeedsBound = false
+                                                onApplied(chip)
+                                                applied = true
+                                                postTraceSnapshot = derivedChipSnapshot(
+                                                    preTraceSnapshot,
+                                                    expectedPrefix,
+                                                    decision.text,
+                                                )
+                                            }
+                                            ChipCommitOutcome.REJECTED -> {
+                                                // The word was already deleted: restore it instead of losing text.
+                                                hostCommitText(original)
+                                            }
+                                            ChipCommitOutcome.MISMATCH -> Unit
+                                        }
+                                    }
+                                }
+                                ChipDeleteOutcome.NOT_DELETED,
+                                ChipDeleteOutcome.CORRUPTED -> Unit
+                            }
+                        }
                     }
                 } finally {
                     applyingChip = false
+                    hostOps = previousHostOps
                 }
-                compositionCursor = -1
-                syncSelection()
-                requestSuggestions()
+                emitHostTrace(
+                    "chip_apply",
+                    chipOps,
+                    force = true,
+                    decision = "Replace",
+                    deleteCount = chipOps.deleteCount ?: 0L,
+                    request = traceRequestName,
+                )
+                if (hostUnsafe) {
+                    // Keep caches and suggestions untouched while the host may still own a
+                    // wider composing region; selection sync is read-only.
+                    syncSelection()
+                } else {
+                    compositionCursor = -1
+                    resetHostComposition()
+                    syncSelection()
+                    requestSuggestions()
+                    syncUnderlinedComposition()
+                }
                 if (applied) {
-                    emitTrace(TraceAction.COMMIT, kind = "replace", label = chip.text)
+                    emitTrace(
+                        TraceAction.COMMIT,
+                        kind = "replace",
+                        label = chip.text,
+                        snapshot = postTraceSnapshot,
+                    )
                     return ChipApplyOutcome.Replaced(decision.text)
                 }
                 return ChipApplyOutcome.Ignored
             }
             is ChipTapDecision.Insert -> {
                 var applied = false
+                var hostUnsafe = false
+                var postTraceSnapshot: TraceTextSnapshot? = null
                 var insertText = ""
+                var clearCompositionOnAbort = false
+                val chipOps = HostOps()
+                val previousHostOps = hostOps
+                hostOps = chipOps
                 applyingChip = true
                 try {
-                    val base = word.applyChip(chip)
-                    underlinedComposition = null
-                    clearRequestState()
+                    val base = SuggestionPolicy.commitTextForChip(chip)
                     insertText = ChipCommit.adjustCommitText(base, chip, after, rules)
-                    if (!compositionActive && !staleComposition) editor.finishComposingText()
-                    // Delete the verified composition first: if the host lost its composing
-                    // region, commitText alone would append the chip after the word.
-                    val deletedComposition = compositionActive &&
-                        editor.deleteSurroundingText(localComposition.length, 0)
-                    if (editor.commitText(insertText)) {
-                        onApplied(chip)
-                        applied = true
-                    } else if (deletedComposition) {
-                        editor.commitText(localComposition)
+                    val preWindow = completeTextBeforeCursor()
+                    preTraceSnapshot = if (preWindow != null) {
+                        chipTraceSnapshot(preWindow, after)
+                    } else {
+                        commonTraceSnapshot
+                    }
+                    emitTrace(
+                        TraceAction.CHIP,
+                        kind = chip.kind.name,
+                        slot = slot,
+                        label = chip.text,
+                        snapshot = preTraceSnapshot,
+                    )
+                    if (preWindow == null) {
+                        hostCompositionUncertain = true
+                        hostSpanNeedsBound = false
+                        hostUnsafe = true
+                    } else if (!hostFinishComposingText()) {
+                        // The host still owns a possibly wider composing region: leave
+                        // caches untouched and write nothing until an authoritative callback.
+                        hostCompositionUncertain = true
+                        hostSpanNeedsBound = false
+                        hostUnsafe = true
+                    } else {
+                        hostCompositionUncertain = false
+                        hostSpanNeedsBound = false
+                        resetHostComposition()
+                        underlinedComposition = null
+                        var canCommit = true
+                        var deletedComposition = false
+                        if (compositionActive) {
+                            when (deleteVerifiedBeforeCursor(localComposition)) {
+                                ChipDeleteOutcome.DELETED -> deletedComposition = true
+                                ChipDeleteOutcome.NOT_DELETED,
+                                ChipDeleteOutcome.CORRUPTED -> {
+                                    canCommit = false
+                                    clearCompositionOnAbort = true
+                                }
+                            }
+                        }
+                        if (canCommit) {
+                            val expectedPrefix = completeTextBeforeCursor()
+                            if (expectedPrefix == null) {
+                                if (deletedComposition) {
+                                    hostCommitText(localComposition)
+                                }
+                            } else {
+                                word.applyChip(chip)
+                                clearRequestState()
+                                when (
+                                    commitVerifiedChipText(
+                                        insertText,
+                                        expectedPrefix,
+                                        preWindow,
+                                    )
+                                ) {
+                                    ChipCommitOutcome.COMMITTED -> {
+                                        hostCompositionUncertain = false
+                                        hostSpanNeedsBound = false
+                                        onApplied(chip)
+                                        applied = true
+                                        postTraceSnapshot = derivedChipSnapshot(
+                                            preTraceSnapshot,
+                                            expectedPrefix,
+                                            insertText,
+                                        )
+                                    }
+                                    ChipCommitOutcome.REJECTED -> {
+                                        if (deletedComposition) {
+                                            hostCommitText(localComposition)
+                                        }
+                                    }
+                                    ChipCommitOutcome.MISMATCH -> Unit
+                                }
+                            }
+                        }
                     }
                 } finally {
                     applyingChip = false
+                    hostOps = previousHostOps
                 }
-                compositionCursor = -1
-                syncSelection()
-                requestSuggestions()
+                emitHostTrace(
+                    "chip_apply",
+                    chipOps,
+                    force = true,
+                    decision = "Insert",
+                    deleteCount = chipOps.deleteCount ?: 0L,
+                    request = traceRequestName,
+                )
+                if (clearCompositionOnAbort) word.resetComposition()
+                if (hostUnsafe) {
+                    // Keep caches and suggestions untouched while the host may still own a
+                    // wider composing region; selection sync is read-only.
+                    syncSelection()
+                } else {
+                    compositionCursor = -1
+                    resetHostComposition()
+                    syncSelection()
+                    requestSuggestions()
+                    syncUnderlinedComposition()
+                }
                 if (applied) {
-                    emitTrace(TraceAction.COMMIT, kind = "insert", label = chip.text)
+                    emitTrace(
+                        TraceAction.COMMIT,
+                        kind = "insert",
+                        label = chip.text,
+                        snapshot = postTraceSnapshot,
+                    )
                     return ChipApplyOutcome.Inserted(insertText)
                 }
                 return ChipApplyOutcome.Ignored
@@ -909,9 +2394,10 @@ class EditorSession(
 }
 
 /**
- * Builds the bounded state attached to each recorded trace event. Field text is read
- * best-effort from the editor, local word/composition/request come from the session,
- * chips from the last rendered strip and pack/engine flags from the service.
+ * Builds the bounded state attached to each recorded trace event. Field text comes from
+ * the action [snapshot] when provided (no editor reads), otherwise it is read best-effort
+ * from the editor; local word/composition/request come from the session, chips from the
+ * last rendered strip and pack/engine flags from the service.
  */
 object TraceStateBuilder {
     fun build(
@@ -923,13 +2409,14 @@ object TraceStateBuilder {
         autocorrect: Boolean,
         suggestions: Boolean,
         rules: PackRules?,
+        snapshot: TraceTextSnapshot? = null,
     ): TraceState {
-        val before = try {
+        val before = snapshot?.before ?: try {
             editor.textBeforeCursor(TraceRecorder.MAX_BEFORE_SCALARS)
         } catch (_: Throwable) {
             null
         }.orEmpty()
-        val after = try {
+        val after = snapshot?.after ?: try {
             editor.textAfterCursor(TraceRecorder.MAX_AFTER_SCALARS)
         } catch (_: Throwable) {
             null
