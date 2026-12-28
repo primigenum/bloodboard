@@ -263,36 +263,74 @@ en un dispositivo limpio.
   `noSuggestions`/`noPersonalizedLearning` o no hay motor `READY`, el chip no
   aparece; sin pack activo no hay chips y se muestra el aviso `NO_DICTIONARY`,
   mientras que con pack activo y motor no listo la franja queda vacia sin aviso.
-- **Aprendizaje local**: con **Sugerencias** activo, la app aprende de la escritura
+- **Aprendizaje local**: con **Sugerencias** y el interruptor **Aprender de cómo
+  escribes** activos (activado por defecto), la app aprende de la escritura
   (pares y trigramas de palabras confirmadas, delta 1) y refuerza las predicciones
   que tocas (delta 4) usando las dos palabras anteriores; mejora la siguiente
-  palabra y el ranking contextual, nunca añade palabras al diccionario por su
-  cuenta. Solo aprende palabras formadas por letras Unicode de 1 a 32 escalares
-  (`LearningStore.isLearnableWord`), no aprende en seleccion, borrados, cursor ni
-  con sugerencias apagadas. Los datos se guardan en el almacen privado de la app
+  palabra y el ranking contextual. Solo aprende palabras formadas por letras Unicode de 1 a 32 escalares
+  (`LearningStore.isLearnableWord`), no aprende en seleccion, borrados, cursor,
+  con sugerencias apagadas ni en campos de contraseña (`password`,
+  `visible_password`, `web_password`, `number_password`) o con
+  `IME_FLAG_NO_PERSONALIZED_LEARNING`, donde tampoco se personaliza el motor; otros
+  campos restringidos (email/URI por `noSuggestions`) bloquean aprendizaje y
+  sugerencias, no la personalizacion. Si tocas un chip y lo primero que haces es borrar
+  exactamente ese texto insertado, se revierte ese refuerzo (resta 4, suelo 0) y
+  se reaplica la personalizacion. El peso decae con semi-vida fija de 30 dias UTC:
+  `effectiveCount` divide el contador entre 2 por cada bloque completo de 30 dias
+  (division entera; bloques parciales y dias futuros no decaen) y se aplica al
+  leer, registrar, rankear y reenviar al motor (`entriesForReplay` usa el peso
+  efectivo); `record` decae la fila existente al dia actual antes de sumar y
+  `merge` de duplicados decae ambos al dia mas reciente. Los datos
+  se guardan en el almacen privado de la app
   con un debounce de 750 ms y se vuelcan al cambiar de campo o de pack. El formato
   es `learning.tsv` v2 (`blood-learning-v2`, columnas
   `prev2/prev1/next/count/lastSeenEpochDay`, maximo 4000 filas, contador
-  <= 1 000 000); las filas caducan tras 90 dias sin uso y se poda por contador,
-  ultimo uso y clave; un `learning.tsv` v1 se lee fechandolo con el dia actual y se
+  <= 1 000 000, cota de fichero 1 656 018 bytes); las filas caducan tras 90 dias
+  sin uso y las que decaen a 0 se descartan al cargar y del resumen; se poda por
+  utilidad (peso efectivo, ultimo uso y clave) y se guarda por clave, sin reescribir
+  el fichero si el contenido no cambia; un `learning.tsv` v1 se lee fechandolo con el dia actual y se
   reescribe en v2. Las palabras borradas se guardan en `learning_blocklist.txt`
   (`blood-learning-blocklist-v1`, minusculas, maximo 2000 FIFO) y dejan de
   aprenderse; la lista negra no se exporta.
+- **Promoción automática al diccionario**: una palabra nueva que el motor del pack
+  no conoce (y que no esté en tu diccionario ni en la lista negra) se añade sola a
+  MI DICCIONARIO tras **3 usos confirmados** (espacio/signo o Enter sobre la palabra;
+  nunca cuentan tocar chips, `+ Añadir`, borrar ni seleccionar). Solo cuentan
+  palabras de letras Unicode de 2 a 32 escalares con el interruptor **Aprender de
+  cómo escribes** activo; en campos de contraseña o restringidos no se cuenta, y
+  desactivar el interruptor pausa las confirmaciones sin borrar datos. Se guarda en
+  `learning_promotions.tsv` (`blood-promotion-v1`, filas
+  `word/count/lastSeenEpochDay/state`: `c` candidata, `a` auto-promocionada, `r`
+  rechazada al borrarla a mano), con máximo 4000 filas, contador <= 1 000 000,
+  caducidad de candidatas tras 90 días sin uso y cota de 636 019 bytes. Si el
+  diccionario está lleno (2000 palabras) solo se desaloja una palabra
+  auto-promocionada (nunca manual) por menor uso, último uso más antiguo y palabra;
+  si no hay ninguna desalojable la candidata queda en 3 sin añadirse. Añadir una
+  palabra a mano la deja manual y nunca se desaloja. Exportar/importar no mueven
+  estas marcas: al importar diccionario las palabras importadas quedan manuales.
 - **Tarjetas MI DICCIONARIO y APRENDIZAJE LOCAL**: en Ajustes, separadas entre si,
   muestran el contenido del pack activo. MI DICCIONARIO lista las palabras y tiene
   `Borrar` por palabra, `Borrar todo` con confirmacion, **Exportar** e **Importar**.
   APRENDIZAJE LOCAL muestra el resumen (`N palabras · M contextos · 4000 máximo ·
-  se limpian solas tras 90 días sin uso`) y el interruptor **Mostrar palabras
+  se limpian solas tras 90 días sin uso`), el interruptor **Aprender de cómo
+  escribes** (persistente, activado por defecto; apagado no aprende ni personaliza
+  el motor y no borra datos, al reactivarlo se reaplica y se reenvía el
+  aprendizaje) y el interruptor **Mostrar palabras
   aprendidas**, desactivado por defecto y no persistente; con un pack activo
   **Exportar** e **Importar** estan siempre visibles y `Borrar todo` mientras hay
   filas, independientemente del interruptor, y la lista con `Borrar` por palabra
   aparece solo al activarlo (sin pack activo se ocultan resumen, interruptor,
   acciones y lista). `Borrar` sobre una palabra
-  aprendida la anade a la lista negra y elimina sus filas (no vuelve a
-  aprenderse); `Borrar todo` limpia filas y lista negra. Borrar el diccionario no
-  toca el aprendizaje (ni al reves). Limites: diccionario de usuario 2000 palabras
-  (maximo 32 escalares Unicode y 128 bytes UTF-8); aprendizaje 4000 filas con
-  contador <= 1 000 000. **Exportar/Importar** usan el selector SAF del sistema
+  aprendida la anade a la lista negra y elimina sus filas y su candidata a
+  promocion (no vuelve a aprenderse ni a promocionarse); `Borrar todo` limpia
+  filas, lista negra y candidatas, pero conserva el diccionario y las palabras
+  auto-promocionadas o rechazadas. Borrar una palabra del diccionario marca esa
+  palabra como rechazada (no se volvera a promocionar sola) y borrar todo el
+  diccionario vacia tambien las promociones; en ambos casos el aprendizaje queda
+  intacto. Limites: diccionario de usuario 2000 palabras (maximo 32 escalares
+  Unicode y 128 bytes UTF-8); aprendizaje 4000 filas con contador <= 1 000 000;
+  promociones 4000 filas / 636 019 bytes con candidatas que caducan tras 90 dias.
+  **Exportar/Importar** usan el selector SAF del sistema
   (sin permisos de almacenamiento): exportar pide aceptar el aviso de que el
   fichero es texto plano sin cifrar (la ubicacion elegida puede ser una nube) y
   escribe directo al URI elegido, sin recuentos previos; importar muestra una
@@ -301,11 +339,15 @@ en un dispositivo limpio.
   cambia nada si se cancela. Diccionario: `blood-lexicon-v1`, merge
   case-insensitive conservando la grafia existente, rechaza un resultado de mas de
   2000 palabras sin recortar; aprendizaje: `.tsv` v2 (acepta v1 y lo convierte a
-  v2), suma contadores con tope 1 000 000, conserva el ultimo uso mas reciente,
-  poda a 4000 filas y aplica filtro de letras, caducidad y lista negra; rechaza
+  v2), al fusionar filas duplicadas decae la mas vieja al dia mas nuevo antes de
+  sumar con tope 1 000 000, conserva el ultimo uso mas reciente,
+  poda a 4000 filas y aplica filtro de letras, caducidad, peso efectivo y lista negra; rechaza
   ficheros de mas de 4 MiB o mas de 20 000 lineas o con UTF-8 no estricto. La
   escritura local de la importacion es atomica y solo ocurre tras confirmar; la
-  exportacion escribe directo al URI elegido.
+  exportacion escribe directo al URI elegido. El diccionario exportado no lleva
+  metadatos y la exportacion no incluye promociones ni candidatas; al importar
+  diccionario las palabras nuevas son manuales y se reconcilian las marcas de
+  promocion locales.
 - **DIAGNÓSTICO**: tras **APRENDIZAJE LOCAL** y antes de **CREDITOS**, la tarjeta
   **DIAGNÓSTICO** reúne el registro técnico local y las trazas de escritura:
   explica que nada se envía y que se pueden exportar o borrar, y muestra el resumen
@@ -621,20 +663,30 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   eventos ni flush mientras el campo siga enfocado). Las trazas se exportan solo a
   mano por el selector SAF (`bloodboard-trazas.jsonl`, con aviso de texto plano),
   se borran desde Ajustes (también la memoria del teclado) y nunca se suben.
+- El aprendizaje local y la personalizacion del motor solo se activan con
+  **Aprender de cómo escribes** (`learning_enabled`, activado por defecto). En
+  campos de contraseña (`password`, `visible_password`, `web_password`,
+  `number_password`) o con `IME_FLAG_NO_PERSONALIZED_LEARNING` no se aprende, no
+  se promociona y el motor recibe `setPersonalization(false)`; al volver a un campo
+  normal se restaura segun el interruptor. Otros campos restringidos que llegan
+  con `noSuggestions` (email, URI) bloquean aprendizaje y sugerencias, pero la
+  personalizacion solo depende de `learning_enabled`, `noPersonalizedLearning` y
+  los campos de contraseña. Apagarlo no borra los datos.
 - Los ajustes (`shared_prefs/bloodboard_settings.xml`), los packs importados
   (`filesDir/teclado_blood/lang/<id>/`), el diccionario de usuario
-  (`lexicon.txt`), el aprendizaje local (`learning.tsv`) y la lista negra de
-  aprendizaje (`learning_blocklist.txt`) son locales; los tres ultimos viven en
+  (`lexicon.txt`), el aprendizaje local (`learning.tsv`), la lista negra de
+  aprendizaje (`learning_blocklist.txt`) y el registro de promociones
+  (`learning_promotions.tsv`) son locales; los cuatro ultimos viven en
   `filesDir/teclado_blood/user/<packId>/` (almacen privado de la app, por pack
   activo). `allowBackup=false`.
 - La app no escribe en el diccionario personal de Android: no usa
   `WRITE_USER_DICTIONARY` ni ningun ContentProvider ajeno. El diccionario de
-  usuario, el aprendizaje y la lista negra se borran desde Ajustes (por palabra o
-  por completo) y al desinstalar la app; no se comparten entre packs.
+  usuario, el aprendizaje, la lista negra y las promociones se borran desde Ajustes
+  (por palabra o por completo) y al desinstalar la app; no se comparten entre packs.
 - Exportar diccionario, aprendizaje, diagnóstico o trazas escribe texto plano sin
   cifrar en la ubicacion que elijas con el selector SAF del sistema (puede estar en
   una nube o en otro dispositivo); la app muestra un aviso antes y solo escribe tras
-  confirmar, sin usar red propia. La lista negra no se exporta.
+  confirmar, sin usar red propia. La lista negra y las promociones no se exportan.
 - La app solo abre URLs en el navegador cuando tu tocas **Pagina** o **Abrir web** en
   Ajustes. Las descargas de packs y las actualizaciones las hace tu navegador o
   Obtainium, nunca BloodBoard.
@@ -667,8 +719,10 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   `noSuggestions`/`noPersonalizedLearning` del campo y queda hueco entre los 3
   chips (los 3 chips del motor tienen prioridad y no se desplazan; un prefijo `P`
   ya no suprime `+ Añadir`). El aprendizaje solo
-  actua con **Sugerencias** activo y fuera de seleccion, borrados y
-  movimiento de cursor. Los datos son por pack activo y se ven en las tarjetas
+  actua con **Sugerencias** y **Aprender de cómo escribes** activos, fuera de
+  seleccion, borrados, movimiento de cursor y campos de contraseña o con
+  `noSuggestions`/`noPersonalizedLearning`.
+  Los datos son por pack activo y se ven en las tarjetas
   MI DICCIONARIO / APRENDIZAJE LOCAL de Ajustes.
 - **Chip de prefijo que duplicaba la palabra**: corregido en `0.1.23-blood`; tocar
   un chip de prefijo sobre una palabra confirmada la reemplaza (no la duplica) y
@@ -707,7 +761,7 @@ export ANDROID_HOME=/opt/android-sdk   # o crea local.properties con sdk.dir=...
 
 La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 4.13.2; despues puedes anadir `--offline`. Resultado esperado: `BUILD SUCCESSFUL`,
-31 suites y 550 tests por variante (los mismos en Debug y Release), y
+33 suites y 598 tests por variante (los mismos en Debug y Release), y
 `app/build/outputs/apk/debug/bloodboard-0.1.26-blood-debug.apk` (incluye
 `arm64-v8a` y un stub x86_64 para emulador).
 
@@ -749,8 +803,10 @@ app/src/main/java/primigenum/blood/keyboard/   IME, vista del teclado, modelo de
                                                edicion/cursor/seleccion (EditorSession.kt),
                                                diccionario de usuario y aprendizaje local
                                                (SuggestionPolicy.kt, LearningPolicy.kt,
-                                               UserLexiconStore.kt, LearningStore.kt,
-                                               LearningBlocklistStore.kt, UserDataManager.kt,
+                                               LearningUndo.kt, UserLexiconStore.kt,
+                                               LearningStore.kt,
+                                               LearningBlocklistStore.kt,
+                                               LearningPromotionStore.kt, UserDataManager.kt,
                                                UserDataTransfer.kt)
                                                apariencia y color del borde por tema
                                                (BorderColorUi.kt, BorderPreviewView.kt,
@@ -763,9 +819,13 @@ app/src/main/assets/catalog.json                catalogo de packs embebido
 app/src/main/assets/licenses/                   textos OFL y CC BY 2.0 FR
 app/src/main/jniLibs/arm64-v8a/                 libteclado_blood.so (motor) y libblood_jni.so
 app/src/debug/                                  DebugActivity y stub x86_64 para emulador
-app/src/test/                                   tests JVM (JUnit 4), 31 suites / 550 tests
+app/src/test/                                   tests JVM (JUnit 4), 33 suites / 598 tests
                                                 (incluye EditorSessionTest.kt,
                                                 SentenceTypingTest.kt,
+                                                LearningStoreTest.kt,
+                                                LearningPromotionStoreTest.kt,
+                                                LearningPolicyTest.kt,
+                                                LearningUndoTest.kt,
                                                 UserDataManagerTest.kt,
                                                 UserDataTransferTest.kt,
                                                 LearningBlocklistStoreTest.kt,
@@ -964,10 +1024,13 @@ propias de carga de packs, evaluacion y latencia host.
   **273436 bytes**, RU 0.1.0 **307024 bytes**; lexicos de 25509, 26207 y 26152
   palabras; 135081, 30049 y 30043 n-gramas (ES: 81 curados + 135000 minados;
   `ngrams.txt` 2096687 bytes).
-- Tests JVM: **31 suites, 550 tests por variante** (Debug y Release, 0 fallos,
-  0 omitidos; nuevos `DiagnosticLogTest` 13, `TypingTraceTest` 15 y
-  `TracePrivacyTest` 6, ampliados `EditorSessionTest` 54, `BloodEngineTest` 47,
-  `UserDataManagerTest` 17, `KeyboardSettingsTest` 19 y `BloodThemeTest` 20; ademas
+- Tests JVM: **33 suites, 598 tests por variante** (Debug y Release, 0 fallos,
+  0 omitidos; nuevos `DiagnosticLogTest` 13, `TypingTraceTest` 15,
+  `TracePrivacyTest` 6, `LearningUndoTest` 4 y `LearningPromotionStoreTest` 21,
+  ampliados `EditorSessionTest` 54,
+  `BloodEngineTest` 51, `LearningStoreTest` 37, `LearningPolicyTest` 10,
+  `UserDataManagerTest` 23, `UserDataTransferTest` 21, `SuggestionPolicyTest` 48,
+  `KeyboardSettingsTest` 20 y `BloodThemeTest` 20; ademas
   `ColorWheelMathTest` 18, `BorderColorUiTest` 13 y `DialogLayoutTest` 6). Tests
   del core Blood: **58/58** (45 base + 10 K14 + 3 K22a), lint 0.
 - Evaluacion del motor: **285/285** casos (ES **182/182** con `prefix` 20/20,
@@ -999,9 +1062,17 @@ propias de carga de packs, evaluacion y latencia host.
   no se corrige a `ha funcionado` (`funciona` es palabra valida y el pack actual no
   trae ese n-grama); diccionario de
   usuario limitado a 2000 palabras (32 escalares / 128 bytes UTF-8); aprendizaje
-  local en `blood-learning-v2` limitado a 4000 filas con contador <= 1 000 000,
-  solo palabras de letras Unicode de 1 a 32 escalares, caducidad de 90 dias sin
-  uso, lista negra de maximo 2000 palabras (FIFO) y export/import limitados a
+  local en `blood-learning-v2` limitado a 4000 filas con contador <= 1 000 000
+  (cota de fichero 1 656 018 bytes) y decaimiento de semi-vida 30 dias UTC (poda
+  por peso efectivo), solo palabras de letras Unicode de 1 a 32 escalares,
+  caducidad de 90 dias sin uso, lista negra de maximo 2000 palabras (FIFO),
+  promociones automaticas en `learning_promotions.tsv` (`blood-promotion-v1`)
+  limitadas a 4000 filas / 636 019 bytes, 3 confirmaciones, candidatas caducan
+  tras 90 dias, contador <= 1 000 000, desalojo solo de auto-promocionadas por
+  menor uso, ultimo uso mas antiguo y palabra (nunca manuales), y sin promocion
+  si el diccionario esta lleno y no hay auto-promocionada desalojable;
+  interruptor `learning_enabled` (default on; apagado no borra datos), undo
+  conservador de chip (resta 4) y export/import limitados a
   4 MiB / 20 000 lineas; el motor core necesita la
   toolchain Blood (no publica; 0.0.23 es la version actual por defecto) para
   recompilarse, y regenerar los packs requiere los exports de Tatoeba (CC BY 2.0

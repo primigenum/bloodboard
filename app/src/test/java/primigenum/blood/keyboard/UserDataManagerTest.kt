@@ -24,6 +24,19 @@ class UserDataManagerTest {
         lastSeen: Long = now,
     ) = LearningEntry(prev2, prev1, next, count, lastSeen)
 
+    private fun promo(
+        word: String,
+        count: Int,
+        lastSeen: Long = now,
+        state: PromotionState = PromotionState.CANDIDATE,
+    ) = PromotionEntry(word, count, lastSeen, state)
+
+    private fun promoFile(root: File, packId: String = "es"): File =
+        LearningPromotionStore.fileFor(root, packId)!!
+
+    private fun promoRows(root: File, packId: String = "es"): List<PromotionEntry> =
+        LearningPromotionStore.load(root, packId, now)
+
     @Test
     fun loadEmptyNullAndInvalidPackIds() {
         val root = temp.root
@@ -67,7 +80,7 @@ class UserDataManagerTest {
     }
 
     @Test
-    fun lexiconOperationsOnlyTouchLexiconFile() {
+    fun lexiconOperationsOnlyTouchLexiconAndPromotionsFiles() {
         val root = temp.root
         UserLexiconStore.save(root, "es", listOf("Xkopr", "GitHub", "Casa"))
         LearningStore.save(
@@ -91,6 +104,10 @@ class UserDataManagerTest {
         assertEquals(before.learningRows, afterDelete.learningRows)
         assertArrayEquals(learningBytes, learningFile.readBytes())
         assertArrayEquals(blocklistBytes, blocklistFile.readBytes())
+        assertEquals(
+            listOf(PromotionEntry("Xkopr", 0, now, PromotionState.REJECTED)),
+            promoRows(root),
+        )
 
         val afterClear = UserDataManager.clearLexicon(root, "es", nowEpochDay = now)
         assertTrue(afterClear.lexicon.isEmpty())
@@ -99,6 +116,7 @@ class UserDataManagerTest {
         assertArrayEquals(learningBytes, learningFile.readBytes())
         assertArrayEquals(blocklistBytes, blocklistFile.readBytes())
         assertEquals("${UserLexiconStore.HEADER}\n", UserLexiconStore.fileFor(root, "es")!!.readText())
+        assertEquals("${LearningPromotionStore.HEADER}\n", promoFile(root).readText())
     }
 
     @Test
@@ -220,7 +238,7 @@ class UserDataManagerTest {
                 "es",
                 listOf(
                     entry("", "hola", "mundo", 1, now - 91),
-                    entry("", "que", "casa", 2, now - 90),
+                    entry("", "que", "casa", 8, now - 90),
                     entry("", "una", "bloqueada", 3, now),
                     entry("", "otra", "cosa", 4, now),
                 ),
@@ -240,7 +258,7 @@ class UserDataManagerTest {
         assertEquals(
             listOf(
                 entry("", "otra", "cosa", 4, now),
-                entry("", "que", "casa", 2, now - 90),
+                entry("", "que", "casa", 8, now - 90),
             ),
             LearningStore.load(root, "es", nowEpochDay = now),
         )
@@ -490,6 +508,260 @@ class UserDataManagerTest {
             listOf(Triple(DiagEvent.USER_DATA_DELETE_FAILED, UserDataManager.DIAG_VALUE_LEARNING_DELETE, 2)),
             learningEvents,
         )
+    }
+
+    @Test
+    fun deleteLexiconWordMarksRejectedAndReplacesCandidateOrAutoRows() {
+        val root = temp.root
+        UserLexiconStore.save(root, "es", listOf("Xkopr", "GitHub"))
+        assertTrue(
+            LearningPromotionStore.save(
+                root,
+                "es",
+                listOf(
+                    promo("Xkopr", 5, now - 2, PromotionState.AUTO),
+                    promo("GitHub", 2, now - 2, PromotionState.CANDIDATE),
+                    promo("Otra", 1, now - 2, PromotionState.CANDIDATE),
+                ),
+                now,
+            ),
+        )
+
+        val afterDelete = UserDataManager.deleteLexiconWord(root, "es", "xkopr", nowEpochDay = now)
+        assertEquals(listOf("GitHub"), afterDelete.lexicon)
+        assertEquals(
+            listOf(
+                promo("GitHub", 2, now - 2, PromotionState.CANDIDATE),
+                promo("Otra", 1, now - 2, PromotionState.CANDIDATE),
+                promo("Xkopr", 0, now, PromotionState.REJECTED),
+            ),
+            promoRows(root),
+        )
+
+        val afterSecond = UserDataManager.deleteLexiconWord(root, "es", "GITHUB", nowEpochDay = now)
+        assertTrue(afterSecond.lexicon.isEmpty())
+        assertEquals(
+            listOf(
+                promo("GitHub", 0, now, PromotionState.REJECTED),
+                promo("Otra", 1, now - 2, PromotionState.CANDIDATE),
+                promo("Xkopr", 0, now, PromotionState.REJECTED),
+            ),
+            promoRows(root),
+        )
+
+        val promoBytes = promoFile(root).readBytes()
+        UserDataManager.deleteLexiconWord(root, "es", "Ausente", nowEpochDay = now)
+        UserDataManager.deleteLexiconWord(root, "es", "dos palabras", nowEpochDay = now)
+        assertArrayEquals(promoBytes, promoFile(root).readBytes())
+
+        val cleanRoot = temp.newFolder("absent-no-rejected")
+        assertTrue(UserLexiconStore.save(cleanRoot, "es", listOf("Casa")))
+        UserDataManager.deleteLexiconWord(cleanRoot, "es", "Ausente", nowEpochDay = now)
+        UserDataManager.deleteLexiconWord(cleanRoot, "es", "Casa", nowEpochDay = now + 5)
+        assertEquals(
+            listOf(promo("Casa", 0, now + 5, PromotionState.REJECTED)),
+            promoRows(cleanRoot, "es"),
+        )
+    }
+
+    @Test
+    fun clearLexiconEmptiesPromotionsAndKeepsLearningFiles() {
+        val root = temp.root
+        UserLexiconStore.save(root, "es", listOf("Auto", "Manual"))
+        LearningStore.save(root, "es", listOf(entry("", "hola", "mundo", 2)))
+        LearningBlocklistStore.save(root, "es", listOf("bloqueada"))
+        assertTrue(
+            LearningPromotionStore.save(
+                root,
+                "es",
+                listOf(
+                    promo("Candidata", 2, now - 1, PromotionState.CANDIDATE),
+                    promo("Auto", 4, now - 1, PromotionState.AUTO),
+                    promo("Rechazada", 0, now - 1, PromotionState.REJECTED),
+                ),
+                now,
+            ),
+        )
+        val learningBytes = LearningStore.fileFor(root, "es")!!.readBytes()
+        val blocklistBytes = LearningBlocklistStore.fileFor(root, "es")!!.readBytes()
+
+        val snapshot = UserDataManager.clearLexicon(root, "es", nowEpochDay = now)
+        assertTrue(snapshot.lexicon.isEmpty())
+        assertTrue(promoRows(root).isEmpty())
+        assertEquals("${LearningPromotionStore.HEADER}\n", promoFile(root).readText())
+        assertArrayEquals(learningBytes, LearningStore.fileFor(root, "es")!!.readBytes())
+        assertArrayEquals(blocklistBytes, LearningBlocklistStore.fileFor(root, "es")!!.readBytes())
+    }
+
+    @Test
+    fun deleteLearningWordRemovesOnlyCandidateRowAndKeepsAutoRejectedAndLexicon() {
+        val root = temp.root
+        UserLexiconStore.save(root, "es", listOf("Mundo"))
+        LearningStore.save(root, "es", listOf(entry("", "hola", "mundo", 2)))
+        assertTrue(
+            LearningPromotionStore.save(
+                root,
+                "es",
+                listOf(
+                    promo("Casa", 0, now - 1, PromotionState.REJECTED),
+                    promo("Hola", 1, now - 1, PromotionState.CANDIDATE),
+                    promo("Mundo", 5, now - 1, PromotionState.AUTO),
+                    promo("Otra", 2, now - 1, PromotionState.CANDIDATE),
+                ),
+                now,
+            ),
+        )
+        val lexiconBytes = UserLexiconStore.fileFor(root, "es")!!.readBytes()
+
+        val snapshot = UserDataManager.deleteLearningWord(root, "es", "HoLa", nowEpochDay = now)
+        assertTrue(snapshot.learningWords.isEmpty())
+        assertEquals(listOf("Mundo"), snapshot.lexicon)
+        assertArrayEquals(lexiconBytes, UserLexiconStore.fileFor(root, "es")!!.readBytes())
+        assertEquals(
+            listOf(
+                promo("Casa", 0, now - 1, PromotionState.REJECTED),
+                promo("Mundo", 5, now - 1, PromotionState.AUTO),
+                promo("Otra", 2, now - 1, PromotionState.CANDIDATE),
+            ),
+            promoRows(root),
+        )
+        assertEquals(listOf("hola"), LearningBlocklistStore.load(root, "es"))
+    }
+
+    @Test
+    fun clearLearningDropsCandidatesAndKeepsAutoRejectedAndLexicon() {
+        val root = temp.root
+        UserLexiconStore.save(root, "es", listOf("Auto"))
+        LearningStore.save(root, "es", listOf(entry("", "hola", "mundo", 2)))
+        assertTrue(
+            LearningPromotionStore.save(
+                root,
+                "es",
+                listOf(
+                    promo("Auto", 5, now - 1, PromotionState.AUTO),
+                    promo("Candidata", 2, now - 1, PromotionState.CANDIDATE),
+                    promo("Rechazada", 0, now - 1, PromotionState.REJECTED),
+                ),
+                now,
+            ),
+        )
+        val lexiconBytes = UserLexiconStore.fileFor(root, "es")!!.readBytes()
+
+        val snapshot = UserDataManager.clearLearning(root, "es", nowEpochDay = now)
+        assertTrue(snapshot.learningWords.isEmpty())
+        assertEquals(listOf("Auto"), snapshot.lexicon)
+        assertArrayEquals(lexiconBytes, UserLexiconStore.fileFor(root, "es")!!.readBytes())
+        assertEquals(
+            listOf(
+                promo("Auto", 5, now - 1, PromotionState.AUTO),
+                promo("Rechazada", 0, now - 1, PromotionState.REJECTED),
+            ),
+            promoRows(root),
+        )
+        assertTrue(LearningBlocklistStore.load(root, "es").isEmpty())
+    }
+
+    @Test
+    fun lexiconPromotionSaveFailuresReportStepTwo() {
+        val deleteRoot = temp.newFolder("lexicon-promo-delete")
+        assertTrue(UserLexiconStore.save(deleteRoot, "es", listOf("Xkopr")))
+        blockingTemp(deleteRoot, "es", LearningPromotionStore.FILE_NAME)
+        val deleteEvents = ArrayList<Triple<DiagEvent, Int, Int>>()
+        val deleteSink: (DiagEvent, Int, Int) -> Unit = { event, value, detail ->
+            deleteEvents.add(Triple(event, value, detail))
+        }
+        assertEquals(
+            UserDataSnapshot(null, emptyList(), emptyList(), 0),
+            UserDataManager.deleteLexiconWord(
+                deleteRoot,
+                "es",
+                "Xkopr",
+                nowEpochDay = now,
+                onDiag = deleteSink,
+            ),
+        )
+        assertEquals(
+            listOf(Triple(DiagEvent.USER_DATA_DELETE_FAILED, UserDataManager.DIAG_VALUE_LEXICON_DELETE, 2)),
+            deleteEvents,
+        )
+        assertTrue(UserLexiconStore.load(deleteRoot, "es").isEmpty())
+
+        val clearRoot = temp.newFolder("lexicon-promo-clear")
+        assertTrue(UserLexiconStore.save(clearRoot, "es", listOf("Xkopr")))
+        blockingTemp(clearRoot, "es", LearningPromotionStore.FILE_NAME)
+        val clearEvents = ArrayList<Triple<DiagEvent, Int, Int>>()
+        val clearSink: (DiagEvent, Int, Int) -> Unit = { event, value, detail ->
+            clearEvents.add(Triple(event, value, detail))
+        }
+        assertEquals(
+            UserDataSnapshot(null, emptyList(), emptyList(), 0),
+            UserDataManager.clearLexicon(clearRoot, "es", nowEpochDay = now, onDiag = clearSink),
+        )
+        assertEquals(
+            listOf(Triple(DiagEvent.USER_DATA_SAVE_FAILED, UserDataManager.DIAG_VALUE_LEXICON_CLEAR, 2)),
+            clearEvents,
+        )
+        assertEquals("${UserLexiconStore.HEADER}\n", UserLexiconStore.fileFor(clearRoot, "es")!!.readText())
+    }
+
+    @Test
+    fun learningPromotionCleanupFailuresReportStepThree() {
+        val deleteRoot = temp.newFolder("learning-promo-delete")
+        UserLexiconStore.save(deleteRoot, "es", listOf("Casa"))
+        LearningStore.save(deleteRoot, "es", listOf(entry("", "hola", "mundo", 2)))
+        assertTrue(
+            LearningPromotionStore.save(
+                deleteRoot,
+                "es",
+                listOf(promo("hola", 1, now, PromotionState.CANDIDATE)),
+                now,
+            ),
+        )
+        blockingTemp(deleteRoot, "es", LearningPromotionStore.FILE_NAME)
+        val deleteEvents = ArrayList<Triple<DiagEvent, Int, Int>>()
+        val deleteSink: (DiagEvent, Int, Int) -> Unit = { event, value, detail ->
+            deleteEvents.add(Triple(event, value, detail))
+        }
+        assertEquals(
+            UserDataSnapshot(null, emptyList(), emptyList(), 0),
+            UserDataManager.deleteLearningWord(
+                deleteRoot,
+                "es",
+                "hola",
+                nowEpochDay = now,
+                onDiag = deleteSink,
+            ),
+        )
+        assertEquals(
+            listOf(Triple(DiagEvent.USER_DATA_DELETE_FAILED, UserDataManager.DIAG_VALUE_LEARNING_DELETE, 3)),
+            deleteEvents,
+        )
+        assertEquals(listOf(promo("hola", 1, now)), promoRows(deleteRoot))
+
+        val clearRoot = temp.newFolder("learning-promo-clear")
+        LearningStore.save(clearRoot, "es", listOf(entry("", "hola", "mundo", 2)))
+        assertTrue(
+            LearningPromotionStore.save(
+                clearRoot,
+                "es",
+                listOf(promo("hola", 1, now, PromotionState.CANDIDATE)),
+                now,
+            ),
+        )
+        blockingTemp(clearRoot, "es", LearningPromotionStore.FILE_NAME)
+        val clearEvents = ArrayList<Triple<DiagEvent, Int, Int>>()
+        val clearSink: (DiagEvent, Int, Int) -> Unit = { event, value, detail ->
+            clearEvents.add(Triple(event, value, detail))
+        }
+        assertEquals(
+            UserDataSnapshot(null, emptyList(), emptyList(), 0),
+            UserDataManager.clearLearning(clearRoot, "es", nowEpochDay = now, onDiag = clearSink),
+        )
+        assertEquals(
+            listOf(Triple(DiagEvent.USER_DATA_SAVE_FAILED, UserDataManager.DIAG_VALUE_LEARNING_CLEAR, 3)),
+            clearEvents,
+        )
+        assertEquals(listOf(promo("hola", 1, now)), promoRows(clearRoot))
     }
 
     @Test

@@ -19,8 +19,30 @@ object LearningPolicy {
         val delta: Int,
     )
 
-    fun canLearn(suggestionsEnabled: Boolean, flags: EditorFlags): Boolean =
-        suggestionsEnabled && !flags.noSuggestions && !flags.noPersonalizedLearning
+    // The global learning switch, the suggestions setting, editor flags and private
+    // fields (password/number_password/IME_FLAG_NO_PERSONALIZED_LEARNING) must all
+    // allow learning before any row is recorded or replayed.
+    fun canLearn(
+        learningEnabled: Boolean,
+        suggestionsEnabled: Boolean,
+        flags: EditorFlags,
+        inputType: Int = 0,
+        imeOptions: Int = 0,
+    ): Boolean = learningEnabled &&
+        suggestionsEnabled &&
+        !flags.noSuggestions &&
+        !flags.noPersonalizedLearning &&
+        !TracePrivacy.isPasswordField(inputType, imeOptions)
+
+    // Whether the engine may use personalization (user lexicon + learning) in the field.
+    fun personalizationAllowed(
+        learningEnabled: Boolean,
+        flags: EditorFlags,
+        inputType: Int = 0,
+        imeOptions: Int = 0,
+    ): Boolean = learningEnabled &&
+        !flags.noPersonalizedLearning &&
+        !TracePrivacy.isPasswordField(inputType, imeOptions)
 
     fun commitUpdates(
         word: String,

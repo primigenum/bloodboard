@@ -424,6 +424,30 @@ class KeyboardSettingsTest {
         assertFalse(store.traceRecordingEnabled)
     }
 
+    @Test
+    fun learningPreferenceDefaultsOnPersistsOffAndSurvivesRegularSaves() {
+        val prefs = FakeSharedPreferences()
+        val store = KeyboardPreferences(prefs)
+        assertEquals("learning_enabled", KeyboardPreferences.KEY_LEARNING_ENABLED)
+        assertTrue(KeyboardPreferences.DEFAULT_LEARNING_ENABLED)
+        assertTrue(store.learningEnabled)
+        assertTrue(prefs.values.isEmpty())
+
+        store.learningEnabled = false
+        assertFalse(store.learningEnabled)
+        assertEquals(false, prefs.values[KeyboardPreferences.KEY_LEARNING_ENABLED])
+        // Saving the regular settings must not clear the independent learning switch.
+        assertTrue(store.save(KeyboardSettings(suggestions = true)))
+        assertFalse(store.learningEnabled)
+
+        store.learningEnabled = true
+        assertTrue(store.learningEnabled)
+        assertEquals(true, prefs.values[KeyboardPreferences.KEY_LEARNING_ENABLED])
+
+        prefs.values[KeyboardPreferences.KEY_LEARNING_ENABLED] = "not-a-bool"
+        assertTrue(store.learningEnabled)
+    }
+
     private class FakeSharedPreferences : SharedPreferences {
         val values = linkedMapOf<String, Any?>()
 

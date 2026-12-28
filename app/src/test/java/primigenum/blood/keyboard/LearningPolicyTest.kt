@@ -14,25 +14,75 @@ class LearningPolicyTest {
     val temp = TemporaryFolder()
 
     @Test
-    fun canLearnTableCoversSuggestionsAndPrivacyFlags() {
-        for (suggestions in listOf(true, false)) {
-            for (noSuggestions in listOf(true, false)) {
-                for (noPersonalized in listOf(true, false)) {
-                    val flags = EditorFlags(
-                        noSuggestions = noSuggestions,
-                        noPersonalizedLearning = noPersonalized,
-                    )
-                    val expected = suggestions && !noSuggestions && !noPersonalized
-                    assertEquals(
-                        "suggestions=$suggestions noSuggestions=$noSuggestions noPersonalized=$noPersonalized",
-                        expected,
-                        LearningPolicy.canLearn(suggestions, flags),
-                    )
+    fun canLearnTableCoversLearningSwitchSuggestionsAndPrivacyFlags() {
+        for (learning in listOf(true, false)) {
+            for (suggestions in listOf(true, false)) {
+                for (noSuggestions in listOf(true, false)) {
+                    for (noPersonalized in listOf(true, false)) {
+                        val flags = EditorFlags(
+                            noSuggestions = noSuggestions,
+                            noPersonalizedLearning = noPersonalized,
+                        )
+                        val expected = learning && suggestions && !noSuggestions && !noPersonalized
+                        assertEquals(
+                            "learning=$learning suggestions=$suggestions noSuggestions=$noSuggestions noPersonalized=$noPersonalized",
+                            expected,
+                            LearningPolicy.canLearn(learning, suggestions, flags),
+                        )
+                    }
                 }
             }
         }
-        assertTrue(LearningPolicy.canLearn(true, EditorFlags()))
-        assertFalse(LearningPolicy.canLearn(false, EditorFlags()))
+        assertTrue(LearningPolicy.canLearn(true, true, EditorFlags()))
+        assertFalse(LearningPolicy.canLearn(false, true, EditorFlags()))
+        assertFalse(LearningPolicy.canLearn(true, false, EditorFlags()))
+    }
+
+    @Test
+    fun canLearnRejectsPrivateFieldsByInputTypeAndImeOptions() {
+        val text = 0x00000001
+        val number = 0x00000002
+        val textPassword = text or 0x00000080
+        val textVisiblePassword = text or 0x00000090
+        val textWebPassword = text or 0x000000e0
+        val numberPassword = number or 0x00000010
+        val noPersonalized = EditorFlags.FLAG_NO_PERSONALIZED_LEARNING
+        val normalFlags = EditorFlags()
+        for ((inputType, imeOptions) in listOf(
+            textPassword to 0,
+            textVisiblePassword to 0,
+            textWebPassword to 0,
+            numberPassword to 0,
+            text to noPersonalized,
+            0 to noPersonalized,
+        )) {
+            assertFalse(
+                "inputType=0x${inputType.toString(16)} imeOptions=0x${imeOptions.toString(16)}",
+                LearningPolicy.canLearn(true, true, normalFlags, inputType, imeOptions),
+            )
+            assertFalse(
+                "inputType=0x${inputType.toString(16)} imeOptions=0x${imeOptions.toString(16)}",
+                LearningPolicy.personalizationAllowed(true, normalFlags, inputType, imeOptions),
+            )
+        }
+        assertTrue(LearningPolicy.canLearn(true, true, normalFlags, text, 0))
+        assertTrue(LearningPolicy.canLearn(true, true, normalFlags, number, 0))
+        assertTrue(LearningPolicy.canLearn(true, true, normalFlags, 0, 0))
+        assertTrue(LearningPolicy.personalizationAllowed(true, normalFlags, text, 0))
+        // The switch is the outer gate for both decisions.
+        assertFalse(LearningPolicy.canLearn(false, true, normalFlags, text, 0))
+        assertFalse(LearningPolicy.personalizationAllowed(false, normalFlags, text, 0))
+        // Flags alone also disable both decisions.
+        assertFalse(LearningPolicy.canLearn(true, true, EditorFlags(noSuggestions = true), text, 0))
+        assertTrue(LearningPolicy.personalizationAllowed(true, EditorFlags(noSuggestions = true), text, 0))
+        assertFalse(
+            LearningPolicy.personalizationAllowed(
+                true,
+                EditorFlags(noPersonalizedLearning = true),
+                text,
+                0,
+            ),
+        )
     }
 
     @Test
@@ -153,7 +203,7 @@ class LearningPolicyTest {
 
     @Test
     fun policyNeverWritesStoresOrDisk() {
-        assertTrue(LearningPolicy.canLearn(true, EditorFlags()))
+        assertTrue(LearningPolicy.canLearn(true, true, EditorFlags()))
         LearningPolicy.commitUpdates("mundo", "hola", "que")
         LearningPolicy.tapUpdates("mundo", "hola", "que")
         LearningPolicy.commitUpdates("Xkopr", "hola", "")

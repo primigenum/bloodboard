@@ -911,6 +911,106 @@ class BloodEngineTest {
     }
 
     @Test
+    fun isKnownDelegatesWhenReadyAndFailsClosedOtherwise() {
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        backend.calls.clear()
+        backend.knownResult = true
+        assertTrue(engine.isKnown("hola"))
+        assertTrue(backend.calls.contains("isKnown:42:hola"))
+        backend.knownResult = false
+        assertFalse(engine.isKnown("nueva"))
+        assertTrue(backend.calls.contains("isKnown:42:nueva"))
+        assertEquals(listOf("blood-engine", "blood-engine"), backend.knownThreads)
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 0), engine.cacheStats())
+        engine.close()
+        backend.calls.clear()
+        assertFalse(engine.isKnown("hola"))
+        assertFalse(backend.calls.any { it.startsWith("isKnown:") })
+        assertEquals(2, backend.knownThreads.size)
+
+        val throwing = startReady(FakeBackend(failIsKnown = RuntimeException("isKnown boom")))
+        assertEquals(BloodEngine.Status.READY, throwing.status)
+        assertFalse(throwing.isKnown("hola"))
+        throwing.close()
+
+        val idleBackend = FakeBackend()
+        val idle = directEngine(idleBackend)
+        assertFalse(idle.isKnown("hola"))
+        assertTrue(idleBackend.calls.isEmpty())
+        idle.close()
+
+        val unavailableBackend = FakeBackend(loadResult = false)
+        val unavailable = directEngine(unavailableBackend)
+        unavailable.start { "/pack" }
+        awaitUntil { unavailable.status == BloodEngine.Status.UNAVAILABLE }
+        unavailableBackend.calls.clear()
+        assertFalse(unavailable.isKnown("hola"))
+        assertTrue(unavailableBackend.calls.isEmpty())
+        unavailable.close()
+
+        val closedBackend = FakeBackend()
+        val closed = directEngine(closedBackend)
+        closed.close()
+        assertFalse(closed.isKnown("hola"))
+        assertTrue(closedBackend.calls.isEmpty())
+    }
+
+    @Test
+    fun isKnownFromEngineThreadRunsInlineWithoutDeadlock() {
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        backend.knownResult = true
+        val nested = CopyOnWriteArrayList<Boolean>()
+        backend.onSuggest = { nested.add(engine.isKnown("anidada")) }
+        backend.calls.clear()
+        backend.knownThreads.clear()
+        val result = requestWord(engine, "hola", false)
+        assertEquals(listOf(prefix("hola")), result.prefixes)
+        assertEquals(listOf(true), nested)
+        assertTrue(backend.calls.contains("isKnown:42:anidada"))
+        assertTrue(backend.knownThreads.isNotEmpty())
+        assertEquals(setOf("blood-engine"), backend.knownThreads.toSet())
+        engine.close()
+    }
+
+    @Test
+    fun isKnownTimesOutWhenEngineBusyAndCancelledTaskNeverCallsBackend() {
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        backend.knownResult = true
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        backend.onSuggest = {
+            entered.countDown()
+            assertTrue(release.await(3, TimeUnit.SECONDS))
+        }
+        backend.calls.clear()
+        backend.knownThreads.clear()
+        engine.request(SuggestionRequest.ForWord("hola", false)) { _, _ -> }
+        assertTrue(entered.await(3, TimeUnit.SECONDS))
+        val caller = Thread.currentThread().name
+
+        val startedAt = System.nanoTime()
+        val result = engine.isKnown("nueva")
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+        assertFalse(result)
+        assertTrue(elapsedMs >= BloodEngine.IS_KNOWN_TIMEOUT_MS - 20)
+        assertTrue(elapsedMs < 3_000)
+        assertFalse(backend.knownThreads.contains(caller))
+        assertTrue(backend.knownThreads.isEmpty())
+        assertFalse(backend.calls.any { it.startsWith("isKnown:") })
+
+        release.countDown()
+        // The in-flight request completes on the engine thread (its result is dropped
+        // for age), but the cancelled isKnown task never reaches the backend.
+        awaitUntil { backend.calls.contains("isKnown:42:hola") }
+        assertFalse(backend.calls.contains("isKnown:42:nueva"))
+        assertEquals(setOf("blood-engine"), backend.knownThreads.toSet())
+        engine.close()
+    }
+
+    @Test
     fun setPersonalizationIsAppliedAtStartBeforeReady() {
         val backend = FakeBackend()
         val engine = directEngine(backend)
@@ -1094,6 +1194,34 @@ class BloodEngineTest {
         assertEquals(1, backend.calls.count { it.startsWith("suggestExCtx:") })
         assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
         assertEquals(BloodEngine.Status.READY, engine.status)
+        engine.close()
+    }
+
+    @Test
+    fun replayPersonalUsesEffectiveDecayedCountsFromEntriesForReplay() {
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        backend.calls.clear()
+        val stored = listOf(
+            LearningEntry("", "hola", "mundo", 8, 20_000L),
+            LearningEntry("", "hola", "casa", 1, 20_000L),
+        )
+        val done = CopyOnWriteArrayList<Boolean>()
+        engine.replayPersonal(
+            emptyList(),
+            LearningStore.entriesForReplay(stored, 20_030L),
+        ) { done.add(it) }
+        awaitUntil { done.size == 1 }
+        assertEquals(listOf(true), done)
+        // 8 at day 20_000 is worth 4 at day 20_030 and the row worth 1 has decayed to 0.
+        assertEquals(
+            listOf(
+                "userClear:42",
+                "learnClear:42",
+                "learn:42::hola:mundo:4",
+            ),
+            backend.calls,
+        )
         engine.close()
     }
 

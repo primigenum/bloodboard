@@ -548,6 +548,19 @@ class BloodSettingsActivity : Activity() {
         val card = card()
         card.addView(sectionTitle(getString(R.string.settings_section_learning)))
         card.addView(bodyText(getString(R.string.settings_learning_summary), 14f, palette.textPrimary))
+        val learningControl = makeSwitch(preferences.learningEnabled) { checked ->
+            preferences.learningEnabled = checked
+        }
+        card.addView(
+            switchRow(
+                getString(R.string.settings_learning_enabled),
+                getString(R.string.settings_learning_enabled_summary),
+                learningControl,
+            ),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            },
+        )
         learningScopeView = bodyText(getString(R.string.settings_user_data_no_pack), 14f, palette.textSecondary).apply {
             setPadding(0, dp(8), 0, 0)
         }
@@ -1758,6 +1771,19 @@ class BloodSettingsActivity : Activity() {
                     saved = when (pending) {
                         is PendingImport.Lexicon -> UserLexiconStore.save(filesDir, currentPack, pending.result.words)
                         is PendingImport.Learning -> LearningStore.save(filesDir, currentPack, pending.result.rows)
+                    }
+                    if (saved && pending is PendingImport.Lexicon) {
+                        // Imported lexicon words are manual: drop c/r rows for words now in
+                        // the lexicon and orphan a rows. Failure never undoes the import.
+                        if (!LearningPromotionStore.reconcileWithLexicon(
+                                filesDir,
+                                currentPack,
+                                pending.result.words,
+                                LearningStore.currentEpochDay(),
+                            )
+                        ) {
+                            recordDiag(DiagEvent.USER_DATA_SAVE_FAILED, value = 1, detail = 2)
+                        }
                     }
                     if (saved) {
                         when (pending) {

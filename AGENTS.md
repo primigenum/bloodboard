@@ -144,24 +144,95 @@ ofrecida como prefijo `P`, sin fallback en `next_words`). El aprendizaje registr
 pares/trigramas de palabras confirmadas (delta 1) y refuerza predicciones tocadas
 (delta 4) con `prev1`/`prev2`; solo aprende palabras de letras Unicode de 1 a 32
 escalares (`LearningStore.isLearnableWord`), refuerza `next_words`,
-`P` contextual y el ranking contextual, nunca da de alta palabras en el diccionario,
-respeta el mismo gating (incluido el de `+ Añadir`) y no aprende en seleccion,
-borrados, cursor ni sugerencias apagadas; debounce 750 ms con flush al cambiar de
-campo/pack y en `onDestroy`. Los datos viven solo en
-`filesDir/teclado_blood/user/<packId>/` (sin red, sin diccionario de Android,
-`WRITE_USER_DICTIONARY` prohibido): `lexicon.txt` (`blood-lexicon-v1`, 2000
-palabras, 32 escalares/128 B); `learning.tsv` (`blood-learning-v2`,
-`prev2\tprev1\tnext\tcount\tlastSeenEpochDay`, 4000 filas, count <= 1_000_000,
-caducidad 90 días sin uso, poda count desc/lastSeen desc/clave asc; el parser acepta
-v1 y lo fecha con el dia actual; el writer emite v2); `learning_blocklist.txt`
-(`blood-learning-blocklist-v1`, minusculas, max 2000 FIFO, no se exporta). Escritura
-atomica `.tmp`+`fsync`+rename; borrar uno nunca toca el otro. `UserDataManager`
-oculta caducadas/bloqueadas en el snapshot; `Borrar` una palabra aprendida la anade
+`P` contextual y el ranking contextual; la promocion automatica al diccionario
+sigue las reglas de mas abajo (N=3 confirmaciones de palabras nuevas), respeta el
+interruptor `learning_enabled` (default on), `Sugerencias`, flags y campos
+restringidos (ver Privacidad), y no aprende en seleccion, borrados, cursor ni
+sugerencias apagadas; debounce 750 ms con flush al cambiar de campo/pack y en
+`onDestroy`. El `count` almacenado es el peso en `lastSeenEpochDay` y el decaimiento
+se deriva al leer/registrar/rankear/replay con `effectiveCount(count, lastSeen,
+today)` (semi-vida fija `HALF_LIFE_DAYS=30`: `count ushr (dias/30)`, bloques
+parciales y dias futuros no decaen, >=31 bloques -> 0); `record` decae la fila
+existente al dia actual antes de sumar y sella `lastSeen=today`; `merge` de
+duplicados decae ambos al maximo de sus `lastSeen` antes de sumar y sella ese dia;
+sin doble decaimiento al reabrir. `save(..., nowEpochDay)` compacta (caducadas >90
+dias, `effectiveCount <= 0`, tope 4000, seleccion por `effectiveCount desc,
+lastSeen desc, clave asc`; el fichero se escribe en orden de clave (`outputOrder`);
+sin `now` solo normaliza para export/roundtrip; si el contenido formateado es
+byte-identico al actual no reescribe y devuelve `true`); `entriesForReplay` entrega
+`count` efectivo 1..1_000_000 a `replayPersonal`. Tras un chip aplicado
+(`Replace`/`Insert`), si lo primero es `BACKSPACE` con el texto insertado justo
+antes del cursor, `LearningUndo.decide` devuelve los refuerzos,
+`LearningStore.penalize` resta 4 al peso decaido a hoy (suelo 0 elimina la fila y
+poda) y el servicio reaplica personalizacion; cualquier otra senal desarma el undo.
+Los datos viven solo en `filesDir/teclado_blood/user/<packId>/` (sin red, sin
+diccionario de Android, `WRITE_USER_DICTIONARY` prohibido): `lexicon.txt`
+(`blood-lexicon-v1`, 2000 palabras, 32 escalares/128 B); `learning.tsv`
+(`blood-learning-v2`, `prev2\tprev1\tnext\tcount\tlastSeenEpochDay`, 4000 filas,
+count <= 1_000_000, caducidad 90 días sin uso, poda por utilidad; cota de fichero
+`MAX_FILE_BYTES = 18 + 4000*(3*128+2+7+1+19+1)` = 1 656 018 B; el parser acepta v1
+y lo fecha con el dia actual; el writer emite v2); `learning_blocklist.txt`
+(`blood-learning-blocklist-v1`, minusculas, max 2000 FIFO, no se exporta);
+`learning_promotions.tsv` (`blood-promotion-v1`, filas
+`word\tcount\tlastSeenEpochDay\tstate`, max 4000 filas, count <= 1 000 000, cota
+`MAX_FILE_BYTES = 19 + 4000*159` = 636 019 B, no se exporta). Escritura
+atomica `.tmp`+`fsync`+rename; las operaciones de lexico no tocan `learning.tsv` ni
+`learning_blocklist.txt`, pero `learning_promotions.tsv` es metadato compartido que
+se actualiza al borrar/limpiar lexico, al importar lexico y en la reconciliacion;
+las operaciones de aprendizaje pueden tocar filas `c` (o conservar lexico, `a` y `r`
+en `clearLearning`) ademas de sus propios ficheros. `UserDataManager`
+oculta en el snapshot caducadas, bloqueadas y las decaidas a 0 (`effectiveCount <= 0`,
+igual que `load` con dia); `Borrar` una palabra aprendida la anade
 a la lista negra y elimina sus filas (no vuelve a aprenderse); `Borrar todo` limpia
 filas y lista negra. Cada operacion emite
 `Intent(TecladoBloodService.ACTION_USER_DATA_CHANGED).setPackage(packageName)` en
 try/catch y el servicio (`RECEIVER_NOT_EXPORTED` en API 33+) recarga, limpia cache
 y reaplica (`replayPersonal`).
+
+Promocion automatica al diccionario (`LearningPromotionStore`, logica pura).
+Una palabra nueva (no en `lexicon.txt`, desconocida del pack via
+`BloodEngine.isKnown` — consulta sincrona acotada que se ejecuta en el hilo
+`blood-engine` con timeout `IS_KNOWN_TIMEOUT_MS=500` y `false` conservador —, no
+bloqueada, solo letras Unicode con 2..32 escalares y
+`UserLexiconStore.isValidWord`) suma una confirmacion por cada commit de frontera
+(`onCommitText` con `outcome.word` no vacio y `!outcome.hadSelection`) o Enter
+(`onEditorAction` con `pendingWord` no vacio y sin seleccion) que ya pasa el gate
+de aprendizaje (`previousWords != null`, `canLearn`, motor `READY`, pack activo,
+`learning_enabled`); cuenta una vez por palabra aunque haya bigrama y trigrama, y
+nunca cuenta chips, `+ Añadir`, undo/backspace, seleccion, campos privados o
+restringidos, `noSuggestions`, sugerencias off ni aprendizaje off. `confirm` guarda
+`c` con count 1..3 conservando la primera grafia confirmada (dedupe casefold
+`Locale.ROOT`); al llegar a 3 promociona a `a` añadiendo al final del lexico con la
+grafia confirmada si hay hueco (<2000). Con el lexico lleno solo desaloja filas `a`
+cuya palabra este en el lexico, la de menor `(count asc, lastSeenEpochDay asc,
+palabra plegada asc)`, y elimina esa palabra del lexico y su fila `a`; si no hay
+fila `a` desalojable mantiene `c` con count 3 sin tocar el lexico (`LIMIT`). Nunca
+desaloja palabras manuales (sin fila `a`) ni filas `r`. Confirmaciones posteriores
+de una palabra `a` incrementan count (tope 1 000 000) y sellan `lastSeen`; una
+palabra manual sin fila es no-op; filas `c`/`r` de una palabra ya en el lexico se
+eliminan (pasa a manual); `r` y `knownInPack` son no-op. Si falla el guardado del
+lexico no hay cambio; si falla promociones tras guardar el lexico se revierte el
+lexico y, si la reversion tambien falla, se emite `USER_DATA_SAVE_FAILED` (value 1,
+detail 3) y el servicio recarga la personalizacion; si el lexico cambia el servicio
+llama `applyPersonalData()` sin reiniciar el motor. `save` es atomico, omite
+reescritura si los bytes formateados son identicos, caduca candidatas `c` con
+`today - lastSeen > 90` dias (nunca `a`/`r`) y poda por encima de 4000 filas solo
+filas no protegidas (nunca `a` con palabra en el lexico) por `(count asc,
+lastSeenEpochDay asc, palabra plegada asc)`; el fichero se ordena por palabra
+plegada ascendente y el parser exige cabecera `blood-promotion-v1` tolerando lineas
+invalidas. `deleteLexiconWord` marca la palabra borrada como `r` (count 0,
+`lastSeen=today`, grafia borrada) eliminando `c`/`a`, solo si existia y se borro
+(si no, no-op sin crear `r`; diag detail 1 lexico / 2 promociones); `clearLexicon`
+vacia lexico y promociones (learning y lista negra intactos); `deleteLearningWord`
+elimina solo la fila `c` de esa palabra ademas de bloquearla (no toca lexico ni
+`a`/`r`; detail 3 si falla); `clearLearning` limpia learning, lista negra y filas
+`c`, conservando lexico, `a` (siguen siendo desalojables) y `r` (siguen rechazadas;
+detail 3 si falla); `handleAddWordChip` elimina cualquier fila `c`/`a`/`r` de la
+palabra con `LearningPromotionStore.removeWord` para que quede manual y nunca sea
+desalojada. `LearningPromotionStore.reconcile`/`reconcileWithLexicon` (este solo
+tras importar lexico) elimina filas `c`/`r` de palabras presentes en el lexico y
+filas `a` huerfanas. Fallos de
+promocion en el tecleo solo emiten diag existente y nunca rompen la escritura.
 
 Exportar/Importar datos de usuario por SAF sin permisos (`ACTION_CREATE_DOCUMENT`/
 `ACTION_OPEN_DOCUMENT`, request codes 4102-4105; 4101 sigue siendo importar pack).
@@ -171,11 +242,18 @@ muestra confirmacion con recuentos y escribe atomico en local solo tras confirma
 (`applyImport`). `UserDataTransfer` (logica
 pura): lexico `blood-lexicon-v1` (merge case-insensitive conservando la grafia
 existente, recuentos added/existing/invalid/resultWords, rechaza resultado >2000 sin
-cambios); aprendizaje v2 o v1->v2 (merge suma count con tope 1 000 000 y max
-lastSeen, poda 4000, filtro/caducidad/lista negra, max 4 MiB y 20 000 lineas, UTF-8
-estricto). Ajustes: MI DICCIONARIO con lista, `Borrar`/`Borrar todo` y
+cambios); aprendizaje v2 o v1->v2 (merge decae cada duplicado al dia mas reciente
+antes de sumar con tope 1 000 000 y conserva max lastSeen, poda 4000,
+filtro/caducidad/peso efectivo/lista negra, max 4 MiB y 20 000 lineas, UTF-8
+estricto). El lexico exportado no lleva metadatos y la exportacion no incluye
+promociones ni candidatas; al importar lexico se reconcilian las promociones (las
+palabras importadas quedan manuales y se eliminan `c`/`r` de palabras del lexico y
+`a` huerfanas). Ajustes: MI DICCIONARIO con lista, `Borrar`/`Borrar todo` y
 Exportar/Importar; APRENDIZAJE LOCAL con resumen (`%1$d palabras · %2$d contextos ·
-%3$d máximo · se limpian solas tras 90 días sin uso`), interruptor «Mostrar
+%3$d máximo · se limpian solas tras 90 días sin uso`), interruptor persistente
+«Aprender de cómo escribes» (`learning_enabled`, default on, fuera de
+`KeyboardSettings` como `diag_traces_enabled`; apaga aprendizaje y personalizacion
+en vivo sin borrar datos y al reactivarlo reaplica/replay) e interruptor «Mostrar
 palabras aprendidas» desactivado por defecto
 y no persistente. Con pack activo Exportar e Importar estan siempre visibles y
 `Borrar todo` mientras hay filas, independientes del interruptor; la lista y
@@ -220,7 +298,7 @@ area segura con `DialogLayout.dialogHeight` (min(90% de pantalla, alto seguro -
 margen) y ancho 92%), el ScrollView usa peso 1 y los botones quedan en un pie fijo
 siempre visible (probado en 1280x800). Cubierto por `ColorWheelMathTest` (18),
 `BorderColorUiTest` (13), `DialogLayoutTest` (6) y ampliaciones en
-`KeyboardSettingsTest` (19) y `BloodThemeTest` (20).
+`KeyboardSettingsTest` (20) y `BloodThemeTest` (20).
 
 Diagnostico tecnico y trazas de escritura (`DiagnosticLog.kt`, `TypingTrace.kt`,
 `TracePrivacy.kt`, `EditorSession`, `BloodSettingsActivity`, `TecladoBloodService`).
@@ -286,7 +364,7 @@ Identidad: `primigenum.blood.keyboard`, servicio
   `FieldStartTracker`, readopcion de palabra, `traceSink`/`EditorTraceEvent` y
   `TraceStateBuilder`),
   `LearningPolicy`, `UserLexiconStore`, `LearningStore`, `LearningBlocklistStore`,
-  `UserDataManager`, `UserDataTransfer`, `CursorGesture`, `MultiTouch`,
+  `LearningPromotionStore`, `UserDataManager`, `UserDataTransfer`, `CursorGesture`, `MultiTouch`,
   `BorderColorUi`, `BorderPreviewView`, `ColorWheelMath`, `ColorWheelView`,
   `DialogLayout` (color del borde por tema y dialogo), `DiagnosticLog` (eventos
   tecnicos sin texto), `TypingTrace`/`TraceRecorder` (trazas opt-in), `TracePrivacy`
@@ -305,12 +383,14 @@ Identidad: `primigenum.blood.keyboard`, servicio
 - `app/src/main/assets/`: `catalog.json` (packs ES 0.2.3, EN 0.1.0, RU 0.1.0) y
   `licenses/`.
 - `app/src/debug/`: `DebugActivity` y stub x86_64 del motor (solo debug).
-- `app/src/test/`: tests JVM (JUnit 4); 31 suites, 550 tests por variante
-  (`EditorSessionTest` (54), `SentenceTypingTest`, `UserDataManagerTest` (17),
-  `UserDataTransferTest`, `LearningBlocklistStoreTest`, `DiagnosticLogTest` (13),
-  `TypingTraceTest` (15), `TracePrivacyTest` (6), `BloodEngineTest` (47),
+- `app/src/test/`: tests JVM (JUnit 4); 33 suites, 598 tests por variante
+  (`EditorSessionTest` (54), `SentenceTypingTest`, `UserDataManagerTest` (23),
+  `UserDataTransferTest` (21), `LearningBlocklistStoreTest`,
+  `LearningPromotionStoreTest` (21), `LearningStoreTest` (37),
+  `LearningPolicyTest` (10), `LearningUndoTest` (4), `DiagnosticLogTest` (13),
+  `TypingTraceTest` (15), `TracePrivacyTest` (6), `BloodEngineTest` (51),
   `ColorWheelMathTest` (18), `BorderColorUiTest` (13), `DialogLayoutTest` (6)
-  incluidas; ampliados `KeyboardSettingsTest` (19) y `BloodThemeTest` (20)).
+  incluidas; ampliados `KeyboardSettingsTest` (20) y `BloodThemeTest` (20)).
 - `jni/`: `blood_jni.c`, `teclado_blood.h` (header con
   `teclado_blood_suggest_ex_ctx` y las 6 funciones K14 `is_known`, `user_add`,
   `user_clear`, `learn`, `learn_clear`, `set_personalization`; 3444 B, sha256
@@ -385,10 +465,19 @@ APKs y `mapping.txt` byte-identicos (0.1.26-blood verificado).
   `filesDir/teclado_blood/traces/traces.jsonl`), solo en `filesDir` privado,
   exportables a mano por SAF con aviso de texto plano y borrables desde Ajustes;
   nunca se graban en campos de contraseña ni con `IME_FLAG_NO_PERSONALIZED_LEARNING`.
-  El diccionario de usuario, el aprendizaje local y su lista negra (`learning_blocklist.txt`)
+  El aprendizaje local y la personalizacion del motor solo se activan con
+  `learning_enabled` on. En campos de contraseña (`TracePrivacy.isPasswordField`:
+  password, visible_password, web_password y number_password) o con
+  `IME_FLAG_NO_PERSONALIZED_LEARNING` no se aprende, no se promociona y el motor
+  recibe `setPersonalization(false)`; al salir a un campo normal se restaura segun
+  `learning_enabled`. Otros campos con `EditorFlags.from(...).noSuggestions`
+  (email/URI y `number_password` en flags) bloquean aprendizaje y sugerencias
+  (`canLearn`), pero la personalizacion solo depende de `learning_enabled`,
+  `noPersonalizedLearning` y `isPasswordField`. El diccionario de usuario, el aprendizaje local, su lista negra (`learning_blocklist.txt`) y el registro de promociones (`learning_promotions.tsv`)
   viven solo en `filesDir` privado (`teclado_blood/user/<packId>/`), sin diccionario
   de Android (`WRITE_USER_DICTIONARY` prohibido), y se borran desde Ajustes; exportar
-  por SAF solo escribe texto plano sin cifrar en la ubicacion elegida por el usuario.
+  por SAF solo escribe texto plano sin cifrar en la ubicacion elegida por el usuario
+  y nunca incluye la lista negra ni las promociones.
 - **Dependencias**: sin AndroidX/Compose; solo Kotlin/Java y JUnit 4 para tests.
   No anadir dependencias sin justificarlo.
 - **No tocar el core al cambiar la app**: la app consume el C ABI y el formato de

@@ -49,6 +49,13 @@ class KeyboardPreferences internal constructor(
             sharedPreferences.edit().putBoolean(KEY_TRACES_ENABLED, value).commit()
         }
 
+    /** "Aprender de como escribes" switch (on by default); independent from Sugerencias. */
+    var learningEnabled: Boolean
+        get() = readBoolean(KEY_LEARNING_ENABLED, DEFAULT_LEARNING_ENABLED)
+        set(value) {
+            sharedPreferences.edit().putBoolean(KEY_LEARNING_ENABLED, value).commit()
+        }
+
     /** Stores canonical #RRGGBB or removes the key so the theme default stays implicit. */
     private fun putBorderColor(editor: SharedPreferences.Editor, key: String, raw: String?) {
         val normalized = KeyboardSettings.parseBorderColor(raw)
@@ -74,6 +81,8 @@ class KeyboardPreferences internal constructor(
     companion object {
         const val KEY_TRACES_ENABLED = "diag_traces_enabled"
         const val DEFAULT_TRACES_ENABLED = false
+        const val KEY_LEARNING_ENABLED = "learning_enabled"
+        const val DEFAULT_LEARNING_ENABLED = true
 
         fun open(context: Context): KeyboardPreferences = KeyboardPreferences(
             context.applicationContext.getSharedPreferences(
