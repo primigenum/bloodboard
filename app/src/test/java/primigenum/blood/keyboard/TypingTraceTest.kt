@@ -125,6 +125,34 @@ class TypingTraceTest {
     }
 
     @Test
+    fun menuEventWithoutSlotOmitsSlotAndRoundTrips() {
+        val recorder = TraceRecorder(temp.root, { 700L }, header = header())
+        recorder.enabled = true
+        recorder.record(
+            TraceAction.CHIP,
+            state(
+                word = "Xkopr",
+                chips = listOf(TraceChip("CORRECTION", 1, "cor1")),
+            ),
+            kind = "CORRECTION",
+            label = "cor1",
+        )
+        val line = eventLines(recorder.exportText(header())).single()
+        val eventFields = line.substringBefore("\"before\":")
+        assertTrue(eventFields.contains("\"action\":\"CHIP\""))
+        assertTrue(eventFields.contains("\"kind\":\"CORRECTION\""))
+        assertTrue(eventFields.contains("\"label\":\"cor1\""))
+        assertFalse(eventFields.contains("\"slot\""))
+        // The state chip list keeps its positional slot fields untouched.
+        assertTrue(line.contains("\"chips\":[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"cor1\"}]"))
+        val exported = recorder.exportText(header())
+        recorder.flush()
+        val reloaded = TraceRecorder(temp.root, { 700L }, header = header()).also { it.load() }
+        assertEquals(1, reloaded.eventCount())
+        assertEquals(exported, reloaded.exportText(header()))
+    }
+
+    @Test
     fun truncatesByScalarsAndEscapesControlChars() {
         val recorder = TraceRecorder(temp.root, { 0L }, header = header())
         recorder.enabled = true

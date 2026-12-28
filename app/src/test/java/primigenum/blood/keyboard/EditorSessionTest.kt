@@ -36,6 +36,7 @@ private class FakeEditor(initialText: String = "", initialCursor: Int = initialT
     var setComposingRegionResult: Boolean = true
     val commitResults = mutableListOf<Boolean>()
     val commitCalls = mutableListOf<String>()
+    val composingTextCalls = mutableListOf<CharSequence>()
     val deleteCalls = mutableListOf<Pair<Int, Int>>()
     val regionCalls = mutableListOf<Pair<Int, Int>>()
     val setSelectionCalls = mutableListOf<Pair<Int, Int>>()
@@ -91,8 +92,10 @@ private class FakeEditor(initialText: String = "", initialCursor: Int = initialT
         return EditorExtract(selStart, selEnd)
     }
 
-    override fun setComposingText(text: String): Boolean {
+    override fun setComposingText(text: CharSequence): Boolean {
+        composingTextCalls.add(text)
         if (!setComposingResult) return false
+        val value = text.toString()
         val start: Int
         val end: Int
         if (composingStart >= 0 && composingEnd >= composingStart) {
@@ -105,9 +108,9 @@ private class FakeEditor(initialText: String = "", initialCursor: Int = initialT
             start = selStart.coerceIn(0, this.text.length)
             end = start
         }
-        replaceRange(start, end, text)
+        replaceRange(start, end, value)
         composingStart = start
-        composingEnd = start + text.length
+        composingEnd = start + value.length
         selStart = composingEnd
         selEnd = composingEnd
         return true
@@ -226,6 +229,7 @@ private class FakeEngine : SuggestionEngine {
     val requests = mutableListOf<SuggestionRequest>()
     var autoRespond: Boolean = true
     private val pending = mutableListOf<Pair<SuggestionRequest, (SuggestionRequest, EngineResult) -> Unit>>()
+    private var lastDelivered: Pair<SuggestionRequest, (SuggestionRequest, EngineResult) -> Unit>? = null
 
     override fun request(
         request: SuggestionRequest,
@@ -241,6 +245,22 @@ private class FakeEngine : SuggestionEngine {
 
     fun deliverLatest(result: EngineResult): Boolean {
         val entry = pending.removeLastOrNull() ?: return false
+        lastDelivered = entry
+        entry.second(entry.first, result)
+        return true
+    }
+
+    fun deliverOldest(result: EngineResult): Boolean {
+        if (pending.isEmpty()) return false
+        val entry = pending.removeAt(0)
+        lastDelivered = entry
+        entry.second(entry.first, result)
+        return true
+    }
+
+    /** Replays the most recently delivered callback to model a duplicate result. */
+    fun replayLast(result: EngineResult): Boolean {
+        val entry = lastDelivered ?: return false
         entry.second(entry.first, result)
         return true
     }
@@ -272,6 +292,60 @@ private class Fixture(text: String = "", cursor: Int = text.length, addWord: Boo
 
     fun correctionChip(): SuggestionChip? =
         session.chips.firstOrNull { it.kind == SuggestionKind.CORRECTION }
+}
+
+private data class StyledComposition(
+    val value: String,
+    val underline: Boolean,
+) : CharSequence {
+    override val length: Int
+        get() = value.length
+
+    override fun get(index: Int): Char = value[index]
+
+    override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
+        StyledComposition(value.substring(startIndex, endIndex), underline)
+
+    override fun toString(): String = value
+}
+
+private class StylingFixture(
+    initialText: String = "",
+    initialCursor: Int = initialText.length,
+    addWord: Boolean = true,
+    flags: EditorFlags = EditorFlags(),
+    suggestionsEnabledFlag: Boolean = true,
+    suggestionsSettingFlag: Boolean = true,
+) {
+    val editor = FakeEditor(initialText, initialCursor)
+    val engine = FakeEngine()
+    var renderCount: Int = 0
+    var addWordAllowed: Boolean = addWord
+    var suggestionsAllowed: Boolean = suggestionsSettingFlag
+    val session = EditorSession(
+        editor = editor,
+        engineProvider = { engine },
+        suggestionsSetting = { suggestionsAllowed },
+        allowAddWord = { addWordAllowed },
+        onChipsChanged = { renderCount++ },
+        compositionStyler = { text, underline -> StyledComposition(text, underline) },
+    ).apply {
+        resetField(flags)
+        autocorrectEnabled = false
+        suggestionsEnabled = suggestionsEnabledFlag
+    }
+
+    init {
+        engine.autoRespond = false
+        engine.handle = { request -> defaultResult(request) }
+    }
+
+    fun type(text: String) {
+        for (c in text) session.commitLetter(c.toString())
+    }
+
+    fun styledCalls(): List<StyledComposition> =
+        editor.composingTextCalls.map { it as StyledComposition }
 }
 
 private fun prefixResult(request: SuggestionRequest, text: String): EngineResult =
@@ -1406,5 +1480,745 @@ class EditorSessionTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    private fun unknownMenuResult(): EngineResult = EngineResult(
+        corrections = listOf(
+            SuggestExItem(SuggestionKind.CORRECTION, "cor1", 90),
+            SuggestExItem(SuggestionKind.CORRECTION, "cor2", 80),
+            SuggestExItem(SuggestionKind.CORRECTION, "cor3", 70),
+            SuggestExItem(SuggestionKind.CORRECTION, "cor4", 60),
+        ),
+        known = false,
+        complete = true,
+    )
+
+    private fun unknownMenuFixture(): Fixture {
+        val f = Fixture(addWord = true)
+        f.engine.autoRespond = false
+        f.engine.handle = { request ->
+            if (request is SuggestionRequest.ForWord) unknownMenuResult() else defaultResult(request)
+        }
+        for (c in "Xkopr") f.session.commitLetter(c.toString())
+        return f
+    }
+
+    private fun deliverCurrentUnknown(f: Fixture) {
+        val request = f.session.currentRequest
+        assertTrue(request is SuggestionRequest.ForWord)
+        assertTrue(f.engine.deliverLatest(f.engine.handle(request)))
+        assertNotNull(f.session.unknownWord)
+    }
+
+    private fun fullUnknownMenuResult(): EngineResult = EngineResult(
+        corrections = listOf(
+            SuggestExItem(SuggestionKind.CORRECTION, "cor1", 90),
+            SuggestExItem(SuggestionKind.CORRECTION, "cor2", 80),
+        ),
+        splits = listOf(SuggestExItem(SuggestionKind.SPLIT, "Xko pr", 70)),
+        prefixes = listOf(SuggestExItem(SuggestionKind.PREFIX, "Xkopra", 60)),
+        known = false,
+        complete = true,
+    )
+
+    private fun fullUnknownMenuFixture(): Fixture {
+        val f = Fixture(addWord = true)
+        f.engine.autoRespond = false
+        f.engine.handle = { request ->
+            if (request is SuggestionRequest.ForWord) fullUnknownMenuResult() else defaultResult(request)
+        }
+        for (c in "Xkopr") f.session.commitLetter(c.toString())
+        return f
+    }
+
+    private fun deliverFullUnknownMenu(f: Fixture) {
+        val request = f.session.currentRequest
+        assertTrue(request is SuggestionRequest.ForWord)
+        assertTrue(f.engine.deliverLatest(f.engine.handle(request)))
+        assertNotNull(f.session.unknownWord)
+    }
+
+    // No extending prefix, so corrections stay in both the strip chips and the menu.
+    private fun comparableMenuFixture(): Fixture {
+        val f = Fixture(addWord = true)
+        f.engine.autoRespond = false
+        f.engine.handle = { request ->
+            if (request is SuggestionRequest.ForWord) {
+                EngineResult(
+                    corrections = listOf(SuggestExItem(SuggestionKind.CORRECTION, "corta", 90)),
+                    splits = listOf(SuggestExItem(SuggestionKind.SPLIT, "Xko pr", 70)),
+                    known = false,
+                    complete = true,
+                )
+            } else {
+                defaultResult(request)
+            }
+        }
+        for (c in "Xkopr") f.session.commitLetter(c.toString())
+        return f
+    }
+
+    @Test
+    fun unknownWordSessionMarksAndExposesMenuAlongsideThreeChips() {
+        val f = unknownMenuFixture()
+        assertNull(f.session.unknownWord)
+        assertTrue(f.session.wordMenu.isEmpty())
+        deliverCurrentUnknown(f)
+        val state = f.session.unknownWord
+        assertNotNull(state)
+        assertEquals("Xkopr", state!!.word)
+        assertEquals(state.menu, f.session.wordMenu)
+        assertEquals(
+            listOf("cor1", "cor2", "cor3", "cor4"),
+            state.menu.filter { it.kind == WordMenuItemKind.CORRECTION }.map { it.text },
+        )
+        val add = state.menu.single { it.kind == WordMenuItemKind.ADD_WORD }
+        assertEquals("Xkopr", add.text)
+        assertEquals(WordMenuItemKind.DISMISS, state.menu.last().kind)
+        assertEquals("Xkopr", f.editor.text)
+        assertEquals(3, f.session.chips.size)
+        assertTrue(f.session.chips.none { it.kind == SuggestionKind.ADD_WORD })
+    }
+
+    @Test
+    fun engineErrorsAndKnownResultsNeverMarkUnknownWord() {
+        for (result in listOf(
+            EngineResult(known = false, complete = false),
+            EngineResult(known = true, complete = true),
+            EngineResult(known = true, complete = false),
+        )) {
+            val f = Fixture(addWord = true)
+            f.engine.handle = { request ->
+                if (request is SuggestionRequest.ForWord) result else defaultResult(request)
+            }
+            for (c in "Xkopr") f.session.commitLetter(c.toString())
+            assertNull(f.session.unknownWord)
+            assertTrue(f.session.wordMenu.isEmpty())
+        }
+    }
+
+    @Test
+    fun unknownWordInvalidatesOnEveryEditorSessionTransition() {
+        fun marked(): Fixture {
+            val f = unknownMenuFixture()
+            deliverCurrentUnknown(f)
+            return f
+        }
+        run {
+            val f = marked()
+            f.session.commitLetter("x")
+            assertNull(f.session.unknownWord)
+            assertTrue(f.session.wordMenu.isEmpty())
+        }
+        run {
+            val f = marked()
+            f.session.deleteBackward()
+            assertNull(f.session.unknownWord)
+            assertTrue(f.session.wordMenu.isEmpty())
+        }
+        run {
+            val f = marked()
+            f.session.commitBoundary(" ")
+            assertNull(f.session.unknownWord)
+            assertTrue(f.session.wordMenu.isEmpty())
+        }
+        run {
+            val f = marked()
+            f.editor.select(0, 3)
+            f.session.onUpdateSelection(0, 3, -1, -1)
+            assertNull(f.session.unknownWord)
+            assertTrue(f.session.wordMenu.isEmpty())
+        }
+        run {
+            val f = marked()
+            f.editor.setCursor(0)
+            f.session.onUpdateSelection(0, 0, -1, -1)
+            assertNull(f.session.unknownWord)
+            assertTrue(f.session.wordMenu.isEmpty())
+        }
+        run {
+            val f = marked()
+            f.session.resetField(EditorFlags())
+            assertNull(f.session.unknownWord)
+            assertTrue(f.session.wordMenu.isEmpty())
+        }
+        run {
+            val f = marked()
+            f.session.resetComposition()
+            assertNull(f.session.unknownWord)
+            assertTrue(f.session.wordMenu.isEmpty())
+        }
+        run {
+            val f = marked()
+            f.session.invalidateRequestCache()
+            assertNull(f.session.unknownWord)
+            assertTrue(f.session.wordMenu.isEmpty())
+        }
+        run {
+            val f = marked()
+            f.session.cancelPending()
+            assertNull(f.session.unknownWord)
+            assertTrue(f.session.wordMenu.isEmpty())
+        }
+        run {
+            val f = marked()
+            f.session.clearChips()
+            assertNull(f.session.unknownWord)
+            assertTrue(f.session.wordMenu.isEmpty())
+        }
+        run {
+            val f = marked()
+            val chip = f.session.chips.first()
+            f.session.tapChip(chip)
+            assertNull(f.session.unknownWord)
+            assertTrue(f.session.wordMenu.isEmpty())
+        }
+    }
+
+    @Test
+    fun staleDelayedResultNeverMarksOrOverwritesUnknownWord() {
+        val f = unknownMenuFixture()
+        // Mark the current word, then ask again: the older pending callbacks are now stale.
+        deliverCurrentUnknown(f)
+        f.session.commitLetter("x")
+        assertNull(f.session.unknownWord)
+        assertTrue(f.engine.deliverOldest(unknownMenuResult()))
+        assertNull(f.session.unknownWord)
+        assertTrue(f.session.wordMenu.isEmpty())
+
+        // Deliver the current response, then a stale one: the current mark must stay intact.
+        val current = f.session.currentRequest
+        assertTrue(current is SuggestionRequest.ForWord)
+        assertTrue(f.engine.deliverLatest(f.engine.handle(current)))
+        val marked = f.session.unknownWord
+        assertNotNull(marked)
+        assertEquals("Xkoprx", marked!!.word)
+        assertTrue(
+            f.engine.deliverOldest(
+                EngineResult(
+                    corrections = listOf(SuggestExItem(SuggestionKind.CORRECTION, "viejo", 1)),
+                ),
+            ),
+        )
+        assertEquals(marked, f.session.unknownWord)
+        assertTrue(f.session.wordMenu.none { it.text == "viejo" })
+    }
+
+    @Test
+    fun unknownMenuItemValidationCoversCurrentStaleAndEmptyMenus() {
+        val empty = Fixture()
+        assertNull(empty.session.unknownWord)
+        assertTrue(empty.session.wordMenu.isEmpty())
+        val ghost = WordMenuItem(WordMenuItemKind.CORRECTION, "cor1", "cor1", 90)
+        assertFalse(empty.session.isCurrentMenuItem(ghost))
+        assertEquals(ChipApplyOutcome.Ignored, empty.session.tapWordMenuItem(ghost))
+
+        val f = fullUnknownMenuFixture()
+        deliverFullUnknownMenu(f)
+        val state = f.session.unknownWord!!
+        assertEquals("Xkopr", state.word)
+        assertEquals(state.menu, f.session.wordMenu)
+        val kinds = f.session.wordMenu.map { it.kind }
+        assertTrue(kinds.contains(WordMenuItemKind.CORRECTION))
+        assertTrue(kinds.contains(WordMenuItemKind.SPLIT))
+        assertTrue(kinds.contains(WordMenuItemKind.PREFIX))
+        assertTrue(kinds.contains(WordMenuItemKind.ADD_WORD))
+        assertEquals(WordMenuItemKind.DISMISS, f.session.wordMenu.last().kind)
+        for (item in f.session.wordMenu) assertTrue(f.session.isCurrentMenuItem(item))
+
+        val invented = WordMenuItem(WordMenuItemKind.CORRECTION, "inventada", "inventada", 1)
+        assertFalse(f.session.isCurrentMenuItem(invented))
+        assertEquals(ChipApplyOutcome.Ignored, f.session.tapWordMenuItem(invented))
+        assertEquals("Xkopr", f.editor.text)
+        assertTrue(f.editor.deleteCalls.isEmpty())
+        assertTrue(f.editor.commitCalls.isEmpty())
+
+        val staleItem = state.menu.first { it.kind == WordMenuItemKind.CORRECTION }
+        f.session.commitLetter("x")
+        assertNull(f.session.unknownWord)
+        assertTrue(f.session.wordMenu.isEmpty())
+        assertFalse(f.session.isCurrentMenuItem(staleItem))
+        assertEquals(ChipApplyOutcome.Ignored, f.session.tapWordMenuItem(staleItem))
+        assertEquals("Xkoprx", f.editor.text)
+        assertTrue(f.editor.deleteCalls.isEmpty())
+        assertTrue(f.editor.commitCalls.isEmpty())
+    }
+
+    @Test
+    fun menuCorrectionAndSplitApplyLikeEquivalentChips() {
+        for (kind in listOf(WordMenuItemKind.CORRECTION, WordMenuItemKind.SPLIT)) {
+            val byChip = comparableMenuFixture()
+            deliverFullUnknownMenu(byChip)
+            val chip = byChip.session.chips.first { it.kind.name == kind.name }
+            var chipApplied: SuggestionChip? = null
+            val chipOutcome = byChip.session.tapChip(chip) { chipApplied = it }
+
+            val byMenu = comparableMenuFixture()
+            deliverFullUnknownMenu(byMenu)
+            val item = byMenu.session.wordMenu.first { it.kind == kind && it.text == chip.text }
+            var menuApplied: SuggestionChip? = null
+            val menuOutcome = byMenu.session.tapWordMenuItem(item) { menuApplied = it }
+
+            assertEquals(SuggestionChip(item.text, chip.kind, item.score, item.auto), menuApplied)
+            assertEquals(chipApplied, menuApplied)
+            assertEquals(chipOutcome, menuOutcome)
+            assertTrue(menuOutcome is ChipApplyOutcome.Inserted)
+            assertEquals(byChip.editor.text, byMenu.editor.text)
+            assertEquals(byChip.editor.deleteCalls, byMenu.editor.deleteCalls)
+            assertEquals(byChip.editor.commitCalls, byMenu.editor.commitCalls)
+            assertEquals(byChip.engine.requests.last(), byMenu.engine.requests.last())
+            assertEquals("", byMenu.session.composition)
+            assertNull(byMenu.session.unknownWord)
+            assertTrue(byMenu.session.wordMenu.isEmpty())
+        }
+    }
+
+    @Test
+    fun menuPrefixAppliesAsPrefixChipAndNonEditingRowsAreIgnored() {
+        val f = fullUnknownMenuFixture()
+        deliverFullUnknownMenu(f)
+        val prefix = f.session.wordMenu.single { it.kind == WordMenuItemKind.PREFIX }
+        var applied: SuggestionChip? = null
+        val outcome = f.session.tapWordMenuItem(prefix) { applied = it }
+        assertEquals(ChipApplyOutcome.Inserted("Xkopra "), outcome)
+        assertEquals("Xkopra ", f.editor.text)
+        assertEquals(SuggestionChip("Xkopra", SuggestionKind.PREFIX, prefix.score, prefix.auto), applied)
+
+        val add = fullUnknownMenuFixture()
+        deliverFullUnknownMenu(add)
+        val addItem = add.session.wordMenu.single { it.kind == WordMenuItemKind.ADD_WORD }
+        val dismissItem = add.session.wordMenu.single { it.kind == WordMenuItemKind.DISMISS }
+        assertEquals(ChipApplyOutcome.Ignored, add.session.tapWordMenuItem(addItem))
+        assertEquals(ChipApplyOutcome.Ignored, add.session.tapWordMenuItem(dismissItem))
+        assertEquals("Xkopr", add.editor.text)
+        assertTrue(add.editor.deleteCalls.isEmpty())
+        assertTrue(add.editor.commitCalls.isEmpty())
+        assertNotNull(add.session.unknownWord)
+    }
+
+    @Test
+    fun menuItemIgnoredWithSelectionMidWordOrStaleComposition() {
+        val selected = fullUnknownMenuFixture()
+        deliverFullUnknownMenu(selected)
+        val selItem = selected.session.wordMenu.first { it.kind == WordMenuItemKind.CORRECTION }
+        selected.editor.select(0, 3)
+        assertEquals(ChipApplyOutcome.Ignored, selected.session.tapWordMenuItem(selItem))
+        assertEquals("Xkopr", selected.editor.text)
+        assertTrue(selected.editor.deleteCalls.isEmpty())
+        assertTrue(selected.editor.commitCalls.isEmpty())
+        assertNull(selected.session.unknownWord)
+
+        val mid = fullUnknownMenuFixture()
+        deliverFullUnknownMenu(mid)
+        val midItem = mid.session.wordMenu.first { it.kind == WordMenuItemKind.CORRECTION }
+        mid.editor.setCursor(2)
+        assertEquals(ChipApplyOutcome.Ignored, mid.session.tapWordMenuItem(midItem))
+        assertEquals("Xkopr", mid.editor.text)
+        assertTrue(mid.editor.deleteCalls.isEmpty())
+        assertTrue(mid.editor.commitCalls.isEmpty())
+        assertNull(mid.session.unknownWord)
+
+        val stale = fullUnknownMenuFixture()
+        deliverFullUnknownMenu(stale)
+        val staleItem = stale.session.wordMenu.first { it.kind == WordMenuItemKind.CORRECTION }
+        stale.editor.text = "debe"
+        stale.editor.setCursor(4)
+        assertEquals(ChipApplyOutcome.Ignored, stale.session.tapWordMenuItem(staleItem))
+        assertEquals("debe", stale.editor.text)
+        assertTrue(stale.editor.deleteCalls.isEmpty())
+        assertTrue(stale.editor.commitCalls.isEmpty())
+        assertEquals("", stale.session.composition)
+        assertNull(stale.session.unknownWord)
+    }
+
+    @Test
+    fun menuInsertAdjustsCommitTextBeforeSeparatorLikeChip() {
+        val f = fullUnknownMenuFixture()
+        deliverFullUnknownMenu(f)
+        val item = f.session.wordMenu.first { it.kind == WordMenuItemKind.CORRECTION }
+        f.editor.text = "Xkopr,"
+        f.editor.setCursor(5)
+        val outcome = f.session.tapWordMenuItem(item)
+        assertEquals(ChipApplyOutcome.Inserted("cor1"), outcome)
+        assertEquals("cor1,", f.editor.text)
+        assertEquals(listOf("cor1"), f.editor.commitCalls)
+    }
+
+    @Test
+    fun menuInsertRestoresCompositionWhenCommitFails() {
+        val f = fullUnknownMenuFixture()
+        deliverFullUnknownMenu(f)
+        val item = f.session.wordMenu.first { it.kind == WordMenuItemKind.CORRECTION }
+        f.editor.commitResults.addAll(listOf(false, true))
+        var applied = false
+        val outcome = f.session.tapWordMenuItem(item) { applied = true }
+        assertEquals(ChipApplyOutcome.Ignored, outcome)
+        assertFalse(applied)
+        assertEquals("Xkopr", f.editor.text)
+        assertEquals(listOf(5 to 0), f.editor.deleteCalls)
+        assertEquals(listOf("cor1 ", "Xkopr"), f.editor.commitCalls)
+    }
+
+    @Test
+    fun reentrantSelectionCallbackDuringMenuItemDoesNotCorruptState() {
+        val f = fullUnknownMenuFixture()
+        deliverFullUnknownMenu(f)
+        val item = f.session.wordMenu.first { it.kind == WordMenuItemKind.CORRECTION }
+        val requestsBefore = f.engine.requests.size
+        f.editor.selectionCallback = { start, end ->
+            f.session.onUpdateSelection(start, end, -1, -1)
+        }
+        f.editor.callbackAfterDelete = true
+        f.editor.callbackAfterCommit = true
+        var applied: SuggestionChip? = null
+        val outcome = f.session.tapWordMenuItem(item) { applied = it }
+        assertEquals(ChipApplyOutcome.Inserted("cor1 "), outcome)
+        assertEquals("cor1 ", f.editor.text)
+        assertEquals("", f.session.composition)
+        val newRequests = f.engine.requests.drop(requestsBefore)
+        assertEquals(1, newRequests.size)
+        // The candidate text ends in a digit, so the next-word context parses only its letters.
+        assertEquals(SuggestionRequest.ForNextWord("", "cor"), newRequests.single())
+        assertEquals(SuggestionChip("cor1", SuggestionKind.CORRECTION, item.score, item.auto), applied)
+    }
+
+    @Test
+    fun menuCandidateAndAddWordEmitTracesWithoutSlot() {
+        val f = fullUnknownMenuFixture()
+        deliverFullUnknownMenu(f)
+        val events = mutableListOf<EditorTraceEvent>()
+        f.session.traceSink = { events.add(it) }
+        val item = f.session.wordMenu.first { it.kind == WordMenuItemKind.CORRECTION }
+        assertEquals(ChipApplyOutcome.Inserted("cor1 "), f.session.tapWordMenuItem(item))
+        val chipEvent = events.first { it.action == TraceAction.CHIP }
+        assertEquals("CORRECTION", chipEvent.kind)
+        assertNull(chipEvent.slot)
+        assertEquals("cor1", chipEvent.label)
+        val commitEvent = events.first { it.action == TraceAction.COMMIT }
+        assertEquals("insert", commitEvent.kind)
+        assertEquals("cor1", commitEvent.label)
+        assertNull(commitEvent.slot)
+
+        val add = fullUnknownMenuFixture()
+        deliverFullUnknownMenu(add)
+        val addEvents = mutableListOf<EditorTraceEvent>()
+        add.session.traceSink = { addEvents.add(it) }
+        val addItem = add.session.wordMenu.single { it.kind == WordMenuItemKind.ADD_WORD }
+        add.session.traceAddWordMenu(addItem)
+        val addEvent = addEvents.single()
+        assertEquals(TraceAction.ADD_WORD, addEvent.action)
+        assertNull(addEvent.slot)
+        assertEquals("Xkopr", addEvent.label)
+    }
+
+    @Test
+    fun lettersReadoptAndActiveCompositionDeleteStayPlain() {
+        val typed = StylingFixture()
+        typed.type("Xko")
+        assertEquals(
+            listOf(
+                StyledComposition("X", false),
+                StyledComposition("Xk", false),
+                StyledComposition("Xko", false),
+            ),
+            typed.editor.composingTextCalls,
+        )
+        typed.session.deleteBackward()
+        typed.session.deleteBackward()
+        typed.session.deleteBackward()
+        assertEquals(
+            listOf("X", "Xk", "Xko", "Xk", "X"),
+            typed.styledCalls().map { it.value },
+        )
+        assertTrue(typed.styledCalls().none { it.underline })
+        assertTrue(typed.styledCalls().none { it.value.isEmpty() })
+
+        val readopt = StylingFixture("hola", 4)
+        readopt.session.commitLetter("x")
+        assertEquals(listOf(0 to 4), readopt.editor.regionCalls)
+        assertEquals(
+            listOf(StyledComposition("holax", false)),
+            readopt.editor.composingTextCalls,
+        )
+    }
+
+    @Test
+    fun unknownResultResendsUnderlinedCompositionAndNotifiesStrip() {
+        val f = StylingFixture(addWord = true)
+        f.type("Xkopr")
+        val beforeDeliver = f.renderCount
+        val callsBefore = f.editor.composingTextCalls.size
+        val request = f.session.currentRequest
+        assertTrue(request is SuggestionRequest.ForWord)
+        assertTrue(f.engine.deliverLatest(unknownMenuResult()))
+        assertEquals("Xkopr", f.session.unknownWord?.word)
+        assertEquals(callsBefore + 1, f.editor.composingTextCalls.size)
+        assertEquals(StyledComposition("Xkopr", true), f.editor.composingTextCalls.last())
+        assertTrue(f.styledCalls().dropLast(1).none { it.underline })
+        assertTrue(f.renderCount > beforeDeliver)
+        assertEquals("Xkopr", f.editor.text)
+        assertEquals(listOf(0, 5), listOf(f.editor.composingStart, f.editor.composingEnd))
+
+        val callsAfterMark = f.editor.composingTextCalls.size
+        assertTrue(f.engine.replayLast(unknownMenuResult()))
+        assertEquals(callsAfterMark, f.editor.composingTextCalls.size)
+        // A stale pending result for an older word never underlines a different word.
+        assertTrue(f.engine.deliverOldest(unknownMenuResult()))
+        assertEquals(callsAfterMark, f.editor.composingTextCalls.size)
+        assertEquals(
+            listOf(StyledComposition("Xkopr", true)),
+            f.styledCalls().filter { it.underline },
+        )
+    }
+
+    @Test
+    fun knownOrEmptyMenuResultRestoresPlainAndNeverSendsEmpty() {
+        val f = StylingFixture(addWord = true)
+        f.type("Xkopr")
+        assertTrue(f.engine.deliverLatest(unknownMenuResult()))
+        assertEquals(StyledComposition("Xkopr", true), f.editor.composingTextCalls.last())
+        val callsMarked = f.editor.composingTextCalls.size
+        val known = EngineResult(known = true, complete = true)
+        assertTrue(f.engine.replayLast(known))
+        assertNull(f.session.unknownWord)
+        assertEquals(callsMarked + 1, f.editor.composingTextCalls.size)
+        assertEquals(StyledComposition("Xkopr", false), f.editor.composingTextCalls.last())
+        assertEquals("Xkopr", f.editor.text)
+        assertTrue(f.engine.replayLast(known))
+        assertEquals(callsMarked + 1, f.editor.composingTextCalls.size)
+
+        val g = StylingFixture(addWord = true)
+        g.type("Xkopr")
+        assertTrue(g.engine.deliverLatest(unknownMenuResult()))
+        assertNotNull(g.session.unknownWord)
+        val callsBeforeEmpty = g.editor.composingTextCalls.size
+        g.addWordAllowed = false
+        assertTrue(g.engine.replayLast(unknownMenuResult()))
+        assertNull(g.session.unknownWord)
+        assertTrue(g.session.wordMenu.isEmpty())
+        assertEquals(callsBeforeEmpty + 1, g.editor.composingTextCalls.size)
+        assertEquals(StyledComposition("Xkopr", false), g.editor.composingTextCalls.last())
+        assertTrue(g.styledCalls().none { it.value.isEmpty() })
+    }
+
+    @Test
+    fun compositionEditsAndClearPathsDropUnderlinedPresentation() {
+        fun marked(): StylingFixture {
+            val f = StylingFixture(addWord = true)
+            f.type("Xkopr")
+            assertTrue(f.engine.deliverLatest(unknownMenuResult()))
+            assertEquals(StyledComposition("Xkopr", true), f.editor.composingTextCalls.last())
+            return f
+        }
+
+        run {
+            val f = marked()
+            val before = f.editor.composingTextCalls.size
+            f.session.commitLetter("x")
+            assertEquals(before + 1, f.editor.composingTextCalls.size)
+            assertEquals(
+                StyledComposition("Xkoprx", false),
+                f.editor.composingTextCalls.last(),
+            )
+            assertNull(f.session.unknownWord)
+            assertEquals("Xkoprx", f.editor.text)
+        }
+
+        run {
+            val f = marked()
+            val before = f.editor.composingTextCalls.size
+            f.session.deleteBackward()
+            assertEquals(before + 1, f.editor.composingTextCalls.size)
+            assertEquals(StyledComposition("Xkop", false), f.editor.composingTextCalls.last())
+            assertNull(f.session.unknownWord)
+            assertEquals("Xkop", f.editor.text)
+            repeat(4) { f.session.deleteBackward() }
+            assertEquals("", f.session.composition)
+            assertEquals("", f.editor.text)
+            assertTrue(f.styledCalls().none { it.value.isEmpty() })
+        }
+
+        run {
+            val f = marked()
+            val before = f.editor.composingTextCalls.size
+            val outcome = f.session.commitBoundary(" ")
+            assertEquals("Xkopr ", outcome.committed)
+            assertNull(f.session.unknownWord)
+            assertEquals("", f.session.composition)
+            assertEquals("Xkopr ", f.editor.text)
+            assertEquals(before, f.editor.composingTextCalls.size)
+            f.session.commitLetter("z")
+            assertEquals(StyledComposition("z", false), f.editor.composingTextCalls.last())
+            assertFalse(f.styledCalls().drop(before).any { it.underline })
+        }
+
+        fun assertClearsPlain(name: String, clear: (EditorSession) -> Unit) {
+            val f = marked()
+            val before = f.editor.composingTextCalls.size
+            clear(f.session)
+            assertNull(name, f.session.unknownWord)
+            assertEquals(name, before + 1, f.editor.composingTextCalls.size)
+            assertEquals(
+                name,
+                StyledComposition("Xkopr", false),
+                f.editor.composingTextCalls.last(),
+            )
+            assertEquals(name, "Xkopr", f.editor.text)
+            clear(f.session)
+            assertEquals(name, before + 1, f.editor.composingTextCalls.size)
+        }
+        assertClearsPlain("cancelPending") { it.cancelPending() }
+        assertClearsPlain("clearChips") { it.clearChips() }
+        assertClearsPlain("invalidateRequestCache") { it.invalidateRequestCache() }
+
+        run {
+            val f = marked()
+            val before = f.editor.composingTextCalls.size
+            f.session.suggestionsEnabled = false
+            assertNull(f.session.unknownWord)
+            assertEquals(before + 1, f.editor.composingTextCalls.size)
+            assertEquals(StyledComposition("Xkopr", false), f.editor.composingTextCalls.last())
+            f.session.suggestionsEnabled = true
+            assertEquals(before + 1, f.editor.composingTextCalls.size)
+        }
+    }
+
+    @Test
+    fun chipSelectionAndFieldResetNeverLeaveStaleUnderline() {
+        fun marked(): StylingFixture {
+            val f = StylingFixture(addWord = true)
+            f.type("Xkopr")
+            assertTrue(f.engine.deliverLatest(unknownMenuResult()))
+            assertEquals(StyledComposition("Xkopr", true), f.editor.composingTextCalls.last())
+            return f
+        }
+
+        run {
+            val f = marked()
+            val chip = f.session.chips.first()
+            assertEquals(SuggestionKind.CORRECTION, chip.kind)
+            val before = f.editor.composingTextCalls.size
+            val outcome = f.session.tapChip(chip)
+            assertTrue(outcome is ChipApplyOutcome.Inserted)
+            assertNull(f.session.unknownWord)
+            assertEquals("", f.session.composition)
+            assertEquals(before, f.editor.composingTextCalls.size)
+            assertEquals(listOf(5 to 0), f.editor.deleteCalls)
+            assertEquals(listOf("cor1 "), f.editor.commitCalls)
+            assertTrue(f.styledCalls().none { it.value.isEmpty() })
+        }
+
+        run {
+            val f = marked()
+            val before = f.editor.composingTextCalls.size
+            f.editor.select(0, 3)
+            f.session.onUpdateSelection(0, 3, -1, -1)
+            assertNull(f.session.unknownWord)
+            assertEquals("", f.session.composition)
+            assertEquals(-1, f.editor.composingStart)
+            assertEquals(before, f.editor.composingTextCalls.size)
+            f.session.commitLetter("z")
+            assertEquals(StyledComposition("z", false), f.editor.composingTextCalls.last())
+            assertFalse(f.styledCalls().drop(before).any { it.underline })
+        }
+
+        run {
+            val f = marked()
+            val before = f.editor.composingTextCalls.size
+            f.session.resetField(EditorFlags())
+            assertNull(f.session.unknownWord)
+            assertEquals("", f.session.composition)
+            assertEquals(before, f.editor.composingTextCalls.size)
+            f.session.commitLetter("z")
+            assertEquals(
+                StyledComposition("Xkoprz", false),
+                f.editor.composingTextCalls.last(),
+            )
+            assertFalse(f.styledCalls().drop(before).any { it.underline })
+        }
+    }
+
+    @Test
+    fun gatingFlagsAndDisabledSuggestionsNeverUnderlineComposition() {
+        fun assertGated(name: String, f: StylingFixture) {
+            f.type("Xkopr")
+            while (f.engine.deliverOldest(unknownMenuResult())) {
+                // Drain any pending results so a missing gate would mark the word.
+            }
+            assertNull(name, f.session.unknownWord)
+            assertTrue(name, f.session.wordMenu.isEmpty())
+            assertTrue(name, f.editor.composingTextCalls.isNotEmpty())
+            assertTrue(name, f.styledCalls().none { it.underline })
+            assertTrue(name, f.styledCalls().none { it.value.isEmpty() })
+        }
+        assertGated(
+            "noSuggestions",
+            StylingFixture(flags = EditorFlags.from(EditorFlags.FLAG_NO_SUGGESTIONS, 0)),
+        )
+        assertGated(
+            "noPersonalizedLearning",
+            StylingFixture(
+                flags = EditorFlags.from(EditorFlags.FLAG_NO_PERSONALIZED_LEARNING, 0),
+            ),
+        )
+        assertGated(
+            "password",
+            StylingFixture(flags = EditorFlags.from(0, 0x00000081)),
+        )
+        assertGated(
+            "restricted",
+            StylingFixture(flags = EditorFlags.from(0, 0x00000021)),
+        )
+        assertGated("suggestionsEnabledFalse", StylingFixture(suggestionsEnabledFlag = false))
+        assertGated("suggestionsSettingFalse", StylingFixture(suggestionsSettingFlag = false))
+    }
+
+    @Test
+    fun failedSetComposingTextDoesNotMarkPresentedAndRetries() {
+        val f = StylingFixture(addWord = true)
+        f.type("Xkopr")
+        val plainCalls = f.editor.composingTextCalls.size
+        f.editor.setComposingResult = false
+        assertTrue(f.engine.deliverLatest(unknownMenuResult()))
+        assertNotNull(f.session.unknownWord)
+        assertEquals(plainCalls + 1, f.editor.composingTextCalls.size)
+        assertEquals(StyledComposition("Xkopr", true), f.editor.composingTextCalls.last())
+        assertEquals("Xkopr", f.editor.text)
+        f.editor.setComposingResult = true
+        assertTrue(f.engine.replayLast(unknownMenuResult()))
+        assertEquals(plainCalls + 2, f.editor.composingTextCalls.size)
+        assertEquals(StyledComposition("Xkopr", true), f.editor.composingTextCalls.last())
+        assertTrue(f.engine.replayLast(unknownMenuResult()))
+        assertEquals(plainCalls + 2, f.editor.composingTextCalls.size)
+
+        val g = StylingFixture(addWord = true)
+        g.type("Xkopr")
+        assertTrue(g.engine.deliverLatest(unknownMenuResult()))
+        assertEquals(StyledComposition("Xkopr", true), g.editor.composingTextCalls.last())
+        val markedCalls = g.editor.composingTextCalls.size
+        g.editor.setComposingResult = false
+        val known = EngineResult(known = true, complete = true)
+        assertTrue(g.engine.replayLast(known))
+        assertEquals(markedCalls + 1, g.editor.composingTextCalls.size)
+        assertEquals(StyledComposition("Xkopr", false), g.editor.composingTextCalls.last())
+        g.editor.setComposingResult = true
+        assertTrue(g.engine.replayLast(known))
+        assertEquals(markedCalls + 2, g.editor.composingTextCalls.size)
+        assertEquals(StyledComposition("Xkopr", false), g.editor.composingTextCalls.last())
+        assertTrue(g.engine.replayLast(known))
+        assertEquals(markedCalls + 2, g.editor.composingTextCalls.size)
+
+        val h = StylingFixture(addWord = true)
+        h.type("Xkopr")
+        assertTrue(h.engine.deliverLatest(unknownMenuResult()))
+        h.editor.setComposingResult = false
+        h.session.deleteBackward()
+        assertEquals("Xkopr", h.session.composition)
+        assertEquals("Xkopr", h.editor.text)
+        assertNull(h.session.unknownWord)
+        h.session.commitLetter("x")
+        assertEquals("Xkoprx", h.session.composition)
+        assertEquals("Xkopr", h.editor.text)
+        assertTrue(h.styledCalls().none { it.value.isEmpty() })
     }
 }

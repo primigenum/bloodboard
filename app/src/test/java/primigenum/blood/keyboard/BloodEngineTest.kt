@@ -1437,4 +1437,90 @@ class BloodEngineTest {
         })
         engine.close()
     }
+
+    @Test
+    fun throwingSuggestExCtxReturnsIncompleteResultAndIsNotCached() {
+        val backend = FakeBackend(failSuggest = RuntimeException("suggest boom"))
+        val engine = startReady(backend)
+        val failed = requestWord(engine, "hol", true)
+        assertFalse(failed.complete)
+        assertTrue(failed.prefixes.isEmpty())
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
+        backend.failSuggest = null
+        backend.calls.clear()
+        val ok = requestWord(engine, "hol", true)
+        assertTrue(ok.complete)
+        assertEquals(listOf("hola"), ok.prefixes.map { it.text })
+        assertTrue(backend.calls.contains("suggestExCtx:42:hol:::1:true"))
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 2), engine.cacheStats())
+        val cached = requestWord(engine, "hol", true)
+        assertTrue(cached.complete)
+        assertEquals(1, backend.calls.count { it.startsWith("suggestExCtx:") })
+        assertEquals(BloodEngine.CacheStats(hits = 1, misses = 2), engine.cacheStats())
+        engine.close()
+    }
+
+    @Test
+    fun throwingIsKnownReturnsIncompleteResultAndIsNotCached() {
+        val backend = FakeBackend(failIsKnown = RuntimeException("isKnown boom"))
+        val engine = startReady(backend)
+        val failed = requestWord(engine, "hol", false)
+        assertFalse(failed.complete)
+        assertFalse(failed.known)
+        assertEquals(listOf("hola"), failed.prefixes.map { it.text })
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
+        backend.failIsKnown = null
+        backend.knownResult = true
+        backend.calls.clear()
+        val ok = requestWord(engine, "hol", false)
+        assertTrue(ok.complete)
+        assertTrue(ok.known)
+        assertTrue(backend.calls.contains("suggestExCtx:42:hol:::1:false"))
+        assertTrue(backend.calls.contains("isKnown:42:hol"))
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 2), engine.cacheStats())
+        // The incomplete failure was not stored: this repeat hits the fresh cache entry.
+        val cached = requestWord(engine, "hol", false)
+        assertTrue(cached.complete)
+        assertTrue(cached.known)
+        assertEquals(1, backend.calls.count { it.startsWith("suggestExCtx:") })
+        assertEquals(BloodEngine.CacheStats(hits = 1, misses = 2), engine.cacheStats())
+        engine.close()
+    }
+
+    @Test
+    fun normalResultsAreCompleteAndCachedCopiesKeepTheFlag() {
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        val word = requestWord(engine, "hol", false)
+        assertTrue(word.complete)
+        val next = requestNext(engine, "son", "recomendaciones")
+        assertTrue(next.complete)
+        val again = requestWord(engine, "hol", false)
+        assertTrue(again.complete)
+        assertFalse(again === word)
+        assertFalse(again.prefixes === word.prefixes)
+        engine.close()
+    }
+
+    @Test
+    fun notReadyNoneAndClosedRequestsReturnIncompleteResults() {
+        val idleBackend = FakeBackend()
+        val idle = directEngine(idleBackend)
+        assertFalse(requestWord(idle, "hol", true).complete)
+        idle.close()
+
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        assertFalse(requestResult(engine, SuggestionRequest.None).complete)
+        engine.close()
+        awaitUntil { engine.status == BloodEngine.Status.IDLE }
+        assertFalse(requestWord(engine, "hol", true).complete)
+
+        val unavailableBackend = FakeBackend(loadResult = false)
+        val unavailable = directEngine(unavailableBackend)
+        unavailable.start { "/pack" }
+        awaitUntil { unavailable.status == BloodEngine.Status.UNAVAILABLE }
+        assertFalse(requestWord(unavailable, "hol", true).complete)
+        unavailable.close()
+    }
 }

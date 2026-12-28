@@ -33,6 +33,10 @@ class BloodKeyboardView(
         fun onDeleteBackward()
         fun onEditorAction()
         fun onSuggestionSelected(index: Int)
+
+        /** Absolute index in the active unknown-word menu (candidate or ADD_WORD). */
+        fun onWordMenuItemSelected(index: Int) {}
+
         fun onRequestNextInputMethod()
         fun onSettingsRequested()
         fun onSwitchLanguage()
@@ -62,6 +66,9 @@ class BloodKeyboardView(
     private val spaceTextSize = 13f * density
     private val alternativeHintTextSize = 9f * density
     private val popupTextSize = 18f * density
+    private val menuTitleTextSize = 16f * density
+    private val menuRowTextSize = 15f * density
+    private val menuPageTextSize = 12f * density
     private val minTextSize = 8f * density
     private val stripHeight = 48f * density
     private val bloodMetrics = BloodKeyboardMetrics.toMetrics(density)
@@ -87,9 +94,26 @@ class BloodKeyboardView(
     private var keysBottomInset: Int = -1
     private var bottomInset: Int = 0
 
-    private var suggestions: List<SuggestionChip?> = List(SuggestionStrip.SLOT_COUNT) { null }
+    private var stripSlots: List<SuggestionSlot> = List(SuggestionStrip.SLOT_COUNT) { SuggestionSlot.Empty }
+    private var wordMenu: UnknownWordState? = null
+    private var wordMenuUi: WordMenuUiState = WordMenuUiState.CLOSED
+    private var wordMenuPointerId: Int? = null
     private var hasDictionary: Boolean = false
     private val activePointers = ActivePointers()
+
+    // Fitted labels are cached per word/page/width so onDraw never re-truncates per frame.
+    private var stripWordCacheWord: String? = null
+    private var stripWordCacheViewWidth: Int = -1
+    private var stripWordLabel: String = ""
+    private var menuCacheKey: WordMenuLabelCacheKey? = null
+    private var menuTitleLabel: String = ""
+    private var menuPageLabel: String = ""
+    private var menuRowLabels: List<String> = emptyList()
+    private var menuLayoutCache: WordMenuLayout? = null
+    private var menuLayoutPage: Int = -1
+    private var menuLayoutItems: Int = -1
+    private var menuLayoutWidth: Int = -1
+    private var menuLayoutHeight: Int = -1
 
     private val stripPressedIndex: Int?
         get() = activePointers.firstOfKind(PointerKind.STRIP)?.stripIndex
@@ -147,9 +171,15 @@ class BloodKeyboardView(
         typeface = typefaces.bodyBold
         textSize = alternativeHintTextSize
     }
+    private val menuTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.LEFT
+        typeface = typefaces.bodyMedium
+    }
     private val rect = RectF()
     private val localKeyRect = RectF()
     private val keyPath = Path()
+    private val wavePath = Path()
+    private var waveBuffer = FloatArray(64)
     // Unit gear built once; drawGear scales it into the Enter key with no per-frame Path.
     private val gearPath = buildGearPath()
     private val enterLabelLayout = EnterKeyLabelLayout()
@@ -202,12 +232,16 @@ class BloodKeyboardView(
         }
         if (suggestionsEnabled != settings.suggestions) {
             suggestionsEnabled = settings.suggestions
-            if (!suggestionsEnabled) {
-                val strip = activePointers.firstOfKind(PointerKind.STRIP)
-                if (strip != null) {
-                    removePointer(strip)
-                    updatePressScale()
-                }
+            val normalized = WordMenuInteraction.normalizeStrip(stripSlots, wordMenu, suggestionsEnabled)
+            stripSlots = normalized.slots
+            wordMenu = normalized.unknownWord
+            stripWordCacheWord = null
+            stripWordCacheViewWidth = -1
+            resetWordMenu()
+            val strip = activePointers.firstOfKind(PointerKind.STRIP)
+            if (strip != null) {
+                removePointer(strip)
+                updatePressScale()
             }
             changed = true
         }
@@ -231,7 +265,11 @@ class BloodKeyboardView(
             requestLayout()
             changed = true
         }
-        if (changed) invalidate()
+        if (changed) {
+            // Any visible settings change resets the modal menu and its pressed state.
+            resetWordMenu()
+            invalidate()
+        }
     }
 
     /** Switches the letter rows and spacebar label to the layout declared by the active pack. */
@@ -267,24 +305,46 @@ class BloodKeyboardView(
     }
 
     /**
-     * Fixed three-slot chips supplied by the service on the main thread; missing or extra
-     * entries are normalized away, and disabling suggestions clears every slot while the
-     * strip area stays reserved so the keyboard height and key positions never change.
+     * Sets the three-slot strip and optional unknown-word menu state on the main thread.
+     * Slots normalize to three entries; the unknown word stays active only while
+     * suggestions are enabled, its menu is non-empty and slot 0 is the unknown-word
+     * indicator. Any strip change closes the menu, resets page/pressed state and cancels
+     * active strip gestures; the strip area stays reserved so keyboard height and key
+     * positions never change.
      */
-    fun setSuggestions(chips: List<SuggestionChip?>) {
-        val next = if (suggestionsEnabled) {
-            List(SuggestionStrip.SLOT_COUNT) { chips.getOrNull(it) }
-        } else {
-            List(SuggestionStrip.SLOT_COUNT) { null }
-        }
-        if (next == suggestions) return
-        suggestions = next
+    fun setSuggestionStrip(slots: List<SuggestionSlot>, unknownWord: UnknownWordState?) {
+        val normalized = WordMenuInteraction.normalizeStrip(slots, unknownWord, suggestionsEnabled)
+        if (normalized.slots == stripSlots && normalized.unknownWord == wordMenu) return
+        stripSlots = normalized.slots
+        wordMenu = normalized.unknownWord
+        stripWordCacheWord = null
+        stripWordCacheViewWidth = -1
+        resetWordMenu()
         val strip = activePointers.firstOfKind(PointerKind.STRIP)
         if (strip != null) {
             removePointer(strip)
             updatePressScale()
         }
         invalidate()
+    }
+
+    /**
+     * Compatibility adapter for the service's positional chips; the unknown-word menu
+     * stays inactive and missing or extra entries are normalized away. New callers use
+     * [setSuggestionStrip] to deliver the full strip state.
+     */
+    fun setSuggestions(chips: List<SuggestionChip?>) {
+        val slots = List(SuggestionStrip.SLOT_COUNT) { index ->
+            val chip = chips.getOrNull(index)
+            if (chip == null) SuggestionSlot.Empty else SuggestionSlot.Chip(chip)
+        }
+        setSuggestionStrip(slots, null)
+    }
+
+    private fun resetWordMenu() {
+        wordMenuUi = WordMenuInteraction.close()
+        wordMenuPointerId = null
+        menuCacheKey = null
     }
 
     /** Whether a valid installed pack is loaded; without one the strip shows the empty-pack notice. */
@@ -372,6 +432,7 @@ class BloodKeyboardView(
         clearPopup()
         cancelPressReveal()
         animatePressScale(1f)
+        resetWordMenu()
     }
 
     private fun cancelPointerTasks(gesture: PointerGesture) {
@@ -434,13 +495,51 @@ class BloodKeyboardView(
     private fun stripGeometry(): SuggestionStripGeometry =
         SuggestionStrip.geometry(width.toFloat(), stripHeight)
 
-    private fun suggestionIndexAt(x: Float, y: Float): Int? {
+    private fun stripSlotIndexAt(x: Float, y: Float): Int? {
         if (!suggestionsEnabled || width <= 0) return null
         val slot = SuggestionStrip.slotIndexAt(stripGeometry(), x, y) ?: return null
-        return slot.takeIf { suggestions.getOrNull(slot) != null }
+        val entry = stripSlots.getOrNull(slot) ?: SuggestionSlot.Empty
+        return slot.takeIf { entry != SuggestionSlot.Empty }
+    }
+
+    private fun stripTargetAt(x: Float, y: Float): SuggestionTouchTarget? {
+        if (!suggestionsEnabled || width <= 0) return null
+        return stripTouchTargetAt(stripGeometry(), stripSlots, x, y)
+    }
+
+    private fun wordMenuLayout(): WordMenuLayout? {
+        val menu = wordMenu ?: return null
+        if (width <= 0 || height <= 0) return null
+        val itemCount = menu.menu.size
+        val page = wordMenuUi.page
+        val cached = menuLayoutCache
+        if (cached != null &&
+            menuLayoutPage == page &&
+            menuLayoutItems == itemCount &&
+            menuLayoutWidth == width &&
+            menuLayoutHeight == height
+        ) {
+            return cached
+        }
+        val anchor = KeyRect(0f, 0f, width.toFloat() / SuggestionStrip.SLOT_COUNT, stripHeight)
+        val layout = WordMenuGeometry.layout(
+            anchor = anchor,
+            itemCount = itemCount,
+            viewWidth = width.toFloat(),
+            viewHeight = height.toFloat(),
+            density = density,
+            page = page,
+        )
+        menuLayoutCache = layout
+        menuLayoutPage = page
+        menuLayoutItems = itemCount
+        menuLayoutWidth = width
+        menuLayoutHeight = height
+        return layout
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (wordMenuUi.open) return handleWordMenuTouch(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 // A fresh down starts a new gesture; drop anything left from a stale stream.
@@ -480,17 +579,87 @@ class BloodKeyboardView(
         }
     }
 
+    /** Modal touch handling for the open unknown-word menu; extra pointers are ignored. */
+    private fun handleWordMenuTouch(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (wordMenuPointerId != null) return true
+                if (!activePointers.isEmpty) {
+                    // Drop stale pointers without closing the modal menu.
+                    val removed = activePointers.clearAll()
+                    for (gesture in removed) cancelPointerTasks(gesture)
+                    clearPopup()
+                    cancelPressReveal()
+                    animatePressScale(1f)
+                }
+                val pointerId = event.getPointerId(event.actionIndex)
+                wordMenuPointerId = pointerId
+                dispatchWordMenuTouch(
+                    WordMenuTouchPhase.DOWN,
+                    event.getX(event.actionIndex),
+                    event.getY(event.actionIndex),
+                )
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> return true
+            MotionEvent.ACTION_MOVE -> {
+                val pointerId = wordMenuPointerId ?: return true
+                val index = event.findPointerIndex(pointerId)
+                if (index < 0) return true
+                dispatchWordMenuTouch(WordMenuTouchPhase.MOVE, event.getX(index), event.getY(index))
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                val index = event.actionIndex
+                val pointerId = event.getPointerId(index)
+                if (wordMenuPointerId != null && pointerId != wordMenuPointerId) return true
+                dispatchWordMenuTouch(WordMenuTouchPhase.UP, event.getX(index), event.getY(index))
+                wordMenuPointerId = null
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                wordMenuUi = WordMenuInteraction.close()
+                wordMenuPointerId = null
+                invalidate()
+                return true
+            }
+            else -> return true
+        }
+    }
+
+    private fun dispatchWordMenuTouch(phase: WordMenuTouchPhase, x: Float, y: Float) {
+        val menu = wordMenu
+        val layout = wordMenuLayout()
+        if (menu == null || layout == null) {
+            resetWordMenu()
+            invalidate()
+            return
+        }
+        val outcome = WordMenuInteraction.dispatch(wordMenuUi, phase, layout, menu.menu, x, y)
+        if (!outcome.consumed) return
+        wordMenuUi = outcome.state
+        if (!wordMenuUi.open) wordMenuPointerId = null
+        when (val action = outcome.action) {
+            WordMenuTouchAction.None, WordMenuTouchAction.Dismiss -> Unit
+            is WordMenuTouchAction.SelectItem -> listener.onWordMenuItemSelected(action.index)
+        }
+        invalidate()
+    }
+
     /** Starts a gesture for the pointer at [index]; ignored touches never enter the map. */
     private fun startPointer(event: MotionEvent, index: Int) {
         val pointerId = event.getPointerId(index)
         val x = event.getX(index)
         val y = event.getY(index)
         if (y < stripHeight) {
-            val hit = suggestionIndexAt(x, y) ?: return
+            val target = stripTargetAt(x, y) ?: return
+            // The alternatives popup owns the strip while it is visible.
+            if (target is SuggestionTouchTarget.UnknownWord && popup != null) return
             if (activePointers.hasKind(PointerKind.STRIP)) return
+            val slotIndex = SuggestionStrip.slotIndexAt(stripGeometry(), x, y) ?: return
             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             val gesture = PointerGesture(pointerId, PointerKind.STRIP, downX = x, downY = y)
-            gesture.stripIndex = hit
+            gesture.stripIndex = slotIndex
             activePointers.add(gesture)
             updatePressScale()
             invalidate()
@@ -582,7 +751,7 @@ class BloodKeyboardView(
     private fun movePointer(gesture: PointerGesture, x: Float, y: Float): Boolean {
         when (gesture.kind) {
             PointerKind.STRIP -> {
-                val hit = suggestionIndexAt(x, y)
+                val hit = stripSlotIndexAt(x, y)
                 if (hit != gesture.stripIndex) {
                     gesture.stripIndex = hit
                     updatePressScale()
@@ -651,14 +820,35 @@ class BloodKeyboardView(
         val gesture = activePointers.get(pointerId) ?: return
         when (gesture.kind) {
             PointerKind.STRIP -> {
-                val hit = suggestionIndexAt(x, y)
+                val target = stripTargetAt(x, y)
+                val slotIndex = SuggestionStrip.slotIndexAt(stripGeometry(), x, y)
                 removePointer(gesture)
                 updatePressScale()
-                if (hit != null) listener.onSuggestionSelected(hit)
+                when (target) {
+                    is SuggestionTouchTarget.Chip ->
+                        if (slotIndex != null) listener.onSuggestionSelected(slotIndex)
+                    is SuggestionTouchTarget.UnknownWord -> openWordMenuFromStrip()
+                    null -> Unit
+                }
                 invalidate()
             }
             PointerKind.KEY, PointerKind.SPACE -> finishKeyGesture(gesture, x, y)
         }
+    }
+
+    /**
+     * Opens the unknown-word menu after a strip tap. The alternatives popup takes
+     * precedence; otherwise concurrent pointers and the popup are dropped before the
+     * modal menu opens so no key or strip gesture stays alive underneath.
+     */
+    private fun openWordMenuFromStrip() {
+        val menu = wordMenu ?: return
+        if (popup != null) return
+        val opened = WordMenuInteraction.open(menu, suggestionsEnabled)
+        if (!opened.open) return
+        clearGesture()
+        wordMenuUi = opened
+        wordMenuPointerId = null
     }
 
     private fun finishKeyGesture(gesture: PointerGesture, x: Float, y: Float) {
@@ -703,6 +893,11 @@ class BloodKeyboardView(
         for (positioned in keys) drawKey(canvas, positioned)
         val currentPopup = popup
         if (currentPopup != null) drawPopup(canvas, currentPopup)
+        val menu = wordMenu
+        if (menu != null && wordMenuUi.open) {
+            val layout = wordMenuLayout()
+            if (layout != null) drawWordMenu(canvas, layout, menu, wordMenuUi)
+        }
     }
 
     private fun drawSuggestionStrip(canvas: Canvas) {
@@ -716,7 +911,11 @@ class BloodKeyboardView(
         canvas.drawRect(rect, fillPaint)
         if (w <= 0f) return
         var occupied = 0
-        for (chip in suggestions) if (chip != null) occupied++
+        var countIndex = 0
+        while (countIndex < stripSlots.size) {
+            if (stripSlots[countIndex] != SuggestionSlot.Empty) occupied++
+            countIndex++
+        }
         val content = if (suggestionsEnabled) {
             SuggestionStrip.content(occupied, hasDictionary)
         } else {
@@ -725,10 +924,12 @@ class BloodKeyboardView(
         when (content) {
             SuggestionStripContent.CHIPS -> {
                 val cellWidth = w / SuggestionStrip.SLOT_COUNT
+                val innerTop = strokeWidth
+                val innerBottom = h - strokeWidth
                 var index = 0
                 while (index < SuggestionStrip.SLOT_COUNT) {
-                    val chip = suggestions.getOrNull(index)
-                    if (chip == null) {
+                    val slot = stripSlots.getOrNull(index)
+                    if (slot == null || slot == SuggestionSlot.Empty) {
                         index++
                         continue
                     }
@@ -736,56 +937,95 @@ class BloodKeyboardView(
                     val cellRight = cellLeft + cellWidth
                     val innerLeft = cellLeft + strokeWidth
                     val innerRight = cellRight - strokeWidth
-                    val innerTop = strokeWidth
-                    val innerBottom = h - strokeWidth
                     val pressedChip = stripPressedIndex == index
-                    val correction = chip.kind == SuggestionKind.CORRECTION
-                    when {
-                        pressedChip -> {
-                            val centerX = (innerLeft + innerRight) / 2f
-                            val centerY = (innerTop + innerBottom) / 2f
-                            val halfWidth = (innerRight - innerLeft) * pressScale / 2f
-                            val halfHeight = (innerBottom - innerTop) * pressScale / 2f
-                            rect.set(
-                                centerX - halfWidth,
-                                centerY - halfHeight,
-                                centerX + halfWidth,
-                                centerY + halfHeight,
+                    when (slot) {
+                        is SuggestionSlot.Chip -> {
+                            val chip = slot.chip
+                            val correction = chip.kind == SuggestionKind.CORRECTION
+                            when {
+                                pressedChip -> {
+                                    val centerX = (innerLeft + innerRight) / 2f
+                                    val centerY = (innerTop + innerBottom) / 2f
+                                    val halfWidth = (innerRight - innerLeft) * pressScale / 2f
+                                    val halfHeight = (innerBottom - innerTop) * pressScale / 2f
+                                    rect.set(
+                                        centerX - halfWidth,
+                                        centerY - halfHeight,
+                                        centerX + halfWidth,
+                                        centerY + halfHeight,
+                                    )
+                                    fillPaint.color = palette.stripPressedFill
+                                    canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
+                                }
+                                correction -> {
+                                    rect.set(innerLeft, innerTop, innerRight, innerBottom)
+                                    fillPaint.color = palette.stripCorrectionFill
+                                    canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
+                                }
+                                index > 0 && stripSlots.getOrNull(index - 1) is SuggestionSlot.Chip -> {
+                                    rect.set(
+                                        cellLeft,
+                                        7f * density,
+                                        cellLeft + strokeWidth,
+                                        h - 7f * density,
+                                    )
+                                    fillPaint.color = palette.stripDivider
+                                    canvas.drawRect(rect, fillPaint)
+                                }
+                            }
+                            val color = when {
+                                pressedChip -> palette.stripPressedText
+                                correction -> palette.stripCorrectionText
+                                else -> palette.stripText
+                            }
+                            drawCenteredTextBounds(
+                                canvas,
+                                SuggestionPolicy.chipLabel(chip),
+                                innerLeft,
+                                innerTop,
+                                innerRight - innerLeft,
+                                innerBottom - innerTop,
+                                color,
+                                labelTextSize,
                             )
-                            fillPaint.color = palette.stripPressedFill
-                            canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
                         }
-                        correction -> {
-                            rect.set(innerLeft, innerTop, innerRight, innerBottom)
-                            fillPaint.color = palette.stripCorrectionFill
-                            canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
-                        }
-                        index > 0 && suggestions.getOrNull(index - 1) != null -> {
-                            rect.set(
-                                cellLeft,
-                                7f * density,
-                                cellLeft + strokeWidth,
-                                h - 7f * density,
+                        is SuggestionSlot.UnknownWord -> {
+                            if (pressedChip) {
+                                val centerX = (innerLeft + innerRight) / 2f
+                                val centerY = (innerTop + innerBottom) / 2f
+                                val halfWidth = (innerRight - innerLeft) * pressScale / 2f
+                                val halfHeight = (innerBottom - innerTop) * pressScale / 2f
+                                rect.set(
+                                    centerX - halfWidth,
+                                    centerY - halfHeight,
+                                    centerX + halfWidth,
+                                    centerY + halfHeight,
+                                )
+                                fillPaint.color = palette.stripPressedFill
+                                canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
+                            } else {
+                                rect.set(innerLeft, innerTop, innerRight, innerBottom)
+                                fillPaint.color = palette.wordChipFill
+                                canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
+                            }
+                            val color = if (pressedChip) {
+                                palette.stripPressedText
+                            } else {
+                                palette.wordChipText
+                            }
+                            drawUnknownWordChip(
+                                canvas,
+                                slot.word,
+                                innerLeft,
+                                innerTop,
+                                innerRight,
+                                innerBottom,
+                                color,
+                                pressedChip,
                             )
-                            fillPaint.color = palette.stripDivider
-                            canvas.drawRect(rect, fillPaint)
                         }
+                        SuggestionSlot.Empty -> Unit
                     }
-                    val color = when {
-                        pressedChip -> palette.stripPressedText
-                        correction -> palette.stripCorrectionText
-                        else -> palette.stripText
-                    }
-                    drawCenteredTextBounds(
-                        canvas,
-                        SuggestionPolicy.chipLabel(chip),
-                        innerLeft,
-                        innerTop,
-                        innerRight - innerLeft,
-                        innerBottom - innerTop,
-                        color,
-                        labelTextSize,
-                    )
                     index++
                 }
             }
@@ -803,6 +1043,86 @@ class BloodKeyboardView(
             }
             SuggestionStripContent.EMPTY -> Unit
         }
+    }
+
+    /** Draws the unknown word fitted by code points with its wavy red underline. */
+    private fun drawUnknownWordChip(
+        canvas: Canvas,
+        word: String,
+        innerLeft: Float,
+        innerTop: Float,
+        innerRight: Float,
+        innerBottom: Float,
+        color: Int,
+        pressed: Boolean,
+    ) {
+        val available = (innerRight - innerLeft) - 8f * density
+        val label = fittedStripWord(word, available)
+        if (label.isEmpty()) return
+        textPaint.textSize = labelTextSize
+        val measured = textPaint.measureText(label)
+        val centerX = (innerLeft + innerRight) / 2f
+        val baseline = innerTop + (innerBottom - innerTop) / 2f -
+            (textPaint.ascent() + textPaint.descent()) / 2f
+        textPaint.color = color
+        canvas.drawText(label, centerX, baseline, textPaint)
+        val waveLeft = max(innerLeft + 2f * density, centerX - measured / 2f)
+        val waveRight = minOf(innerRight - 2f * density, centerX + measured / 2f)
+        val waveY = baseline + textPaint.descent() +
+            (WordUnderline.AMPLITUDE_DP + 0.5f) * density
+        val underlineColor = if (pressed) palette.stripPressedText else palette.wordUnderline
+        drawWaveUnderline(canvas, waveLeft, waveRight, waveY, underlineColor)
+    }
+
+    private fun fittedStripWord(word: String, available: Float): String {
+        if (stripWordCacheWord == word && stripWordCacheViewWidth == width &&
+            stripWordLabel.isNotEmpty()
+        ) {
+            return stripWordLabel
+        }
+        textPaint.textSize = labelTextSize
+        val fitted = WordTextFit.fit(word, available) { candidate -> textPaint.measureText(candidate) }
+        stripWordCacheWord = word
+        stripWordCacheViewWidth = width
+        stripWordLabel = fitted
+        return fitted
+    }
+
+    /** Strokes a deterministic wavy underline clipped to [startX, endX]. */
+    private fun drawWaveUnderline(
+        canvas: Canvas,
+        startX: Float,
+        endX: Float,
+        baselineY: Float,
+        color: Int,
+    ) {
+        if (endX <= startX) return
+        val amplitude = WordUnderline.AMPLITUDE_DP * density
+        val wavelength = WordUnderline.WAVELENGTH_DP * density
+        val segments = WordUnderline.segmentCount(endX - startX, wavelength)
+        if (segments <= 0) return
+        val needed = (segments + 1) * 2
+        if (waveBuffer.size < needed) waveBuffer = FloatArray(needed)
+        val points = WordUnderline.fillWavePoints(
+            waveBuffer,
+            startX,
+            endX,
+            baselineY,
+            amplitude,
+            wavelength,
+        )
+        if (points <= 0) return
+        wavePath.reset()
+        wavePath.moveTo(waveBuffer[0], waveBuffer[1])
+        var i = 1
+        while (i < points) {
+            wavePath.lineTo(waveBuffer[i * 2], waveBuffer[i * 2 + 1])
+            i++
+        }
+        strokePaint.color = color
+        strokePaint.strokeWidth = WordUnderline.STROKE_WIDTH_DP * density
+        canvas.drawPath(wavePath, strokePaint)
+        strokePaint.strokeWidth = strokeWidth
     }
 
     private fun drawKey(canvas: Canvas, positioned: PositionedKey) {
@@ -1164,6 +1484,184 @@ class BloodKeyboardView(
             }
             index++
         }
+    }
+
+    /**
+     * Draws the unknown-word menu overlay after the keyboard: rounded panel, truncated
+     * word title with the wavy underline, page indicator, visible rows (ADD_WORD accented,
+     * DISMISS muted, pressed row highlighted) and pagination buttons when present.
+     */
+    private fun drawWordMenu(
+        canvas: Canvas,
+        layout: WordMenuLayout,
+        menu: UnknownWordState,
+        ui: WordMenuUiState,
+    ) {
+        val panel = layout.panel
+        if (panel.width <= 0f || panel.height <= 0f) return
+        rect.set(panel.left, panel.top, panel.right, panel.bottom)
+        fillPaint.color = palette.popupBackground
+        canvas.drawRoundRect(rect, windowCornerRadius, windowCornerRadius, fillPaint)
+        strokePaint.color = palette.popupBorder
+        strokePaint.strokeWidth = 1.5f * density
+        canvas.drawRoundRect(rect, windowCornerRadius, windowCornerRadius, strokePaint)
+        strokePaint.strokeWidth = strokeWidth
+        updateMenuLabelCache(layout, menu)
+        drawWordMenuTitle(canvas, layout)
+        drawWordMenuRows(canvas, layout, menu, ui)
+        drawMenuNavButton(canvas, layout.prevPage, "\u2039", ui.pressedNav == WordMenuNav.PREV)
+        drawMenuNavButton(canvas, layout.nextPage, "\u203a", ui.pressedNav == WordMenuNav.NEXT)
+    }
+
+    private fun drawWordMenuTitle(canvas: Canvas, layout: WordMenuLayout) {
+        val title = layout.title
+        if (title.width <= 0f || title.height <= 0f) return
+        val titlePadX = 2f * density
+        if (menuTitleLabel.isNotEmpty()) {
+            menuTextPaint.typeface = typefaces.bodyBold
+            menuTextPaint.textSize = menuTitleTextSize
+            menuTextPaint.textAlign = Paint.Align.LEFT
+            menuTextPaint.color = palette.popupText
+            val baseline = title.top + title.height / 2f -
+                (menuTextPaint.ascent() + menuTextPaint.descent()) / 2f
+            val textLeft = title.left + titlePadX
+            canvas.drawText(menuTitleLabel, textLeft, baseline, menuTextPaint)
+            val measured = menuTextPaint.measureText(menuTitleLabel)
+            val waveEnd = (textLeft + measured).coerceAtMost(title.right - titlePadX)
+            val waveY = baseline + menuTextPaint.descent() +
+                (WordUnderline.AMPLITUDE_DP + 0.5f) * density
+            drawWaveUnderline(canvas, textLeft, waveEnd, waveY, palette.wordUnderline)
+        }
+        if (menuPageLabel.isNotEmpty()) {
+            menuTextPaint.typeface = typefaces.bodyMedium
+            menuTextPaint.textSize = menuPageTextSize
+            menuTextPaint.textAlign = Paint.Align.RIGHT
+            menuTextPaint.color = palette.stripMutedText
+            val pageBaseline = title.top + title.height / 2f -
+                (menuTextPaint.ascent() + menuTextPaint.descent()) / 2f
+            canvas.drawText(menuPageLabel, title.right - titlePadX, pageBaseline, menuTextPaint)
+            menuTextPaint.textAlign = Paint.Align.LEFT
+        }
+    }
+
+    private fun drawWordMenuRows(
+        canvas: Canvas,
+        layout: WordMenuLayout,
+        menu: UnknownWordState,
+        ui: WordMenuUiState,
+    ) {
+        menuTextPaint.typeface = typefaces.bodyMedium
+        menuTextPaint.textSize = menuRowTextSize
+        menuTextPaint.textAlign = Paint.Align.LEFT
+        val rowPadX = 4f * density
+        val separatorGap = WordMenuGeometry.GAP_DP * density
+        var rowIndex = 0
+        while (rowIndex < layout.rows.size) {
+            val row = layout.rows[rowIndex]
+            val absolute = layout.visibleRange.first + rowIndex
+            val item = menu.menu.getOrNull(absolute)
+            val pressed = ui.pressedRow == absolute
+            if (item != null &&
+                (item.kind == WordMenuItemKind.ADD_WORD || item.kind == WordMenuItemKind.DISMISS)
+            ) {
+                val lineY = row.top - separatorGap / 2f
+                rect.set(row.left, lineY - strokeWidth / 2f, row.right, lineY + strokeWidth / 2f)
+                fillPaint.color = palette.stripDivider
+                canvas.drawRect(rect, fillPaint)
+            }
+            if (pressed) {
+                rect.set(
+                    row.left + strokeWidth,
+                    row.top + strokeWidth,
+                    row.right - strokeWidth,
+                    row.bottom - strokeWidth,
+                )
+                fillPaint.color = palette.popupSelectedFill
+                canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
+            }
+            val color = when {
+                pressed -> palette.popupSelectedText
+                item == null -> palette.popupText
+                item.kind == WordMenuItemKind.ADD_WORD -> palette.wordUnderline
+                item.kind == WordMenuItemKind.DISMISS -> palette.stripMutedText
+                else -> palette.popupText
+            }
+            menuTextPaint.color = color
+            val label = menuRowLabels.getOrNull(rowIndex) ?: item?.label ?: ""
+            if (label.isNotEmpty() && row.height > 0f) {
+                val baseline = row.top + row.height / 2f -
+                    (menuTextPaint.ascent() + menuTextPaint.descent()) / 2f
+                canvas.drawText(label, row.left + rowPadX, baseline, menuTextPaint)
+            }
+            rowIndex++
+        }
+    }
+
+    private fun drawMenuNavButton(
+        canvas: Canvas,
+        button: KeyRect?,
+        label: String,
+        pressed: Boolean,
+    ) {
+        if (button == null || button.width <= 0f || button.height <= 0f) return
+        if (pressed) {
+            rect.set(
+                button.left + strokeWidth,
+                button.top + strokeWidth,
+                button.right - strokeWidth,
+                button.bottom - strokeWidth,
+            )
+            fillPaint.color = palette.popupSelectedFill
+            canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
+        }
+        menuTextPaint.typeface = typefaces.bodyMedium
+        menuTextPaint.textSize = menuTitleTextSize
+        menuTextPaint.textAlign = Paint.Align.CENTER
+        menuTextPaint.color = if (pressed) palette.popupSelectedText else palette.popupText
+        val baseline = button.top + button.height / 2f -
+            (menuTextPaint.ascent() + menuTextPaint.descent()) / 2f
+        canvas.drawText(label, button.centerX, baseline, menuTextPaint)
+        menuTextPaint.textAlign = Paint.Align.LEFT
+    }
+
+    private fun updateMenuLabelCache(layout: WordMenuLayout, menu: UnknownWordState) {
+        val key = wordMenuLabelCacheKey(menu, layout, width)
+        if (menuCacheKey == key) return
+        menuCacheKey = key
+        val firstRowWidth = key.rowWidth
+        val measure: (String) -> Float = { candidate -> menuTextPaint.measureText(candidate) }
+        val pageText = if (layout.pageCount > 1) "${layout.page + 1}/${layout.pageCount}" else ""
+        menuPageLabel = pageText
+        val titlePadX = 2f * density
+        val titleAvailable = (layout.title.width - 2f * titlePadX).coerceAtLeast(0f)
+        val pageWidth = if (pageText.isEmpty()) {
+            0f
+        } else {
+            menuTextPaint.typeface = typefaces.bodyMedium
+            menuTextPaint.textSize = menuPageTextSize
+            menuTextPaint.measureText(pageText) + 6f * density
+        }
+        menuTextPaint.typeface = typefaces.bodyBold
+        menuTextPaint.textSize = menuTitleTextSize
+        val wordAvailable = (titleAvailable - pageWidth).coerceAtLeast(0f)
+        menuTitleLabel = if (layout.title.width > 0f) {
+            WordTextFit.fit(menu.word, wordAvailable, measure)
+        } else {
+            ""
+        }
+        menuTextPaint.typeface = typefaces.bodyMedium
+        menuTextPaint.textSize = menuRowTextSize
+        val rowPadX = 4f * density
+        val rowAvailable = (firstRowWidth - 2f * rowPadX).coerceAtLeast(0f)
+        val labels = ArrayList<String>(layout.rows.size)
+        var rowIndex = 0
+        while (rowIndex < layout.rows.size) {
+            val absolute = layout.visibleRange.first + rowIndex
+            val label = menu.menu.getOrNull(absolute)?.label ?: ""
+            labels.add(if (firstRowWidth > 0f) WordTextFit.fit(label, rowAvailable, measure) else label)
+            rowIndex++
+        }
+        menuRowLabels = labels
     }
 
     private fun drawCenteredTextBounds(

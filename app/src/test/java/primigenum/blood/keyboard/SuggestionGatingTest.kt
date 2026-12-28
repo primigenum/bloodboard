@@ -2,6 +2,8 @@ package primigenum.blood.keyboard
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -312,5 +314,73 @@ class SuggestionGatingTest {
         assertEquals(listOf("bien", "buen"), chips.map { it.text })
         assertTrue(chips.all { it.kind == SuggestionKind.CORRECTION })
         assertEquals("bken ", session.boundaryCommit(" "))
+    }
+
+    @Test
+    fun restrictedAndGatedSessionsNeverMarkUnknownWordOrOfferMenu() {
+        fun sessionFor(
+            flags: EditorFlags,
+            suggestions: Boolean = true,
+            allowAddWord: Boolean = true,
+            result: EngineResult = EngineResult(),
+            word: String = "Xkopr",
+        ): WordSession {
+            val session = WordSession()
+            session.resetField(flags)
+            session.suggestionsEnabled = suggestions
+            for (c in word) session.appendLetter(c.toString())
+            val (token, request) = session.requestFor(TextContext(word, "", ""))
+            session.onResult(token, request, result, allowAddWord = allowAddWord)
+            return session
+        }
+        val allowed = sessionFor(EditorFlags())
+        assertNotNull(allowed.unknownWord)
+        assertTrue(
+            allowed.unknownWord!!.menu.any { it.kind == WordMenuItemKind.ADD_WORD },
+        )
+
+        val gated = listOf(
+            "suggestions off" to sessionFor(EditorFlags(), suggestions = false),
+            "allowAddWord false" to sessionFor(EditorFlags(), allowAddWord = false),
+            "noSuggestions" to sessionFor(EditorFlags(noSuggestions = true)),
+            "noPersonalizedLearning" to sessionFor(EditorFlags(noPersonalizedLearning = true)),
+            "known" to sessionFor(EditorFlags(), result = EngineResult(known = true)),
+            "incomplete" to sessionFor(EditorFlags(), result = EngineResult(complete = false)),
+        )
+        for ((label, session) in gated) {
+            assertNull(label, session.unknownWord)
+            assertTrue(label, session.unknownWord?.menu.isNullOrEmpty())
+        }
+        assertTrue(gated[0].second.chips.isEmpty())
+        assertTrue(gated[1].second.chips.isEmpty())
+        assertTrue(gated[2].second.chips.isEmpty())
+        assertTrue(gated[3].second.chips.isEmpty())
+        assertTrue(gated[4].second.chips.isEmpty())
+
+        val classText = 0x00000001
+        val restricted = listOf(
+            classText or 0x00080000, // no suggestions flag
+            classText or 0x00000010, // URI
+            classText or 0x00000020, // email address
+            classText or 0x00000030, // email subject
+            classText or 0x00000080, // password
+            classText or 0x00000090, // visible password
+            classText or 0x000000d0, // web email address
+            classText or 0x000000e0, // web password
+        )
+        for (inputType in restricted) {
+            val flags = EditorFlags.from(0, inputType)
+            assertTrue("inputType 0x${inputType.toString(16)}", flags.noSuggestions)
+            val session = sessionFor(flags)
+            assertNull("inputType 0x${inputType.toString(16)}", session.unknownWord)
+            assertTrue(session.chips.isEmpty())
+            assertTrue(
+                SuggestionPolicy.buildWordMenu(
+                    SuggestionRequest.ForWord("Xkopr", true),
+                    EngineResult(),
+                    flags,
+                ).isEmpty(),
+            )
+        }
     }
 }

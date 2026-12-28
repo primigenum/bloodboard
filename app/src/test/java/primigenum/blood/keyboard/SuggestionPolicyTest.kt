@@ -1816,4 +1816,187 @@ class SuggestionPolicyTest {
         assertTrue(TextContextParser.isMidWord("'", rules))
         assertFalse(TextContextParser.isMidWord("c", rules))
     }
+
+    @Test
+    fun wordMenuListsAllCandidatesDeduplicatedWithAddAndDismissRows() {
+        val request = SuggestionRequest.ForWord("Xkopr", true)
+        val result = EngineResult(
+            corrections = corrections(
+                correction("cor1", 50, auto = true),
+                correction("cor2", 40),
+                correction("cor3", 30),
+                correction("cor4", 20),
+                correction("cor5", 10),
+            ),
+            splits = listOf(split("cor1", 9), split("xo pr", 8)),
+            prefixes = prefixes("pre1", "xo pr", "pre2"),
+            known = false,
+            complete = true,
+        )
+        val menu = SuggestionPolicy.buildWordMenu(request, result)
+        assertEquals(
+            listOf(
+                WordMenuItem(WordMenuItemKind.CORRECTION, "cor1", "cor1", 50, true),
+                WordMenuItem(WordMenuItemKind.CORRECTION, "cor2", "cor2", 40, false),
+                WordMenuItem(WordMenuItemKind.CORRECTION, "cor3", "cor3", 30, false),
+                WordMenuItem(WordMenuItemKind.CORRECTION, "cor4", "cor4", 20, false),
+                WordMenuItem(WordMenuItemKind.CORRECTION, "cor5", "cor5", 10, false),
+                WordMenuItem(WordMenuItemKind.SPLIT, "xo pr", "xo pr", 8, false),
+                WordMenuItem(WordMenuItemKind.PREFIX, "pre1", "pre1", 0, false),
+                WordMenuItem(WordMenuItemKind.PREFIX, "pre2", "pre2", 0, false),
+                WordMenuItem(
+                    WordMenuItemKind.ADD_WORD,
+                    "Xkopr",
+                    "A\u00f1adir \u00abXkopr\u00bb al diccionario",
+                ),
+                WordMenuItem(WordMenuItemKind.DISMISS, "", "Desistir"),
+            ),
+            menu,
+        )
+        assertEquals("A\u00f1adir \u00abXkopr\u00bb al diccionario", SuggestionPolicy.wordMenuAddLabel("Xkopr"))
+        assertEquals("Desistir", SuggestionPolicy.WORD_MENU_DISMISS_LABEL)
+        // Candidate texts are unique in engine order C > S > P.
+        val candidateTexts = menu
+            .filter { it.kind != WordMenuItemKind.ADD_WORD && it.kind != WordMenuItemKind.DISMISS }
+            .map { it.text }
+        assertEquals(candidateTexts.distinct(), candidateTexts)
+
+        // Chips keep their existing 3-slot limit and order; only the menu is complete.
+        val chips = SuggestionPolicy.buildChips(request, result)
+        assertEquals(
+            listOf(
+                SuggestionChip("cor1", SuggestionKind.CORRECTION, 50, true),
+                SuggestionChip("cor2", SuggestionKind.CORRECTION, 40, false),
+                SuggestionChip("xo pr", SuggestionKind.SPLIT, 8, false),
+            ),
+            chips,
+        )
+        // Three chips already fill the strip, yet the menu still offers adding the word.
+        assertEquals(3, chips.size)
+        assertTrue(chips.none { it.kind == SuggestionKind.ADD_WORD })
+        assertTrue(menu.any { it.kind == WordMenuItemKind.ADD_WORD })
+    }
+
+    @Test
+    fun wordMenuGatingAndEligibilityMatrix() {
+        val request = SuggestionRequest.ForWord("tsl", true)
+        assertTrue(SuggestionPolicy.buildWordMenu(request, EngineResult()).isNotEmpty())
+        // Known, incomplete, wantCorrections off, next-word and None never produce a menu.
+        assertTrue(SuggestionPolicy.buildWordMenu(request, EngineResult(known = true)).isEmpty())
+        assertTrue(
+            SuggestionPolicy.buildWordMenu(
+                request,
+                EngineResult(complete = false, known = false),
+            ).isEmpty(),
+        )
+        assertTrue(
+            SuggestionPolicy.buildWordMenu(
+                SuggestionRequest.ForWord("tsl", false),
+                EngineResult(),
+            ).isEmpty(),
+        )
+        assertTrue(
+            SuggestionPolicy.buildWordMenu(
+                SuggestionRequest.ForNextWord("hola", "tsl"),
+                EngineResult(nextWords = listOf("muy")),
+            ).isEmpty(),
+        )
+        assertTrue(SuggestionPolicy.buildWordMenu(SuggestionRequest.None, EngineResult()).isEmpty())
+        // Length and validity: one scalar, over 32 scalars, whitespace.
+        assertTrue(
+            SuggestionPolicy.buildWordMenu(SuggestionRequest.ForWord("x", true), EngineResult()).isEmpty(),
+        )
+        assertTrue(
+            SuggestionPolicy.buildWordMenu(
+                SuggestionRequest.ForWord("a".repeat(33), true),
+                EngineResult(),
+            ).isEmpty(),
+        )
+        assertTrue(
+            SuggestionPolicy.buildWordMenu(
+                SuggestionRequest.ForWord("xo pr", true),
+                EngineResult(),
+            ).isEmpty(),
+        )
+        // Gating mirrors ADD_WORD: suggestions off, restricted flags, no add permission.
+        assertTrue(
+            SuggestionPolicy.buildWordMenu(request, EngineResult(), suggestionsEnabled = false).isEmpty(),
+        )
+        assertTrue(
+            SuggestionPolicy.buildWordMenu(request, EngineResult(), allowAddWord = false).isEmpty(),
+        )
+        assertTrue(
+            SuggestionPolicy.buildWordMenu(
+                request,
+                EngineResult(),
+                flags = EditorFlags(noSuggestions = true),
+            ).isEmpty(),
+        )
+        assertTrue(
+            SuggestionPolicy.buildWordMenu(
+                request,
+                EngineResult(),
+                flags = EditorFlags(noPersonalizedLearning = true),
+            ).isEmpty(),
+        )
+        val classText = 0x00000001
+        for (inputType in listOf(
+            classText or 0x00000080, // password
+            classText or 0x00000020, // email address
+            classText or 0x00000010, // URI
+        )) {
+            assertTrue(
+                SuggestionPolicy.buildWordMenu(
+                    request,
+                    EngineResult(),
+                    flags = EditorFlags.from(0, inputType),
+                ).isEmpty(),
+            )
+        }
+    }
+
+    @Test
+    fun wordMenuSkipsPrefixEqualToTypedWord() {
+        val request = SuggestionRequest.ForWord("Xkopr", true)
+        val result = EngineResult(
+            corrections = corrections(correction("cor1", 50)),
+            splits = listOf(split("xo pr", 8)),
+            prefixes = prefixes("Xkopr", "XkoprPlus", "xkopr", "pre1", "cor1"),
+            known = false,
+            complete = true,
+        )
+        val menu = SuggestionPolicy.buildWordMenu(request, result)
+        val prefixRows = menu.filter { it.kind == WordMenuItemKind.PREFIX }.map { it.text }
+        assertEquals(listOf("XkoprPlus", "xkopr", "pre1"), prefixRows)
+        assertTrue(
+            menu.none { it.kind == WordMenuItemKind.PREFIX && it.text == request.word },
+        )
+        // The rest of the rows, order, dedupe and labels stay intact.
+        assertEquals(
+            listOf(
+                WordMenuItem(WordMenuItemKind.CORRECTION, "cor1", "cor1", 50, false),
+                WordMenuItem(WordMenuItemKind.SPLIT, "xo pr", "xo pr", 8, false),
+                WordMenuItem(WordMenuItemKind.PREFIX, "XkoprPlus", "XkoprPlus", 0, false),
+                WordMenuItem(WordMenuItemKind.PREFIX, "xkopr", "xkopr", 0, false),
+                WordMenuItem(WordMenuItemKind.PREFIX, "pre1", "pre1", 0, false),
+                WordMenuItem(
+                    WordMenuItemKind.ADD_WORD,
+                    "Xkopr",
+                    "A\u00f1adir \u00abXkopr\u00bb al diccionario",
+                ),
+                WordMenuItem(WordMenuItemKind.DISMISS, "", "Desistir"),
+            ),
+            menu,
+        )
+        // Only the typed-word prefix row is dropped; add and dismiss rows remain.
+        val onlyTyped = SuggestionPolicy.buildWordMenu(
+            request,
+            EngineResult(prefixes = prefixes("Xkopr"), known = false, complete = true),
+        )
+        assertEquals(
+            listOf(WordMenuItemKind.ADD_WORD, WordMenuItemKind.DISMISS),
+            onlyTyped.map { it.kind },
+        )
+        assertEquals("Xkopr", onlyTyped.first().text)
+    }
 }

@@ -33,6 +33,49 @@ larga, y al volver a letras se reinicia a la pag. 1. Limitacion conocida:
 `ha funciona` no se corrige a `ha funcionado` (`funciona` es palabra valida y el
 pack no trae ese n-grama).
 
+Palabra desconocida con subrayado y menu (`SuggestionPolicy.buildWordMenu`,
+`stripSlots`, `WordMenuInteraction`, `EditorSession.isCurrentMenuItem`/
+`tapWordMenuItem`, `TecladoBloodService.showStrip`/`onWordMenuItemSelected`): cuando
+la palabra en composicion es desconocida y accionable (`buildWordMenu`: peticion
+`ForWord` con `wantCorrections`, completa sin excepcion, el motor no la conoce,
+2..32 escalares, `isValidWord`, gating de sugerencias/personalizacion y
+`allowAddWord`, y `WordSession.onResult` exige `request.word == composition`; nunca
+en password/restringidos), la franja sustituye el `+ Añadir` por un chip de palabra
+desconocida con subrayado rojo ondulado en el hueco izquierdo y hasta 2 chips
+rapidos (sin `ADD_WORD`, textos deduplicados) en centro y derecha; sin palabra
+desconocida `stripSlots` replica `placeInSlots`. Tocar el chip abre un menu modal
+dibujado en la ventana del teclado (sin cambiar `stripHeight`, `desiredHeight` ni
+las teclas) con titulo subrayado, todos los candidatos `C`/`S`/`P` sin duplicar en
+orden del motor, la fila «Añadir «palabra» al diccionario» (mismo gating de
+`ADD_WORD`, sin exigir hueco libre) y «Desistir»; se cierra al tocar fuera, soltar
+Desistir, aplicar una accion o cambiar el estado de la franja. Aplicar un candidato
+del menu usa la misma validacion y commit que el chip equivalente (`ChipCommit`,
+`commitTextAtCursor`/`adjustCommitText`, mismo tratamiento de composicion
+verificada o perdida) y rechaza menus obsoletos, seleccion o mitad de palabra;
+añadir reutiliza el flujo de `ADD_WORD` (`UserLexiconStore`,
+`LearningPromotionStore.removeWord`, `userAdd` e `invalidateRequestCache`). Toda
+transicion (letra, borrado, frontera, seleccion, chip, campo, pack o ajustes) limpia
+la palabra desconocida y el menu. Subrayado best-effort en el texto del host
+(`EditorSession.compositionStyler`/`composingText`/`syncUnderlinedComposition`,
+`TecladoBloodService.styleComposingText`): `Editor.setComposingText(CharSequence)`
+envia `SpannableStringBuilder` con `UnderlineSpan` estandar (sin color ni otros
+spans) solo mientras la composicion actual coincide con `word.unknownWord` permitida
+(mismo gating; nunca en password/restringidos/`noSuggestions`/
+`noPersonalizedLearning`/sugerencias desactivadas), `String` plano en el resto y
+fallback a texto plano si crear el span lanza `RuntimeException`; la presentacion
+se concilia tras cada resultado del motor (solo se reenvia cuando cambia respecto a
+lo ya presentado al host: subrayado si la palabra desconocida coincide, plano si
+desaparece la marca con composicion viva), al desaparecer la marca con
+composicion viva se restaura plano sin enviar `setComposingText("")`, y un
+`setComposingText` que devuelve `false` no marca la presentacion y se reintenta en
+el siguiente resultado. Limitacion Android: el subrayado ondulado garantizado solo
+se dibuja en la franja del teclado; el host puede ignorar el span o pintar su propio
+subrayado recto; las palabras ya confirmadas no se subrayan y no hay popup sobre el
+texto de otra app. Las trazas
+`bloodboard-traces-v1` no cambian: aplicar una fila del menu emite `CHIP` o
+`ADD_WORD` con `slot` omitido y el hueco de palabra desconocida cuenta como `null`
+en el estado.
+
 Correccion contextual de palabras cortas: `suggest_ex_ctx` devuelve chips `C` para
 palabras desconocidas de 2-3 escalares a 1 edicion de una palabra del lexico
 cuando hay `prev1` (bigrama) o `prev2`+`prev1` (trigramas), rankeadas por peso de
@@ -298,7 +341,7 @@ area segura con `DialogLayout.dialogHeight` (min(90% de pantalla, alto seguro -
 margen) y ancho 92%), el ScrollView usa peso 1 y los botones quedan en un pie fijo
 siempre visible (probado en 1280x800). Cubierto por `ColorWheelMathTest` (18),
 `BorderColorUiTest` (13), `DialogLayoutTest` (6) y ampliaciones en
-`KeyboardSettingsTest` (20) y `BloodThemeTest` (20).
+`KeyboardSettingsTest` (20) y `BloodThemeTest` (21).
 
 Diagnostico tecnico y trazas de escritura (`DiagnosticLog.kt`, `TypingTrace.kt`,
 `TracePrivacy.kt`, `EditorSession`, `BloodSettingsActivity`, `TecladoBloodService`).
@@ -349,20 +392,24 @@ Exportar trazas (confirmacion; si no hay eventos avisa y no crea fichero; SAF 41
 emite `ACTION_DIAGNOSTIC_CLEARED`, sin tocar diccionarios, aprendizaje ni ajustes).
 
 Identidad: `primigenum.blood.keyboard`, servicio
-`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.26-blood`,
-`versionCode 27`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
+`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.27-blood`,
+`versionCode 28`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
 
 ## Estructura
 
-- `app/src/main/java/primigenum/blood/keyboard/`: `TecladoBloodService` (IME),
+- `app/src/main/java/primigenum/blood/keyboard/`: `TecladoBloodService` (IME y
+  `styleComposingText` best-effort),
   `BloodKeyboardView` (dibujo y gestos), `KeyboardModel` (layouts, acciones,
   popups), `BloodTheme`/`KeyboardSettings`, `BloodSettingsActivity`,
   `PackCatalog`/`PackImporter`/`PackStore`, `BloodEngine`/JNI, `SuggestionPolicy`
   (incluye `SuggestionKind.ADD_WORD`, `allowAddWord`, `placeInSlots`,
-  `MIN_CORRECTION_SCALARS` y `MIN_AUTOCORRECT_LENGTH`), `EditorSession`
+  `buildWordMenu`, `MIN_CORRECTION_SCALARS` y `MIN_AUTOCORRECT_LENGTH`),
+  `WordMenuUiState` (`WordMenuInteraction`, `WordUnderline`, `WordTextFit`),
+  `EditorSession`
   (edicion/cursor/seleccion puros sobre `Editor`/`SuggestionEngine`, con
-  `FieldStartTracker`, readopcion de palabra, `traceSink`/`EditorTraceEvent` y
-  `TraceStateBuilder`),
+  `FieldStartTracker`, readopcion de palabra, `tapWordMenuItem`,
+  `compositionStyler`/`syncUnderlinedComposition`, `traceSink`/`EditorTraceEvent`
+  y `TraceStateBuilder`),
   `LearningPolicy`, `UserLexiconStore`, `LearningStore`, `LearningBlocklistStore`,
   `LearningPromotionStore`, `UserDataManager`, `UserDataTransfer`, `CursorGesture`, `MultiTouch`,
   `BorderColorUi`, `BorderPreviewView`, `ColorWheelMath`, `ColorWheelView`,
@@ -371,9 +418,11 @@ Identidad: `primigenum.blood.keyboard`, servicio
   (deteccion de campos privados).
 - `app/src/main/res/`: recursos, fuentes OFL y `xml/method.xml`.
 - `app/src/main/jniLibs/`: binarios prebuilt para `arm64-v8a`:
-  `libteclado_blood.so` (motor Blood K22a con correccion contextual de palabras
-  cortas y split de 1 errata, 502048 B, sha256
-  `0bba37bbcf699070c4d1e4701133c32e7347ecb9f4dbfc12bef0b7c4793c2830`) y
+  `libteclado_blood.so` (motor Blood K25b+K25d: `next_words` con ranking
+  suavizado/interpolado trigrama+bigrama+unigram y fallback unigrama determinista,
+  calibracion de personalizacion, correccion contextual de palabras cortas y
+  split de 1 errata; 526944 B, sha256
+  `bd99dacc8c3832d449eec0c5afcac3fb494ad609d608f1ed076236fc9f6580df`) y
   `libblood_jni.so` (14 funciones JNI, 13568 B, sha256
   `5c1633721edecb384d7914e82bbfe37c6bd1b667e58288d5d808bddba165fb75`); el stub
   `x86_64` de debug vive en `app/src/debug/jniLibs/` (`libteclado_blood.so` 5160 B,
@@ -383,14 +432,15 @@ Identidad: `primigenum.blood.keyboard`, servicio
 - `app/src/main/assets/`: `catalog.json` (packs ES 0.2.3, EN 0.1.0, RU 0.1.0) y
   `licenses/`.
 - `app/src/debug/`: `DebugActivity` y stub x86_64 del motor (solo debug).
-- `app/src/test/`: tests JVM (JUnit 4); 33 suites, 598 tests por variante
-  (`EditorSessionTest` (54), `SentenceTypingTest`, `UserDataManagerTest` (23),
+- `app/src/test/`: tests JVM (JUnit 4); 34 suites, 654 tests por variante
+  (`EditorSessionTest` (73), `SentenceTypingTest` (8), `UserDataManagerTest` (23),
   `UserDataTransferTest` (21), `LearningBlocklistStoreTest`,
   `LearningPromotionStoreTest` (21), `LearningStoreTest` (37),
   `LearningPolicyTest` (10), `LearningUndoTest` (4), `DiagnosticLogTest` (13),
-  `TypingTraceTest` (15), `TracePrivacyTest` (6), `BloodEngineTest` (51),
+  `TypingTraceTest` (16), `TracePrivacyTest` (6), `BloodEngineTest` (55),
   `ColorWheelMathTest` (18), `BorderColorUiTest` (13), `DialogLayoutTest` (6)
-  incluidas; ampliados `KeyboardSettingsTest` (20) y `BloodThemeTest` (20)).
+  incluidas; ampliados `KeyboardSettingsTest` (20), `BloodThemeTest` (21) y
+  `WordMenuUiStateTest` (16)).
 - `jni/`: `blood_jni.c`, `teclado_blood.h` (header con
   `teclado_blood_suggest_ex_ctx` y las 6 funciones K14 `is_known`, `user_add`,
   `user_clear`, `learn`, `learn_clear`, `set_personalization`; 3444 B, sha256
@@ -414,7 +464,7 @@ Desde la raiz del repo (el wrapper de Gradle 8.9 esta incluido):
 ```
 
 El rebuild limpio en una copia sin `build/`, `app/build/` ni `.gradle/` debe dar
-APKs y `mapping.txt` byte-identicos (0.1.26-blood verificado).
+APKs y `mapping.txt` byte-identicos (0.1.27-blood verificado).
 
 - La primera build necesita red para bajar AGP 8.7.3, Kotlin 2.4.0 y JUnit; despues
   `--offline` funciona.
@@ -425,31 +475,31 @@ APKs y `mapping.txt` byte-identicos (0.1.26-blood verificado).
 - SDK Android: `ANDROID_HOME`/`ANDROID_SDK_ROOT` o `local.properties` (ignorado por
   git). El CI usa JDK 17, `platforms;android-35` y `build-tools;35.0.0`.
 - Emulador/debug: instala
-  `app/build/outputs/apk/debug/bloodboard-0.1.26-blood-debug.apk`, activa
+  `app/build/outputs/apk/debug/bloodboard-0.1.27-blood-debug.apk`, activa
   `primigenum.blood.keyboard/.TecladoBloodService` con `ime enable`/`ime set` y abre
   `DebugActivity` (`am start -n primigenum.blood.keyboard/.DebugActivity`). El
   stub x86_64 no ejecuta prediccion real.
 - `libblood_jni.so` arm64: sigue la receta comentada en `jni/Android.mk` (NDK r28c;
   `NDK_LIBS_OUT` en un directorio temporal y copiar solo `libblood_jni.so` a
   `app/src/main/jniLibs/arm64-v8a/`, conservando el prebuilt `libteclado_blood.so`).
-- Verificacion de APK (`bloodboard-0.1.26-blood.apk`, 1206673 B, sha256
-  `4dc37c55d82260696fadfd125e48a99be0f6251cfae93b0bc184e1fb28b56315`): `aapt2
+- Verificacion de APK (`bloodboard-0.1.27-blood.apk`, 1264881 B, sha256
+  `4436f1b51d605513da019cd83af1a974c841e76afd1f25421685d23439a0d1d1`): `aapt2
   dump permissions` (solo `package: primigenum.blood.keyboard`), `aapt2 dump
-  badging` (`versionCode='27' versionName='0.1.26-blood'`, minSdk 28,
+  badging` (`versionCode='28' versionName='0.1.27-blood'`, minSdk 28,
   `targetSdk 35`, `ime`, `arm64-v8a`), `apksigner verify --min-sdk-version 26
   --verbose --print-certs` (v2/v3, certificado release `10dd1213…256f`, huella
   completa `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
   `zipalign -c -P 16 4` (release y debug OK), `unzip -l` (42 ficheros, 1 dex
-  `classes.dex` 285820 B sha256 `4565b343…`, sin packs ni `DebugActivity`; debug
-  `bloodboard-0.1.26-blood-debug.apk` 4424680 B sha256
-  `c5b82daa95c6e95052fe28ae7fd8ccce3918530c19cb68672b4d96bea21ecfe3` con 45
-  ficheros, 3 dex `2626000`/`8852`/`694532` B y stub x86_64) y libs/catalog con
-  hashes exactos (`libteclado_blood.so` `0bba37bb…` 502048 B, `libblood_jni.so`
+  `classes.dex` 323292 B sha256 `94f22729…`, sin packs ni `DebugActivity`; debug
+  `bloodboard-0.1.27-blood-debug.apk` 4572680 B sha256
+  `3f59e68df925fc56d727afdf3d3fa316cc9babda733fe06af164e459c20de33c` con 45
+  ficheros, 3 dex `2626000`/`8952`/`808932` B y stub x86_64) y libs/catalog con
+  hashes exactos (`libteclado_blood.so` `bd99dacc…` 526944 B, `libblood_jni.so`
   `5c163372…` 13568 B, stub `19f7f14a…`/`0ff4d5a1…`, `catalog.json` `240d2af2…`
-  1848 B); `mapping.txt` 1903123 B sha256
-  `15246b939e640f2d2991757adcbe8fd76d9b13d9cdf3f0e033bc7b39319874d4`. Rebuild
+  1848 B); `mapping.txt` 2273720 B sha256
+  `d82caa1a7daa6d366b7f2adb8c15866ae2fd4b4a35988827048227480c10e7ea`. Rebuild
   limpio byte-identico (APKs release/debug y mapping) verificado en
-  `tb-k26/apk/rebuild-clean/ws` (K26e); evidencia en `tb-k26/apk/`.
+  `tb-k25/f/rebuild-clean/ws` (K25f); evidencia en `tb-k25/f/`.
 - El repo core se valida con Bun: `bun scripts/validate_packs.ts` (manifiestos,
   hashes de payloads y zips publicados).
 

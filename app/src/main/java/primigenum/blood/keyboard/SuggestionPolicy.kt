@@ -78,6 +78,28 @@ data class SuggestionChip(
     val auto: Boolean = false,
 )
 
+/** Row kind of the unknown-word menu; candidate kinds mirror the engine groups. */
+enum class WordMenuItemKind { CORRECTION, SPLIT, PREFIX, ADD_WORD, DISMISS }
+
+/**
+ * One row of the pure unknown-word menu. [text] is the candidate (or the typed word
+ * for ADD_WORD; empty for DISMISS) and [label] is the visible Spanish text centralized
+ * in [SuggestionPolicy] so the view (K27c) only draws rows.
+ */
+data class WordMenuItem(
+    val kind: WordMenuItemKind,
+    val text: String,
+    val label: String,
+    val score: Long = 0L,
+    val auto: Boolean = false,
+)
+
+/** Unknown-word mark and full menu kept while the current word is unknown and actionable. */
+data class UnknownWordState(
+    val word: String,
+    val menu: List<WordMenuItem>,
+)
+
 /** One parsed line of the extended `suggest_ex` wire (kind, text, score, auto). */
 data class SuggestExItem(
     val kind: SuggestionKind,
@@ -183,6 +205,10 @@ data class EngineResult(
     val prefixes: List<SuggestExItem> = emptyList(),
     val nextWords: List<String> = emptyList(),
     val known: Boolean = false,
+    // False when the result does not come from a complete engine run (handle not ready,
+    // None request, backend exception or isKnown failure). Default true keeps test
+    // fixtures that model a valid run; unknown-word marking requires complete results.
+    val complete: Boolean = true,
 )
 
 object SuggestionPolicy {
@@ -310,6 +336,51 @@ object SuggestionPolicy {
             }
         }
         return slots.toList()
+    }
+
+    /** Visible label of the dismiss row in the unknown-word menu (shared with K27c). */
+    const val WORD_MENU_DISMISS_LABEL = "Desistir"
+
+    /** Visible label of the add-to-dictionary row in the unknown-word menu. */
+    fun wordMenuAddLabel(word: String): String = "A\u00f1adir \u00ab$word\u00bb al diccionario"
+
+    /**
+     * Pure menu for the unknown-word panel: all engine candidates in C, S, P order
+     * deduplicated by visible text (first kind wins, like buildWordChips), then the
+     * add-to-dictionary row (same gating as ADD_WORD, without needing a free strip slot)
+     * and the dismiss row. Empty when the unknown-word state does not apply, so callers
+     * treat empty as "not unknown".
+     */
+    fun buildWordMenu(
+        request: SuggestionRequest,
+        result: EngineResult,
+        flags: EditorFlags = EditorFlags(),
+        suggestionsEnabled: Boolean = true,
+        allowAddWord: Boolean = true,
+    ): List<WordMenuItem> {
+        if (request !is SuggestionRequest.ForWord) return emptyList()
+        if (!suggestionsEnabled || flags.noSuggestions || flags.noPersonalizedLearning) return emptyList()
+        if (!allowAddWord || !request.wantCorrections) return emptyList()
+        if (!result.complete || result.known) return emptyList()
+        val scalars = request.word.codePointCount(0, request.word.length)
+        if (scalars < MIN_ADD_WORD_SCALARS || scalars > TextContextParser.MAX_WORD_CHARS) return emptyList()
+        if (!UserLexiconStore.isValidWord(request.word)) return emptyList()
+        val menu = ArrayList<WordMenuItem>()
+        val seen = HashSet<String>()
+        fun addCandidate(item: SuggestExItem, kind: WordMenuItemKind) {
+            if (item.text.isEmpty() || !seen.add(item.text)) return
+            menu.add(WordMenuItem(kind, item.text, item.text, item.score, item.auto))
+        }
+        for (item in result.corrections) addCandidate(item, WordMenuItemKind.CORRECTION)
+        for (item in result.splits) addCandidate(item, WordMenuItemKind.SPLIT)
+        for (item in result.prefixes) {
+            // The typed word is already the title and the ADD_WORD row, never a prefix row.
+            if (item.text == request.word) continue
+            addCandidate(item, WordMenuItemKind.PREFIX)
+        }
+        menu.add(WordMenuItem(WordMenuItemKind.ADD_WORD, request.word, wordMenuAddLabel(request.word)))
+        menu.add(WordMenuItem(WordMenuItemKind.DISMISS, "", WORD_MENU_DISMISS_LABEL))
+        return menu
     }
 
     private fun buildWordChips(
@@ -654,12 +725,18 @@ class WordSession {
         private set
     var autocorrectEnabled: Boolean = false
     var suggestionsEnabled: Boolean = true
+        set(value) {
+            field = value
+            if (!value) unknownWord = null
+        }
 
     var composition: String = ""
         private set
     var autocorrectSuppressed: Boolean = false
         private set
     var chips: List<SuggestionChip> = emptyList()
+        private set
+    var unknownWord: UnknownWordState? = null
         private set
     var currentRequest: SuggestionRequest = SuggestionRequest.None
         private set
@@ -692,6 +769,7 @@ class WordSession {
         // A new word starts with an empty composition; edits to older text no longer apply.
         if (composition.isEmpty()) autocorrectSuppressed = false
         composition += addition
+        unknownWord = null
         cachedWord = null
         cachedCorrection = null
         cachedAuto = false
@@ -705,6 +783,7 @@ class WordSession {
         val hadComposition = composition.isNotEmpty()
         if (hadComposition) composition = composition.dropLast(1)
         autocorrectSuppressed = true
+        unknownWord = null
         cachedWord = null
         cachedCorrection = null
         cachedAuto = false
@@ -738,6 +817,7 @@ class WordSession {
         // A new request drops visible chips from the previous one at once, so a tap on an
         // old chip can never pair with the new request; the service clears the view too.
         chips = emptyList()
+        unknownWord = null
         currentRequest = request
         currentToken = ++nextToken
         return currentToken to request
@@ -751,9 +831,20 @@ class WordSession {
     ): List<SuggestionChip> {
         if (!suggestionsEnabled) {
             chips = emptyList()
+            unknownWord = null
             return chips
         }
         if (token != currentToken) return chips
+        val menu = if (request is SuggestionRequest.ForWord && request.word == composition) {
+            SuggestionPolicy.buildWordMenu(request, result, flags, suggestionsEnabled, allowAddWord)
+        } else {
+            emptyList()
+        }
+        unknownWord = if (request is SuggestionRequest.ForWord && menu.isNotEmpty()) {
+            UnknownWordState(request.word, menu)
+        } else {
+            null
+        }
         if (request is SuggestionRequest.ForWord && request.wantCorrections &&
             request.word == composition
         ) {
@@ -798,6 +889,7 @@ class WordSession {
 
     fun cancelPending(): List<SuggestionChip> {
         chips = emptyList()
+        unknownWord = null
         currentRequest = SuggestionRequest.None
         currentToken = ++nextToken
         return chips
@@ -806,6 +898,7 @@ class WordSession {
     /** Drops chips and any cached autocorrection while keeping the active composition. */
     fun discardSuggestions() {
         chips = emptyList()
+        unknownWord = null
         currentRequest = SuggestionRequest.None
         currentToken = ++nextToken
         cachedWord = null
@@ -817,6 +910,12 @@ class WordSession {
 
     fun clearChips() {
         chips = emptyList()
+        unknownWord = null
+    }
+
+    /** Drops only the unknown-word mark and menu without touching the active word. */
+    fun clearUnknownWord() {
+        unknownWord = null
     }
 
     private fun clearWordState() {
@@ -828,6 +927,7 @@ class WordSession {
         cachedPrev = ""
         cachedPrev2 = ""
         chips = emptyList()
+        unknownWord = null
         currentRequest = SuggestionRequest.None
         currentToken = ++nextToken
     }

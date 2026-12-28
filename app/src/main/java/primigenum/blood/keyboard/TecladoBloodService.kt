@@ -9,6 +9,9 @@ import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.UnderlineSpan
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
@@ -88,7 +91,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             return EditorExtract(start, end)
         }
 
-        override fun setComposingText(text: String): Boolean {
+        override fun setComposingText(text: CharSequence): Boolean {
             val connection = currentInputConnection ?: return false
             return try {
                 connection.setComposingText(text, 1)
@@ -182,6 +185,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         suggestionsSetting = { settings.suggestions },
         allowAddWord = { activePack != null && suggestionEngine?.ready == true },
         onChipsChanged = { renderSuggestions() },
+        compositionStyler = ::styleComposingText,
     )
     private val fieldStart = FieldStartTracker()
     private val preferencesListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -215,6 +219,27 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         val installed = catalog?.let { PackStore.findInstalled(filesDir, it, settings.activePack) }
         startEngine(installed)
         initTraceRecorder()
+    }
+
+    /**
+     * Host underline is best effort: only the unknown-word composition gets a standard
+     * UnderlineSpan (no color or other spans) and hosts may ignore it. Any span failure
+     * falls back to plain text so composing never breaks.
+     */
+    private fun styleComposingText(text: String, underline: Boolean): CharSequence {
+        if (!underline || text.isEmpty()) return text
+        return try {
+            val styled = SpannableStringBuilder(text)
+            styled.setSpan(
+                UnderlineSpan(),
+                0,
+                text.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            styled
+        } catch (_: RuntimeException) {
+            text
+        }
     }
 
     private fun loadCatalog(): Catalog? = try {
@@ -601,8 +626,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             insets
         }
         view.requestApplyInsets()
-        shownChips = SuggestionPolicy.placeInSlots(session.chips)
-        view.setSuggestions(shownChips)
+        renderSuggestions()
         return view
     }
 
@@ -742,9 +766,9 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             session.autocorrectEnabled = loaded.autocorrect
             session.suggestionsEnabled = false
             session.cancelPending()
-            showSuggestions(emptyList())
+            renderSuggestions()
         } else if (!previous.suggestions) {
-            showSuggestions(emptyList())
+            renderSuggestions()
         }
         if (loaded.activePack != previous.activePack) {
             refreshPackIfChanged()
@@ -931,15 +955,63 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         refreshAutoCapitalize()
     }
 
+    override fun onWordMenuItemSelected(index: Int) {
+        val item = session.wordMenu.getOrNull(index) ?: return
+        if (!session.isCurrentMenuItem(item)) return
+        // The view closes the menu locally on dismiss; nothing to apply here.
+        if (item.kind == WordMenuItemKind.DISMISS) return
+        if (item.kind == WordMenuItemKind.ADD_WORD) {
+            if (session.hasSelection()) return
+            pendingUndo = null
+            handleAddWordMenuItem(item)
+            return
+        }
+        val connection = currentInputConnection ?: return
+        pendingUndo = null
+        val hasSelected = session.hasSelection()
+        val previousWords = if (hasSelected) null else learningPrevWords(connection)
+        var appliedUpdates: List<LearningPolicy.LearningUpdate> = emptyList()
+        val outcome = session.tapWordMenuItem(item) { applied ->
+            previousWords?.let {
+                val updates = LearningPolicy.tapUpdates(applied.text, it.first, it.second)
+                appliedUpdates = updates
+                applyLearning(updates)
+            }
+        }
+        pendingUndo = when {
+            appliedUpdates.isEmpty() -> null
+            outcome is ChipApplyOutcome.Replaced -> LearningUndo.Pending(appliedUpdates, outcome.text)
+            outcome is ChipApplyOutcome.Inserted -> LearningUndo.Pending(appliedUpdates, outcome.text)
+            else -> null
+        }
+        refreshAutoCapitalize()
+    }
+
+    private fun canAddWord(): Boolean {
+        if (activePack?.id == null) return false
+        val bloodEngine = engine ?: return false
+        if (!settings.suggestions) return false
+        if (session.flags.noSuggestions || session.flags.noPersonalizedLearning) return false
+        return bloodEngine.status == BloodEngine.Status.READY
+    }
+
     private fun handleAddWordChip(chip: SuggestionChip) {
+        if (!canAddWord()) return
+        session.traceAddWord(chip)
+        addWordToDictionary(chip.text)
+    }
+
+    private fun handleAddWordMenuItem(item: WordMenuItem) {
+        if (!canAddWord()) return
+        session.traceAddWordMenu(item)
+        addWordToDictionary(item.text)
+    }
+
+    private fun addWordToDictionary(word: String) {
         val packId = activePack?.id ?: return
         val bloodEngine = engine ?: return
-        if (!settings.suggestions) return
-        if (session.flags.noSuggestions || session.flags.noPersonalizedLearning) return
-        if (bloodEngine.status != BloodEngine.Status.READY) return
-        session.traceAddWord(chip)
         val current = UserLexiconStore.load(filesDir, packId)
-        val updated = UserLexiconStore.withWord(current, chip.text)
+        val updated = UserLexiconStore.withWord(current, word)
         if (updated.size == current.size || !UserLexiconStore.save(filesDir, packId, updated)) {
             val reason = if (updated.size == current.size) 1 else 2
             recordDiag(DiagEvent.ADD_WORD_FAILED, value = reason)
@@ -951,7 +1023,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         if (!LearningPromotionStore.removeWord(
                 filesDir,
                 packId,
-                chip.text,
+                word,
                 LearningStore.currentEpochDay(),
             )
         ) {
@@ -959,7 +1031,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         }
         session.cancelPending()
         renderSuggestions()
-        bloodEngine.userAdd(chip.text) {
+        bloodEngine.userAdd(word) {
             if (destroyed || engine !== bloodEngine) return@userAdd
             if (activePack?.id != packId) return@userAdd
             session.invalidateRequestCache()
@@ -1120,14 +1192,17 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         }
     }
 
-    private fun showSuggestions(chips: List<SuggestionChip?>) {
-        val slots = List(SuggestionStrip.SLOT_COUNT) { chips.getOrNull(it) }
-        shownChips = slots
-        keyboardView?.setSuggestions(slots)
+    private fun showStrip(slots: List<SuggestionSlot>, unknownWord: UnknownWordState?) {
+        val normalized = List(SuggestionStrip.SLOT_COUNT) { index ->
+            slots.getOrNull(index) ?: SuggestionSlot.Empty
+        }
+        shownChips = normalized.map { slot -> (slot as? SuggestionSlot.Chip)?.chip }
+        keyboardView?.setSuggestionStrip(normalized, unknownWord)
     }
 
     private fun renderSuggestions() {
-        showSuggestions(SuggestionPolicy.placeInSlots(session.chips))
+        val unknown = session.unknownWord
+        showStrip(stripSlots(session.chips, unknown), unknown)
     }
 
     private fun requestSuggestions() {
