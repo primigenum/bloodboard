@@ -5,10 +5,15 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 
 class UserDataTransferTest {
+
+    @get:Rule
+    val temp = TemporaryFolder()
 
     private val now = 20_000L
 
@@ -48,6 +53,60 @@ class UserDataTransferTest {
             "que\tha\tfuncionado\t5\t$now\n"
         assertEquals(expected, UserDataTransfer.exportLearning(entries))
         assertEquals(LearningStore.format(entries), UserDataTransfer.exportLearning(entries))
+    }
+
+    @Test
+    fun importedLexiconWordsBecomeManualAndExportOmitsPromotions() {
+        val filesDir = temp.newFolder("import-reconcile")
+        val existing = listOf("Mundo", "Manual")
+        assertTrue(UserLexiconStore.save(filesDir, "es", existing))
+        assertTrue(
+            LearningPromotionStore.save(
+                filesDir,
+                "es",
+                listOf(
+                    PromotionEntry("Hola", 1, now, PromotionState.CANDIDATE),
+                    PromotionEntry("Mundo", 5, now, PromotionState.AUTO),
+                    PromotionEntry("Vieja", 4, now, PromotionState.AUTO),
+                    PromotionEntry("Rechazada", 0, now, PromotionState.REJECTED),
+                    PromotionEntry("Pendiente", 2, now, PromotionState.CANDIDATE),
+                ),
+                now,
+            ),
+        )
+        val text = "${UserLexiconStore.HEADER}\nHola\nLista\nHOLA\nnueva frase\n"
+        val result = UserDataTransfer.importLexicon(existing, text)
+        assertNull(result.error)
+        assertEquals(listOf("Mundo", "Manual", "Hola", "Lista"), result.words)
+        assertEquals(2, result.added)
+        assertEquals(1, result.existing)
+        assertEquals(1, result.invalid)
+        assertEquals(4, result.resultWords)
+
+        assertTrue(UserLexiconStore.save(filesDir, "es", result.words))
+        assertTrue(
+            LearningPromotionStore.reconcileWithLexicon(
+                filesDir,
+                "es",
+                result.words,
+                now,
+            ),
+        )
+        assertEquals(
+            listOf(
+                PromotionEntry("Mundo", 5, now, PromotionState.AUTO),
+                PromotionEntry("Pendiente", 2, now, PromotionState.CANDIDATE),
+                PromotionEntry("Rechazada", 0, now, PromotionState.REJECTED),
+            ),
+            LearningPromotionStore.load(filesDir, "es", now),
+        )
+
+        val exported = UserDataTransfer.exportLexicon(result.words)
+        assertEquals("${UserLexiconStore.HEADER}\nMundo\nManual\nHola\nLista\n", exported)
+        assertEquals(UserLexiconStore.format(result.words), exported)
+        assertFalse(exported.contains(LearningPromotionStore.HEADER))
+        assertFalse(exported.contains("\t"))
+        assertEquals(exported, UserLexiconStore.fileFor(filesDir, "es")!!.readText())
     }
 
     @Test
@@ -301,6 +360,18 @@ class UserDataTransferTest {
         assertEquals(listOf(entry("", "hola", "mundo", 1, now)), result.rows)
         assertEquals(0, result.added)
         assertEquals(0, result.updated)
+        assertEquals(1, result.resultRows)
+    }
+
+    @Test
+    fun learningImportDecaysOlderCurrentRowsToNewerDayBeforeSumming() {
+        val current = listOf(entry("", "hola", "mundo", 8, now - 30))
+        val text = "${LearningStore.HEADER}\n\thola\tmundo\t2\t$now\n"
+        val result = UserDataTransfer.importLearning(current, text, now)
+        assertNull(result.error)
+        assertEquals(listOf(entry("", "hola", "mundo", 6, now)), result.rows)
+        assertEquals(0, result.added)
+        assertEquals(1, result.updated)
         assertEquals(1, result.resultRows)
     }
 

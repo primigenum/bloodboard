@@ -99,8 +99,13 @@ class SuggestionPolicyTest {
             val flags = EditorFlags.from(0, classText or variation)
             assertTrue("variation 0x${variation.toString(16)}", flags.noSuggestions)
         }
-        // The restriction belongs to the text class; other classes keep their flags.
-        assertFalse(EditorFlags.from(0, 0x00000002 or 0x00000080).noSuggestions)
+        // number_password is restricted too; other number variations and classes keep
+        // their flags.
+        val classNumber = 0x00000002
+        assertTrue(EditorFlags.from(0, classNumber or 0x00000010).noSuggestions)
+        assertFalse(EditorFlags.from(0, classNumber).noSuggestions)
+        assertFalse(EditorFlags.from(0, classNumber or 0x00000080).noSuggestions)
+        assertFalse(EditorFlags.from(0, classNumber or 0x00000090).noSuggestions)
         // noPersonalizedLearning still comes from imeOptions only.
         assertTrue(
             EditorFlags.from(EditorFlags.FLAG_NO_PERSONALIZED_LEARNING, classText)

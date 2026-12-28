@@ -76,8 +76,10 @@
     <string name="settings_save_error">No se pudo guardar el ajuste</string>
     <string name="settings_section_lexicon">MI DICCIONARIO</string>
     <string name="settings_section_learning">APRENDIZAJE LOCAL</string>
-    <string name="settings_lexicon_summary">Palabras que añades con el chip + Añadir. Se guardan solo en este dispositivo, para el idioma del pack activo; sin red ni diccionario de Android.</string>
-    <string name="settings_learning_summary">Pares de palabras y predicciones tocadas que se aprenden al escribir. Se guardan solo en este dispositivo, para el idioma del pack activo, y nunca añaden palabras al diccionario.</string>
+    <string name="settings_lexicon_summary">Palabras que añades con el chip + Añadir o que se promocionan tras 3 usos confirmados. Se guardan solo en este dispositivo, para el idioma del pack activo; sin red ni diccionario de Android.</string>
+    <string name="settings_learning_summary">Pares de palabras y predicciones tocadas que se aprenden al escribir. Se guardan solo en este dispositivo, para el idioma del pack activo; las palabras nuevas que confirmas 3 veces pueden añadirse solas al diccionario (nunca en campos de contraseña).</string>
+    <string name="settings_learning_enabled">Aprender de cómo escribes</string>
+    <string name="settings_learning_enabled_summary">Usa el diccionario y el aprendizaje locales de este móvil para mejorar las sugerencias mientras escribes. Desactivarlo no borra tus datos; nunca aprende en campos de contraseña.</string>
     <string name="settings_user_data_pack">Pack activo: %1$s (%2$s)</string>
     <string name="settings_user_data_no_pack">Sin diccionario activo. Instala un pack y actívalo para gestionar sus datos.</string>
     <string name="settings_lexicon_empty">Tu diccionario está vacío. Añade palabras con el chip + Añadir del teclado.</string>
@@ -85,9 +87,9 @@
     <string name="settings_delete_word">Borrar</string>
     <string name="settings_delete_all">Borrar todo</string>
     <string name="settings_delete_lexicon_title">Borrar diccionario</string>
-    <string name="settings_delete_lexicon_message">Se borrarán todas las palabras de MI DICCIONARIO del pack activo. El aprendizaje local no se modifica.</string>
+    <string name="settings_delete_lexicon_message">Se borrarán todas las palabras de MI DICCIONARIO del pack activo y todas las promociones. El aprendizaje local no se modifica.</string>
     <string name="settings_delete_learning_title">Borrar aprendizaje</string>
-    <string name="settings_delete_learning_message">Se borrarán todas las palabras y pares aprendidos del pack activo. El diccionario no se modifica.</string>
+    <string name="settings_delete_learning_message">Se borrarán todas las palabras y pares aprendidos del pack activo y las candidatas a promoción. El diccionario y las palabras promocionadas no se modifican.</string>
     <string name="settings_delete_confirm">Borrar</string>
     <string name="settings_delete_cancel">Cancelar</string>
     <string name="settings_learning_show">Mostrar palabras aprendidas</string>

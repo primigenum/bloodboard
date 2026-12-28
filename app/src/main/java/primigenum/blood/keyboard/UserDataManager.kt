@@ -1,11 +1,12 @@
 package primigenum.blood.keyboard
 
 // Pure-JVM operations behind the settings cards for the user dictionary and local
-// learning. Each store lives in its own file; lexicon operations never touch
-// learning or its blocklist, while learning operations may update both learning
-// files and return a snapshot reloaded from disk. No Android imports. Diagnostics
-// are optional callbacks carrying only DiagEvent codes plus integers: value is the
-// operation id (see DIAG_VALUE_*) and detail is the failing save step (1-based).
+// learning. Lexicon operations update lexicon.txt and the promotion ledger but never
+// learning.tsv or its blocklist; learning operations may update both learning files
+// and candidate rows of the promotion ledger, returning a snapshot reloaded from
+// disk. No Android imports. Diagnostics are optional callbacks carrying only
+// DiagEvent codes plus integers: value is the operation id (see DIAG_VALUE_*) and
+// detail is the failing save step (1-based).
 
 import java.io.File
 
@@ -40,6 +41,8 @@ object UserDataManager {
     }
 
     // Removes one lexicon word case-insensitively; learning files are never written.
+    // A removed word is marked rejected (r, count 0, today) in the promotion ledger so
+    // it is not auto-promoted again; absent or invalid words leave the ledger alone.
     fun deleteLexiconWord(
         filesDir: File,
         packId: String?,
@@ -52,7 +55,13 @@ object UserDataManager {
         return try {
             val current = UserLexiconStore.load(filesDir, scope)
             val updated = UserLexiconStore.withoutWord(current, word)
-            if (updated != current && !UserLexiconStore.save(filesDir, scope, updated)) {
+            val removedWord = if (updated != current) {
+                val key = LearningPromotionStore.fold(word)
+                current.firstOrNull { LearningPromotionStore.fold(it) == key } ?: word
+            } else {
+                null
+            }
+            if (removedWord != null && !UserLexiconStore.save(filesDir, scope, updated)) {
                 emitDiag(
                     onDiag,
                     DiagEvent.USER_DATA_DELETE_FAILED,
@@ -61,6 +70,21 @@ object UserDataManager {
                 )
                 return emptySnapshot()
             }
+            if (removedWord != null) {
+                val key = LearningPromotionStore.fold(removedWord)
+                val rows = LearningPromotionStore.load(filesDir, scope, nowEpochDay)
+                val next = rows.filterNot { LearningPromotionStore.fold(it.word) == key } +
+                    PromotionEntry(removedWord, 0, nowEpochDay, PromotionState.REJECTED)
+                if (!LearningPromotionStore.save(filesDir, scope, next, nowEpochDay)) {
+                    emitDiag(
+                        onDiag,
+                        DiagEvent.USER_DATA_DELETE_FAILED,
+                        DIAG_VALUE_LEXICON_DELETE,
+                        detail = 2,
+                    )
+                    return emptySnapshot()
+                }
+            }
             snapshot(filesDir, scope, nowEpochDay)
         } catch (e: Exception) {
             emitDiag(onDiag, DiagEvent.USER_DATA_DELETE_FAILED, DIAG_VALUE_LEXICON_DELETE)
@@ -68,7 +92,8 @@ object UserDataManager {
         }
     }
 
-    // Clearing the lexicon saves an empty list to lexicon.txt; learning files are untouched.
+    // Clearing the lexicon saves empty lists to lexicon.txt and the promotion ledger;
+    // learning files are untouched.
     fun clearLexicon(
         filesDir: File,
         packId: String?,
@@ -86,6 +111,15 @@ object UserDataManager {
                 )
                 return emptySnapshot()
             }
+            if (!LearningPromotionStore.save(filesDir, scope, emptyList(), nowEpochDay, emptySet())) {
+                emitDiag(
+                    onDiag,
+                    DiagEvent.USER_DATA_SAVE_FAILED,
+                    DIAG_VALUE_LEXICON_CLEAR,
+                    detail = 2,
+                )
+                return emptySnapshot()
+            }
             snapshot(filesDir, scope, nowEpochDay)
         } catch (e: Exception) {
             emitDiag(onDiag, DiagEvent.USER_DATA_DELETE_FAILED, DIAG_VALUE_LEXICON_CLEAR)
@@ -95,7 +129,8 @@ object UserDataManager {
 
     // Removes every learning row where the word appears (prev2, prev1 or next),
     // adds the word to the local blocklist so it is not learned again, and saves
-    // both learning files; lexicon.txt is never written.
+    // both learning files; lexicon.txt is never written. Only the candidate (`c`)
+    // promotion row is dropped; `a` and `r` rows stay untouched.
     fun deleteLearningWord(
         filesDir: File,
         packId: String?,
@@ -118,9 +153,20 @@ object UserDataManager {
                 emitDiag(onDiag, DiagEvent.USER_DATA_DELETE_FAILED, op, detail = 1)
                 return emptySnapshot()
             }
-            if (!LearningStore.save(filesDir, scope, updated)) {
+            if (!LearningStore.save(filesDir, scope, updated, nowEpochDay)) {
                 emitDiag(onDiag, DiagEvent.USER_DATA_DELETE_FAILED, op, detail = 2)
                 return emptySnapshot()
+            }
+            if (LearningPromotionStore.fileFor(filesDir, scope)?.isFile == true) {
+                val rows = LearningPromotionStore.load(filesDir, scope, nowEpochDay)
+                val key = LearningPromotionStore.fold(word)
+                val next = rows.filterNot {
+                    it.state == PromotionState.CANDIDATE && LearningPromotionStore.fold(it.word) == key
+                }
+                if (next != rows && !LearningPromotionStore.save(filesDir, scope, next, nowEpochDay)) {
+                    emitDiag(onDiag, DiagEvent.USER_DATA_DELETE_FAILED, op, detail = 3)
+                    return emptySnapshot()
+                }
             }
             snapshot(filesDir, scope, nowEpochDay)
         } catch (e: Exception) {
@@ -129,8 +175,9 @@ object UserDataManager {
         }
     }
 
-    // Clearing learning saves an empty list to learning.tsv and to the blocklist;
-    // lexicon.txt is untouched.
+    // Clearing learning saves empty lists to learning.tsv and the blocklist and drops
+    // candidate (`c`) promotion rows; lexicon.txt, `a` rows (still evictable) and `r`
+    // rows (still rejected) are untouched.
     fun clearLearning(
         filesDir: File,
         packId: String?,
@@ -156,6 +203,19 @@ object UserDataManager {
                     detail = 2,
                 )
                 return emptySnapshot()
+            }
+            if (LearningPromotionStore.fileFor(filesDir, scope)?.isFile == true) {
+                val rows = LearningPromotionStore.load(filesDir, scope, nowEpochDay)
+                val next = rows.filter { it.state != PromotionState.CANDIDATE }
+                if (next != rows && !LearningPromotionStore.save(filesDir, scope, next, nowEpochDay)) {
+                    emitDiag(
+                        onDiag,
+                        DiagEvent.USER_DATA_SAVE_FAILED,
+                        DIAG_VALUE_LEARNING_CLEAR,
+                        detail = 3,
+                    )
+                    return emptySnapshot()
+                }
             }
             snapshot(filesDir, scope, nowEpochDay)
         } catch (e: Exception) {

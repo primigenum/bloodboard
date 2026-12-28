@@ -191,6 +191,10 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     private var learningBlocked: Set<String> = emptySet()
     private var learningPackId: String? = null
     private var learningDirty = false
+    private var learningEnabled = true
+    private var fieldInputType = 0
+    private var fieldImeOptions = 0
+    private var pendingUndo: LearningUndo.Pending? = null
     private val learningSaveRunnable = Runnable { flushLearning() }
     private var userDataReceiver: BroadcastReceiver? = null
 
@@ -202,6 +206,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         recordDiag(DiagEvent.APP_START, value = appVersionCode())
         preferences = KeyboardPreferences.open(this)
         settings = preferences?.load() ?: KeyboardSettings()
+        learningEnabled = preferences?.learningEnabled ?: true
         session.autocorrectEnabled = settings.autocorrect
         session.suggestionsEnabled = settings.suggestions
         preferences?.sharedPreferences?.registerOnSharedPreferenceChangeListener(preferencesListener)
@@ -249,10 +254,10 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         bloodEngine.start({ installed?.dir?.absolutePath }) { ready ->
             if (destroyed || engine !== bloodEngine) return@start
             if (!ready || packId == null || activePack?.id != packId) return@start
-            if (session.flags.noPersonalizedLearning) return@start
+            if (!personalizationAllowed()) return@start
             val words = UserLexiconStore.load(filesDir, packId)
-            val entries = reloadLearning(packId)
-            bloodEngine.replayPersonal(words, entries) {
+            reloadLearning(packId)
+            bloodEngine.replayPersonal(words, replayEntries()) {
                 if (destroyed || engine !== bloodEngine) return@replayPersonal
                 if (activePack?.id != packId) return@replayPersonal
                 requestSuggestions()
@@ -276,6 +281,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         learningBlocked = emptySet()
         learningPackId = null
         learningDirty = false
+        pendingUndo = null
         val previous = engine
         engine = null
         suggestionEngine = null
@@ -481,11 +487,10 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         }
         val bloodEngine = engine ?: return
         if (packId == null || bloodEngine.status != BloodEngine.Status.READY) return
-        if (session.flags.noPersonalizedLearning) return
+        if (!personalizationAllowed()) return
         session.invalidateRequestCache()
         val words = UserLexiconStore.load(filesDir, packId)
-        val entries = learningEntries
-        bloodEngine.replayPersonal(words, entries) {
+        bloodEngine.replayPersonal(words, replayEntries()) {
             if (destroyed || engine !== bloodEngine) return@replayPersonal
             if (activePack?.id != packId) return@replayPersonal
             requestSuggestions()
@@ -539,14 +544,45 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         flushLearning()
         mainHandler.removeCallbacks(learningSaveRunnable)
         val words = UserLexiconStore.load(filesDir, packId)
-        val entries = reloadLearning(packId)
+        reloadLearning(packId)
         session.invalidateRequestCache()
-        bloodEngine.replayPersonal(words, entries) {
+        bloodEngine.replayPersonal(words, replayEntries()) {
             if (destroyed || engine !== bloodEngine) return@replayPersonal
             if (activePack?.id != packId) return@replayPersonal
             requestSuggestions()
         }
     }
+
+    // The live learning switch: turning it off persists dirty rows without deleting
+    // anything and disables engine personalization; turning it on restores
+    // personalization for a normal field and replays the stored data.
+    private fun onLearningEnabledChanged(enabled: Boolean) {
+        pendingUndo = null
+        if (!enabled) {
+            flushLearning()
+            engine?.setPersonalization(false)
+            return
+        }
+        val allowed = personalizationAllowed()
+        engine?.setPersonalization(allowed)
+        if (allowed) applyPersonalData()
+    }
+
+    private fun personalizationAllowed(): Boolean =
+        LearningPolicy.personalizationAllowed(
+            learningEnabled,
+            session.flags,
+            fieldInputType,
+            fieldImeOptions,
+        )
+
+    // Replay uses the decayed weight as of today, never the raw stored count.
+    private fun replayEntries(): List<LearningEntry> =
+        LearningStore.entriesForReplay(
+            learningEntries,
+            LearningStore.currentEpochDay(),
+            learningBlocked,
+        )
 
     override fun onCreateInputView(): View {
         val view = BloodKeyboardView(this, this)
@@ -627,7 +663,10 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
 
     private fun beginField(info: EditorInfo?, restarting: Boolean) {
         if (!fieldStart.shouldReset(currentInputConnection, restarting)) return
-        val privateField = TracePrivacy.isPasswordField(info?.inputType ?: 0, info?.imeOptions ?: 0)
+        pendingUndo = null
+        fieldInputType = info?.inputType ?: 0
+        fieldImeOptions = info?.imeOptions ?: 0
+        val privateField = TracePrivacy.isPasswordField(fieldInputType, fieldImeOptions)
         if (privateField) {
             // Drop the trace sink and any pending flush before touching the private field;
             // no START/STOP or flush is emitted while it stays focused.
@@ -639,15 +678,17 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             refreshTraceSink()
         }
         finishHostComposition()
-        capsTraits = CapsTraits.from(info?.imeOptions ?: 0, info?.inputType ?: 0)
-        session.resetField(EditorFlags.from(info?.imeOptions ?: 0, info?.inputType ?: 0))
+        capsTraits = CapsTraits.from(fieldImeOptions, fieldInputType)
+        session.resetField(EditorFlags.from(fieldImeOptions, fieldInputType))
         session.autocorrectEnabled = settings.autocorrect
         session.suggestionsEnabled = settings.suggestions
         engine?.clearCache()
-        val noPersonalized = session.flags.noPersonalizedLearning
-        engine?.setPersonalization(!noPersonalized)
+        // Password/number_password/no-personalized fields and a switched-off learning
+        // toggle both disable engine personalization for the whole field.
+        val personalize = personalizationAllowed()
+        engine?.setPersonalization(personalize)
         val bloodEngine = engine
-        if (bloodEngine != null && bloodEngine.status == BloodEngine.Status.READY && !noPersonalized) {
+        if (bloodEngine != null && bloodEngine.status == BloodEngine.Status.READY && personalize) {
             applyPersonalData()
         }
         keyboardView?.setSettings(settings)
@@ -679,6 +720,11 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
 
     private fun refreshSettings() {
         val loaded = preferences?.load() ?: KeyboardSettings()
+        val learning = preferences?.learningEnabled ?: true
+        if (learning != learningEnabled) {
+            learningEnabled = learning
+            onLearningEnabledChanged(learning)
+        }
         if (loaded == settings) {
             session.autocorrectEnabled = settings.autocorrect
             session.suggestionsEnabled = settings.suggestions
@@ -712,7 +758,10 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         traceFieldStarted = false
         traceFieldConnection = null
         fieldStart.clear()
-        engine?.setPersonalization(true)
+        pendingUndo = null
+        fieldInputType = 0
+        fieldImeOptions = 0
+        engine?.setPersonalization(learningEnabled)
         capsTraits = CapsTraits(CapsMode.NONE)
         session.resetField(EditorFlags())
         engine?.clearCache()
@@ -722,6 +771,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
 
     override fun onCommitText(text: String) {
         val connection = currentInputConnection ?: return
+        pendingUndo = null
         if (session.flags.noSuggestions || !settings.suggestions) {
             connection.commitText(text, 1)
             if (!settings.suggestions) {
@@ -750,6 +800,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
                             previousWords.second,
                         ),
                     )
+                    confirmPromotion(outcome.word)
                 }
             }
             refreshAutoCapitalize()
@@ -770,9 +821,46 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     }
 
     override fun onDeleteBackward() {
-        if (currentInputConnection == null) return
+        val connection = currentInputConnection ?: return
+        val pending = pendingUndo
+        pendingUndo = null
+        if (pending != null) {
+            // Read the real text before the cursor before deleting so the undo only
+            // fires when the first backspace removes the just-inserted chip text.
+            val before = textBeforeCursor(connection, pending.insertedText.length)
+            val updates = LearningUndo.decide(pending, LearningUndo.Signal.BACKSPACE, before)
+            if (updates.isNotEmpty()) applyUndoPenalty(updates)
+        }
         session.deleteBackward()
         refreshAutoCapitalize()
+    }
+
+    // Reverts the +TAP_DELTA reinforcement of an undone chip and replays personalization
+    // so the engine does not keep the old weight. The replay is O(words + rows) on the
+    // engine thread and only runs on this rare undo.
+    private fun applyUndoPenalty(updates: List<LearningPolicy.LearningUpdate>) {
+        val today = LearningStore.currentEpochDay()
+        var changed = false
+        for (update in updates) {
+            val updated = LearningStore.penalize(
+                learningEntries,
+                update.prev2,
+                update.prev1,
+                update.next,
+                update.delta,
+                nowEpochDay = today,
+                blockedWords = learningBlocked,
+            )
+            if (updated != learningEntries) {
+                learningEntries = updated
+                changed = true
+            }
+        }
+        if (!changed) return
+        learningDirty = true
+        mainHandler.removeCallbacks(learningSaveRunnable)
+        mainHandler.postDelayed(learningSaveRunnable, LEARNING_SAVE_DEBOUNCE_MS)
+        applyPersonalData()
     }
 
     /**
@@ -783,12 +871,14 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     override fun onCursorMove(steps: Int) {
         if (steps == 0) return
         if (currentInputConnection == null) return
+        pendingUndo = null
         session.moveCursor(steps)
         refreshAutoCapitalize()
     }
 
     override fun onEditorAction() {
         val connection = currentInputConnection
+        pendingUndo = null
         val hadSelection = session.hasSelection()
         val previousWords = if (connection != null && !hadSelection) {
             learningPrevWords(connection)
@@ -802,6 +892,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
                 applyLearning(
                     LearningPolicy.commitUpdates(pendingWord, previousWords.first, previousWords.second),
                 )
+                confirmPromotion(pendingWord)
             }
         }
         renderSuggestions()
@@ -816,16 +907,26 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         val connection = currentInputConnection ?: return
         val chip = shownChips.getOrNull(index) ?: return
         if (!session.isCurrentChip(chip)) return
+        pendingUndo = null
         if (chip.kind == SuggestionKind.ADD_WORD) {
             if (!session.hasSelection()) handleAddWordChip(chip)
             return
         }
         val hasSelected = session.hasSelection()
         val previousWords = if (hasSelected) null else learningPrevWords(connection)
-        session.tapChip(chip) { applied ->
+        var appliedUpdates: List<LearningPolicy.LearningUpdate> = emptyList()
+        val outcome = session.tapChip(chip) { applied ->
             previousWords?.let {
-                applyLearning(LearningPolicy.tapUpdates(applied.text, it.first, it.second))
+                val updates = LearningPolicy.tapUpdates(applied.text, it.first, it.second)
+                appliedUpdates = updates
+                applyLearning(updates)
             }
+        }
+        pendingUndo = when {
+            appliedUpdates.isEmpty() -> null
+            outcome is ChipApplyOutcome.Replaced -> LearningUndo.Pending(appliedUpdates, outcome.text)
+            outcome is ChipApplyOutcome.Inserted -> LearningUndo.Pending(appliedUpdates, outcome.text)
+            else -> null
         }
         refreshAutoCapitalize()
     }
@@ -845,6 +946,17 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             requestSuggestions()
             return
         }
+        // A manual add clears any promotion row so the word stays manual and is never
+        // evicted by automatic promotion.
+        if (!LearningPromotionStore.removeWord(
+                filesDir,
+                packId,
+                chip.text,
+                LearningStore.currentEpochDay(),
+            )
+        ) {
+            recordDiag(DiagEvent.ADD_WORD_FAILED, value = 3)
+        }
         session.cancelPending()
         renderSuggestions()
         bloodEngine.userAdd(chip.text) {
@@ -855,8 +967,41 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         }
     }
 
+    // One confirmation per committed word (boundary/Enter only; never chips, undo or
+    // selection). The caller already gated on canLearn, READY engine, active pack and a
+    // non-private field. A lexicon change reloads personalization in place, without
+    // restarting the engine; promotion failures only emit a diagnostic.
+    private fun confirmPromotion(word: String) {
+        val packId = activePack?.id ?: return
+        val bloodEngine = engine ?: return
+        if (bloodEngine.status != BloodEngine.Status.READY) return
+        val result = try {
+            LearningPromotionStore.confirm(
+                filesDir = filesDir,
+                packId = packId,
+                word = word,
+                todayEpochDay = LearningStore.currentEpochDay(),
+                knownInPack = bloodEngine.isKnown(word),
+                onDiag = { event, value, detail -> recordDiag(event, value, detail) },
+            )
+        } catch (_: Throwable) {
+            recordDiag(DiagEvent.LEARNING_FLUSH_FAILED)
+            return
+        }
+        if (result.lexiconChanged) applyPersonalData()
+    }
+
     private fun learningPrevWords(connection: InputConnection): Pair<String, String>? {
-        if (!LearningPolicy.canLearn(session.suggestionsEnabled, session.flags)) return null
+        if (!LearningPolicy.canLearn(
+                learningEnabled,
+                session.suggestionsEnabled,
+                session.flags,
+                fieldInputType,
+                fieldImeOptions,
+            )
+        ) {
+            return null
+        }
         val bloodEngine = engine ?: return null
         if (bloodEngine.status != BloodEngine.Status.READY) return null
         if (activePack?.id == null) return null
@@ -924,7 +1069,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         if (!learningDirty) return
         val packId = activePack?.id ?: return
         if (packId != learningPackId) return
-        if (LearningStore.save(filesDir, packId, learningEntries)) {
+        if (LearningStore.save(filesDir, packId, learningEntries, LearningStore.currentEpochDay())) {
             learningDirty = false
         } else {
             recordDiag(DiagEvent.LEARNING_FLUSH_FAILED)

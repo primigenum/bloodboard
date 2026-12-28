@@ -1,5 +1,6 @@
 package primigenum.blood.keyboard
 
+import java.util.concurrent.Callable
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -185,7 +186,9 @@ class JniBloodBackend : BloodBackend {
 /**
  * Serialized single-thread engine owner. Requests are generation-tagged: a newer
  * request makes older queued or in-flight results stale, and results older than
- * MAX_RESULT_AGE_NANOS are dropped. The UI never waits on this thread.
+ * MAX_RESULT_AGE_NANOS are dropped. The UI never waits on this thread except for the
+ * bounded synchronous [isKnown] query, which waits at most IS_KNOWN_TIMEOUT_MS and
+ * returns false conservatively on timeout, interruption or rejection.
  */
 class BloodEngine(
     private val backend: BloodBackend = JniBloodBackend(),
@@ -213,6 +216,10 @@ class BloodEngine(
     @Volatile
     private var closed = false
 
+    // Engine loop thread, used by isKnown to run inline instead of deadlocking itself.
+    @Volatile
+    private var engineThread: Thread? = null
+
     private val executor = ThreadPoolExecutor(
         1,
         1,
@@ -220,7 +227,10 @@ class BloodEngine(
         TimeUnit.MILLISECONDS,
         LinkedBlockingQueue(),
     ) { runnable ->
-        Thread(runnable, "blood-engine").apply { isDaemon = true }
+        Thread(runnable, "blood-engine").apply {
+            isDaemon = true
+            engineThread = this
+        }
     }
 
     private enum class CacheKind { WORD, NEXT }
@@ -370,6 +380,43 @@ class BloodEngine(
 
     fun clearCache() {
         submit { clearCacheInternal() }
+    }
+
+    // Read-only pack membership query. Every backend call runs on the engine thread
+    // because the native layer shares static buffers with suggest/learn; callers off
+    // that thread wait at most IS_KNOWN_TIMEOUT_MS and get false on timeout,
+    // interruption or rejection. False is conservative when closed, not READY, without
+    // a handle, or when the backend throws. Does not touch the result cache.
+    fun isKnown(word: String): Boolean {
+        if (closed || status != Status.READY) return false
+        val activeHandle = handle
+        if (activeHandle == 0L) return false
+        if (Thread.currentThread() === engineThread) return queryKnown(word)
+        val future = try {
+            executor.submit(Callable { queryKnown(word) })
+        } catch (t: Throwable) {
+            return false
+        }
+        return try {
+            future.get(IS_KNOWN_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (t: Throwable) {
+            future.cancel(false)
+            if (t is InterruptedException) Thread.currentThread().interrupt()
+            false
+        }
+    }
+
+    // Runs on the engine thread and revalidates state after dequeueing, so a close or
+    // status change queued ahead of this task still yields false.
+    private fun queryKnown(word: String): Boolean {
+        if (closed || status != Status.READY) return false
+        val activeHandle = handle
+        if (activeHandle == 0L) return false
+        return try {
+            backend.isKnown(activeHandle, word)
+        } catch (t: Throwable) {
+            false
+        }
     }
 
     fun userAdd(word: String, onDone: (Boolean) -> Unit = {}) {
@@ -617,6 +664,10 @@ class BloodEngine(
 
     companion object {
         const val MAX_RESULT_AGE_NANOS = 500_000_000L
+
+        // Upper bound a caller waits for a synchronous isKnown query; on expiry the
+        // queued task is cancelled and false is returned without blocking the UI.
+        internal const val IS_KNOWN_TIMEOUT_MS = 500L
 
         // Stage codes carried in value on ENGINE_UNAVAILABLE_EXCEPTION.
         internal const val EXCEPTION_STAGE_LOAD = 1

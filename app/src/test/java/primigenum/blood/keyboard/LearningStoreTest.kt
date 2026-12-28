@@ -137,15 +137,17 @@ class LearningStoreTest {
     }
 
     @Test
-    fun parseV2DeduplicatesSumsCountAndTakesMaxLastSeen() {
+    fun parseV2DeduplicatesDecayingOlderRowsToNewestDayAndTakesMaxLastSeen() {
         val text = buildString {
             append(LearningStore.HEADER).append('\n')
             append("\tHola\tMundo\t2\t1030\n")
             append("\thola\tmundo\t3\t1050\n")
             append("\tHOLA\tMUNDO\t1\t1010\n")
         }
+        // 2 at 1030 and 3 at 1050 are within one half-life of 1050, so they sum to 5;
+        // 1 at 1010 is 40 days older than 1050 and decays to 0 before the sum.
         assertEquals(
-            listOf(entry("", "Hola", "Mundo", 6, 1050)),
+            listOf(entry("", "Hola", "Mundo", 5, 1050)),
             LearningStore.parse(text, nowEpochDay = 1100),
         )
     }
@@ -154,13 +156,13 @@ class LearningStoreTest {
     fun parseDropsExpiredRowsAtRetentionBoundary() {
         val text = buildString {
             append(LearningStore.HEADER).append('\n')
-            append("\thola\tmundo\t1\t${now - 90}\n")
-            append("\tque\tha\tfuncionado\t2\t${now - 91}\n")
+            append("\thola\tmundo\t8\t${now - 90}\n")
+            append("\tque\tha\tfuncionado\t16\t${now - 91}\n")
             append("\tuna\tcasa\t3\t$now\n")
         }
         assertEquals(
             listOf(
-                entry("", "hola", "mundo", 1, now - 90),
+                entry("", "hola", "mundo", 8, now - 90),
                 entry("", "una", "casa", 3, now),
             ),
             LearningStore.parse(text, nowEpochDay = now),
@@ -298,10 +300,11 @@ class LearningStoreTest {
     }
 
     @Test
-    fun recordUpdatesCountAndLastSeenForExistingRow() {
+    fun recordDecaysExistingRowBeforeAddingAndUpdatesLastSeen() {
         val first = LearningStore.record(emptyList(), "", "hola", "mundo", 2, nowEpochDay = now)
+        // One half-life later the stored 2 decays to 1 before the new 3 is added.
         val second = LearningStore.record(first, "", "hola", "mundo", 3, nowEpochDay = now + 30)
-        assertEquals(listOf(entry("", "hola", "mundo", 5, now + 30)), second)
+        assertEquals(listOf(entry("", "hola", "mundo", 4, now + 30)), second)
         val clamped = LearningStore.record(
             second,
             "",
@@ -603,28 +606,28 @@ class LearningStoreTest {
     @Test
     fun loadDropsExpiredAndBlockedRowsAndKeepsFreshOnes() {
         val rows = listOf(
-            entry("", "hola", "mundo", 1, now - 90),
-            entry("", "vieja", "fila", 2, now - 91),
+            entry("", "hola", "mundo", 8, now - 90),
+            entry("", "vieja", "fila", 16, now - 91),
             entry("", "que", "casa", 3, now),
         )
         assertTrue(LearningStore.save(temp.root, "es", rows))
         assertEquals(
             listOf(
-                entry("", "hola", "mundo", 1, now - 90),
+                entry("", "hola", "mundo", 8, now - 90),
                 entry("", "que", "casa", 3, now),
             ),
             LearningStore.load(temp.root, "es", nowEpochDay = now),
         )
         assertEquals(
-            listOf(entry("", "hola", "mundo", 1, now - 90)),
+            listOf(entry("", "hola", "mundo", 8, now - 90)),
             LearningStore.load(temp.root, "es", nowEpochDay = now, blockedWords = setOf("CASA")),
         )
         // One day earlier the 91-day row sits exactly on the retention boundary.
         assertEquals(
             listOf(
-                entry("", "hola", "mundo", 1, now - 90),
+                entry("", "hola", "mundo", 8, now - 90),
                 entry("", "que", "casa", 3, now),
-                entry("", "vieja", "fila", 2, now - 91),
+                entry("", "vieja", "fila", 16, now - 91),
             ),
             LearningStore.load(temp.root, "es", nowEpochDay = now - 1),
         )
@@ -662,5 +665,238 @@ class LearningStoreTest {
             assertFalse("packId=$packId", LearningStore.save(temp.root, packId, emptyList()))
         }
         assertFalse(File(temp.root, "teclado_blood").exists())
+    }
+
+    @Test
+    fun effectiveCountHalvesEveryCompleteHalfLifeAndKeepsPartialOrFutureDays() {
+        assertEquals(30L, LearningStore.HALF_LIFE_DAYS)
+        val base = 100
+        assertEquals(base, LearningStore.effectiveCount(base, now, now))
+        assertEquals(base, LearningStore.effectiveCount(base, now, now + 15))
+        assertEquals(50, LearningStore.effectiveCount(base, now, now + 30))
+        assertEquals(25, LearningStore.effectiveCount(base, now, now + 60))
+        assertEquals(12, LearningStore.effectiveCount(base, now, now + 90))
+        assertEquals(12, LearningStore.effectiveCount(base, now, now + 91))
+        assertEquals(6, LearningStore.effectiveCount(base, now, now + 120))
+        assertEquals(base, LearningStore.effectiveCount(base, now, now - 5))
+        // Small counts round down through integer shifts.
+        assertEquals(0, LearningStore.effectiveCount(1, now, now + 30))
+        assertEquals(1, LearningStore.effectiveCount(3, now, now + 30))
+        assertEquals(1, LearningStore.effectiveCount(8, now, now + 90))
+        assertEquals(1, LearningStore.effectiveCount(8, now, now + 91))
+        assertEquals(0, LearningStore.effectiveCount(8, now, now + 120))
+        assertEquals(0, LearningStore.effectiveCount(0, now, now + 30))
+        assertEquals(0, LearningStore.effectiveCount(-5, now, now + 30))
+        assertEquals(0, LearningStore.effectiveCount(LearningStore.MAX_COUNT, now, now + 700))
+    }
+
+    @Test
+    fun parseDropsRowsDecayedToZeroBeforeRetention() {
+        val text = buildString {
+            append(LearningStore.HEADER).append('\n')
+            append("\thola\tmundo\t1\t${now - 30}\n")
+            append("\tque\tcasa\t2\t${now - 30}\n")
+            append("\tuna\tfrase\t4\t${now - 30}\n")
+        }
+        assertEquals(
+            listOf(
+                entry("", "que", "casa", 2, now - 30),
+                entry("", "una", "frase", 4, now - 30),
+            ),
+            LearningStore.parse(text, nowEpochDay = now),
+        )
+    }
+
+    @Test
+    fun entriesForReplayUsesEffectiveWeightAndDropsZeroExpiredBlocked() {
+        val entries = listOf(
+            entry("", "hola", "mundo", 100, now),
+            entry("", "que", "casa", 8, now - 90),
+            entry("", "una", "fila", 1, now - 30),
+            entry("", "vieja", "fila", 100, now - 91),
+            entry("", "otra", "bloqueada", 100, now),
+        )
+        assertEquals(
+            listOf(
+                entry("", "hola", "mundo", 100, now),
+                entry("", "que", "casa", 1, now - 90),
+            ),
+            LearningStore.entriesForReplay(entries, now, setOf("BLOQUEADA")),
+        )
+        // Replay at day 30 halves the stored 100; the stored entries are left untouched.
+        val single = listOf(entry("", "hola", "mundo", 100, now))
+        assertEquals(
+            listOf(entry("", "hola", "mundo", 50, now)),
+            LearningStore.entriesForReplay(single, now + 30),
+        )
+        // Future days never increase the weight beyond the stored count.
+        assertEquals(
+            listOf(entry("", "hola", "mundo", 100, now)),
+            LearningStore.entriesForReplay(single, now - 10),
+        )
+    }
+
+    @Test
+    fun doubleOpenAndSaveKeepsStoredWeightWithoutCompoundingDecay() {
+        val stale = entry("", "hola", "mundo", 8, now)
+        assertTrue(LearningStore.save(temp.root, "es", listOf(stale), now))
+        val day30 = now + 30
+        val loaded = LearningStore.load(temp.root, "es", nowEpochDay = day30)
+        assertEquals(listOf(stale), loaded)
+        assertEquals(4, LearningStore.entriesForReplay(loaded, day30).single().count)
+        // Re-saving on day 30 keeps the count as of its lastSeen day, so day 60 decays
+        // from the original pair instead of compounding from the day-30 value.
+        assertTrue(LearningStore.save(temp.root, "es", loaded, day30))
+        val file = LearningStore.fileFor(temp.root, "es")!!
+        assertEquals("${LearningStore.HEADER}\n\thola\tmundo\t8\t$now\n", file.readText())
+        val day60 = LearningStore.load(temp.root, "es", nowEpochDay = now + 60)
+        assertEquals(2, LearningStore.entriesForReplay(day60, now + 60).single().count)
+        // Recording on day 30 decays the stored 8 to 4 before adding the delta.
+        val recorded = LearningStore.record(loaded, "", "hola", "mundo", 1, nowEpochDay = day30)
+        assertEquals(listOf(entry("", "hola", "mundo", 5, day30)), recorded)
+    }
+
+    @Test
+    fun penalizeSubtractsDeltaRemovesRowAtZeroAndIsDeterministic() {
+        val base = listOf(
+            entry("", "hola", "mundo", 6, now),
+            entry("", "que", "casa", 4, now),
+        )
+        assertEquals(
+            listOf(
+                entry("", "hola", "mundo", 2, now),
+                entry("", "que", "casa", 4, now),
+            ),
+            LearningStore.penalize(base, "", "hola", "mundo", 4, now),
+        )
+        // Reaching zero removes the row.
+        assertEquals(
+            listOf(entry("", "hola", "mundo", 6, now)),
+            LearningStore.penalize(base, "", "que", "casa", 4, now),
+        )
+        // Missing rows and out-of-range deltas are no-ops.
+        assertEquals(base, LearningStore.penalize(base, "", "ausente", "mundo", 4, now))
+        assertEquals(base, LearningStore.penalize(base, "", "hola", "mundo", 0, now))
+        assertEquals(base, LearningStore.penalize(base, "", "hola", "mundo", -1, now))
+        assertEquals(base, LearningStore.penalize(base, "", "hola", "mundo", LearningStore.MAX_COUNT + 1, now))
+        // Repeated calls are deterministic.
+        assertEquals(
+            LearningStore.penalize(base, "", "hola", "mundo", 4, now),
+            LearningStore.penalize(base, "", "hola", "mundo", 4, now),
+        )
+        // Removing a row from a full table leaves it pruned and ordered.
+        val full = fullTable(5)
+        val pruned = LearningStore.penalize(full, "", "p", word(0), 5, now)
+        assertEquals(LearningStore.MAX_ROWS - 1, pruned.size)
+        assertFalse(pruned.any { it.next == word(0) })
+    }
+
+    @Test
+    fun penalizeDecaysTheRowToTodayBeforeSubtracting() {
+        val stored = listOf(entry("", "hola", "mundo", 8, now))
+        // At day 30 the stored 8 is worth 4, so a 4 penalty removes the row.
+        assertEquals(
+            emptyList<LearningEntry>(),
+            LearningStore.penalize(stored, "", "hola", "mundo", 4, now + 30),
+        )
+        // At day 30 a 24-count row is worth 12: 12 - 4 = 8 stored at today.
+        val bigger = listOf(entry("", "hola", "mundo", 24, now))
+        assertEquals(
+            listOf(entry("", "hola", "mundo", 8, now + 30)),
+            LearningStore.penalize(bigger, "", "hola", "mundo", 4, now + 30),
+        )
+        val blocked = listOf(
+            entry("", "hola", "mundo", 8, now),
+            entry("", "que", "casa", 8, now),
+        )
+        assertEquals(
+            listOf(entry("", "hola", "mundo", 4, now)),
+            LearningStore.penalize(blocked, "", "hola", "mundo", 4, now, setOf("CASA")),
+        )
+    }
+
+    @Test
+    fun saveWithTodayCompactsExpiredAndZeroDecayedRows() {
+        val rows = listOf(
+            entry("", "hola", "mundo", 8, now - 90),
+            entry("", "cero", "fila", 1, now - 30),
+            entry("", "vieja", "fila", 100, now - 91),
+            entry("", "que", "casa", 3, now),
+        )
+        assertTrue(LearningStore.save(temp.root, "es", rows, now))
+        assertEquals(
+            "${LearningStore.HEADER}\n\thola\tmundo\t8\t${now - 90}\n\tque\tcasa\t3\t$now\n",
+            LearningStore.fileFor(temp.root, "es")!!.readText(),
+        )
+    }
+
+    @Test
+    fun saveSkipsRewriteWhenFileContentIsAlreadyIdentical() {
+        val rows = listOf(
+            entry("", "hola", "mundo", 3),
+            entry("que", "ha", "funcionado", 5),
+        )
+        assertTrue(LearningStore.save(temp.root, "es", rows, now))
+        val file = LearningStore.fileFor(temp.root, "es")!!
+        val expected = "${LearningStore.HEADER}\n\thola\tmundo\t3\t$now\nque\tha\tfuncionado\t5\t$now\n"
+        assertEquals(expected, file.readText())
+        assertTrue(file.setLastModified(1_000_000L))
+        assertEquals(1_000_000L, file.lastModified())
+
+        // Re-saving identical canonical rows (with or without nowEpochDay) succeeds
+        // without producing a temp file or touching the stored file.
+        assertTrue(LearningStore.save(temp.root, "es", rows, now))
+        assertEquals(1_000_000L, file.lastModified())
+        assertEquals(expected, file.readText())
+        assertTrue(LearningStore.save(temp.root, "es", rows))
+        assertEquals(1_000_000L, file.lastModified())
+        assertFalse(File(file.parentFile, "learning.tsv.tmp").exists())
+
+        // A real content change still rewrites the file.
+        val changed = listOf(entry("", "hola", "mundo", 4))
+        assertTrue(LearningStore.save(temp.root, "es", changed, now))
+        assertEquals(
+            "${LearningStore.HEADER}\n\thola\tmundo\t4\t$now\n",
+            file.readText(),
+        )
+        assertTrue(file.lastModified() != 1_000_000L)
+    }
+
+    @Test
+    fun thousandsOfInsertsStayBoundedAndExpireAfterInactivity() {
+        var entries = emptyList<LearningEntry>()
+        val total = LearningStore.MAX_ROWS + 500
+        for (index in 0 until total) {
+            entries = LearningStore.record(entries, "", "p", word(index), 1, nowEpochDay = now)
+            assertTrue(entries.size <= LearningStore.MAX_ROWS)
+        }
+        assertEquals(LearningStore.MAX_ROWS, entries.size)
+        assertTrue(entries.all { it.count in 1..LearningStore.MAX_COUNT })
+        val text = LearningStore.format(entries)
+        assertTrue(text.toByteArray(Charsets.UTF_8).size <= LearningStore.MAX_FILE_BYTES)
+        assertTrue(LearningStore.save(temp.root, "es", entries, now))
+        val file = LearningStore.fileFor(temp.root, "es")!!
+        assertTrue(file.length() <= LearningStore.MAX_FILE_BYTES)
+
+        // Degenerate worst case: 4000 rows of 32-scalar four-byte letters.
+        val deseret = "\uD801\uDC00"
+        val longRows = (0 until LearningStore.MAX_ROWS).map { index ->
+            entry(
+                deseret.repeat(32),
+                deseret.repeat(28) + suffix(index),
+                deseret.repeat(28) + suffix(index),
+                LearningStore.MAX_COUNT,
+                now,
+            )
+        }
+        val longText = LearningStore.format(longRows)
+        assertTrue(longText.toByteArray(Charsets.UTF_8).size <= LearningStore.MAX_FILE_BYTES)
+
+        // 180 days without use: expired rows are gone from load, replay and a compacting save.
+        val inactive = now + 180
+        assertTrue(LearningStore.load(temp.root, "es", nowEpochDay = inactive).isEmpty())
+        assertTrue(LearningStore.entriesForReplay(entries, inactive).isEmpty())
+        assertTrue(LearningStore.save(temp.root, "es", entries, inactive))
+        assertEquals("${LearningStore.HEADER}\n", file.readText())
     }
 }

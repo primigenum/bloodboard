@@ -20,7 +20,9 @@ data class EditorFlags(
         // InputType bit values mirrored locally so this file stays Android-free.
         private const val TYPE_MASK_CLASS = 0x0000000f
         private const val TYPE_CLASS_TEXT = 0x00000001
+        private const val TYPE_CLASS_NUMBER = 0x00000002
         private const val TYPE_MASK_VARIATION = 0x00000ff0
+        private const val TYPE_NUMBER_VARIATION_PASSWORD = 0x00000010
         private const val TYPE_TEXT_VARIATION_URI = 0x00000010
         private const val TYPE_TEXT_VARIATION_EMAIL_ADDRESS = 0x00000020
         private const val TYPE_TEXT_VARIATION_EMAIL_SUBJECT = 0x00000030
@@ -33,8 +35,9 @@ data class EditorFlags(
         /**
          * An editor can disable suggestions through either source: imeOptions carries the
          * IME no-suggestions flag, while inputType carries TYPE_TEXT_FLAG_NO_SUGGESTIONS
-         * and marks password, email and URI fields through its text variation. Both must
-         * hide suggestions so restricted fields never receive corrections.
+         * and marks password (including number_password), email and URI fields through its
+         * variation. Both must hide suggestions so restricted fields never receive
+         * corrections.
          */
         fun from(imeOptions: Int, inputType: Int): EditorFlags = EditorFlags(
             noSuggestions = (imeOptions and FLAG_NO_SUGGESTIONS) != 0 ||
@@ -47,8 +50,11 @@ data class EditorFlags(
         fun fromImeOptions(imeOptions: Int): EditorFlags = from(imeOptions, 0)
 
         private fun isRestrictedText(inputType: Int): Boolean {
-            if ((inputType and TYPE_MASK_CLASS) != TYPE_CLASS_TEXT) return false
-            return when (inputType and TYPE_MASK_VARIATION) {
+            val inputClass = inputType and TYPE_MASK_CLASS
+            val variation = inputType and TYPE_MASK_VARIATION
+            if (inputClass == TYPE_CLASS_NUMBER) return variation == TYPE_NUMBER_VARIATION_PASSWORD
+            if (inputClass != TYPE_CLASS_TEXT) return false
+            return when (variation) {
                 TYPE_TEXT_VARIATION_PASSWORD,
                 TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
                 TYPE_TEXT_VARIATION_WEB_PASSWORD,
