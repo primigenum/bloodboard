@@ -31,10 +31,10 @@ La distribucion son releases de GitHub en `primigenum/bloodboard`. Hacen falta
 varias porque las URLs de los packs llevan la version del pack y estan fijadas
 dentro del catalogo embebido en el APK:
 
-- `v0.1.0`: APK release `0.1.31-blood`, packs EN/RU 0.1.0, `catalog.json` y `SHA256SUMS` (pendiente de publicar); `0.1.30-blood` queda como historico.
+- `v0.1.0`: APK release `0.1.31-blood`, packs EN/RU 0.1.0, `catalog.json` y `SHA256SUMS`; `0.1.30-blood` queda como historico.
 - `v0.2.1`: historico, pack ES 0.2.1, `catalog.json` y `SHA256SUMS`.
 - `v0.2.2`: historico, pack ES 0.2.2, `catalog.json` y `SHA256SUMS`.
-- `v0.2.3`: pack ES 0.2.3, `catalog.json` y `SHA256SUMS` (pendiente de publicar).
+- `v0.2.3`: pack ES 0.2.3, `catalog.json` y `SHA256SUMS`.
 
 Paginas de release:
 
@@ -51,7 +51,7 @@ Paginas de release:
 | `en-0.1.0.zip` | 273436 | `725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip` |
 | `ru-0.1.0.zip` | 307024 | `ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip` |
 | `catalog.json` | 1848 | `240d2af26446bea2c6a4c8608388c931d8e31571d9855a42a3c8f8f2c97c1d28` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/catalog.json` |
-| `SHA256SUMS` | pendiente | pendiente de publicar | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/SHA256SUMS` |
+| `SHA256SUMS` | 331 | `b71d3af5faf93efe9c957a13fbea423a834ae25895c1f767c990fa1cdc91a3e3` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/SHA256SUMS` |
 
 La APK anterior `bloodboard-0.1.30-blood.apk` (1314541 bytes, SHA-256
 `902f992dde2a4d51bbe3aafc074f2e350e409db4e557f6a7cbec8b15b333597d`) queda como
@@ -62,7 +62,7 @@ historico y ya no es el asset activo de `v0.1.0`.
 | Fichero | Bytes | SHA-256 | URL |
 |---|---|---|---|
 | `es-0.2.2.zip` | 253027 | `54d4d16c769fd51f9895afe5a84631fa275f7042002494622bf887f271b820ee` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.2/es-0.2.2.zip` |
-| `SHA256SUMS` | pendiente | pendiente de publicar | `https://github.com/primigenum/bloodboard/releases/download/v0.2.2/SHA256SUMS` |
+| `SHA256SUMS` | - | no publicado (historico) | `https://github.com/primigenum/bloodboard/releases/download/v0.2.2/SHA256SUMS` |
 
 ### Assets de `v0.2.3`
 
@@ -70,19 +70,19 @@ historico y ya no es el asset activo de `v0.1.0`.
 |---|---|---|---|
 | `es-0.2.3.zip` | 727687 | `cd5b68bc183f13e5ec8e71d0996a380953de4f8883dbaf94707397902652504b` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.3/es-0.2.3.zip` |
 | `catalog.json` | 1848 | `240d2af26446bea2c6a4c8608388c931d8e31571d9855a42a3c8f8f2c97c1d28` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.3/catalog.json` |
-| `SHA256SUMS` | pendiente | pendiente de publicar | `https://github.com/primigenum/bloodboard/releases/download/v0.2.3/SHA256SUMS` |
+| `SHA256SUMS` | 158 | `7979caf419ca93d61c5cb6a90bad0f38c8b852117ccf94ee36f9a4d4a9fc9f22` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.3/SHA256SUMS` |
 
 `catalog.json` es el mismo fichero en los releases vigentes (y el mismo que va
 embebido en el APK): lista los tres packs con id, version, layout, tamano,
 SHA-256, licencia y URL de descarga; el pack ES vigente es `0.2.3` (lexico de
 25509 palabras, 135081 n-gramas, 2096687 bytes de `ngrams.txt`). La app no
 descarga nada: los zips se bajan con el navegador o con `gh`/`curl` y se importan
-desde Ajustes. Los assets de `v0.1.0` y de `v0.2.3` estan pendientes de
-publicacion; hasta entonces sus URLs devuelven 404 y los ficheros se entregan en
-local (`teclado_blood_core/build/packs/es-0.2.3.zip`,
+desde Ajustes. Los assets de `v0.1.0` y `v0.2.3` ya estan publicados en los
+releases de GitHub `v0.1.0` y `v0.2.3`; las filas de `v0.2.1`/`v0.2.2` son
+historicas, no se publicaron y se conservan como referencia. Copias locales para
+desarrollo en `teclado_blood_core/build/packs/es-0.2.3.zip`,
 `teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.1.31-blood.apk` y
-`teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.1.31-blood-debug.apk`). Las
-filas de `v0.2.1`/`v0.2.2` son historicas y se conservan como referencia.
+`teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.1.31-blood-debug.apk`.
 
 ### Verificar integridad
 
@@ -949,8 +949,8 @@ tarea falla a proposito para no publicar un APK sin firmar. La APK release se fi
 con v2/v3 por el mantenimiento del proyecto; no se incluye keystore ni contrasena
 en el repositorio. El APK 0.1.31-blood (`versionCode 32`) se verifico reproducible
 byte a byte en una copia limpia (`./gradlew clean :app:assembleDebug
-:app:assembleRelease --offline --no-build-cache --rerun-tasks`) y esta pendiente de
-publicar.
+:app:assembleRelease --offline --no-build-cache --rerun-tasks`) y se publico como
+asset del release `v0.1.0`.
 
 ### Reconstruir `libblood_jni.so` (NDK)
 
@@ -1052,8 +1052,6 @@ almacenamiento.
 1. **Descargar los artefactos** en un directorio de trabajo vacio:
    `gh release download v0.1.0 -R primigenum/bloodboard -D bloodboard-v0.1.0` y
    `gh release download v0.2.3 -R primigenum/bloodboard -D bloodboard-v0.2.3`
-   (los assets de `v0.1.0`/`v0.2.3` estan pendientes de publicar; hasta
-   entonces el comando devuelve 404 y los ficheros se usan en local).
    Si no hay `gh`, descarga con `curl -fL -O <url>` las URLs de las tablas de
    arriba. Salida esperada: los ficheros existen con los tamanos exactos de las
    tablas.
@@ -1216,10 +1214,10 @@ propias de carga de packs, evaluacion y latencia host.
   `a2144dbea54e27c07148d731a267a526c8487fcf73bcf9058c2601f62f6b964d`), firmada
   v2/v3 (certificado release `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
   `zipalign -c -P 16 4` correcto, 0 permisos, `classes.dex` sin `DebugActivity`;
-  rebuild limpio reproducible byte a byte (APK release/debug y mapping) en
-  `tb-rojo/r5/clean-rebuild`; SHA-256
-  `0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb` (pendiente de
-  publicar; copia en `artifacts/bloodboard-0.1.31-blood.apk`). `mapping.txt`: 2853008 bytes, SHA-256
+  rebuild limpio reproducible byte a byte (APK release/debug y mapping) en copia
+  limpia; SHA-256
+  `0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb` (publicado en
+  el release `v0.1.0`; copia en `artifacts/bloodboard-0.1.31-blood.apk`). `mapping.txt`: 2853008 bytes, SHA-256
   `728b4de70654dfa4c0a5edd64471a21968a6b60802bf0dd36789fe0a3684841a`.
 - `libteclado_blood.so` arm64: **526944 bytes**
   (`bd99dacc8c3832d449eec0c5afcac3fb494ad609d608f1ed076236fc9f6580df`, motor Blood
