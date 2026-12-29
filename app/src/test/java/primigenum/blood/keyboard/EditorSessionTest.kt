@@ -986,6 +986,58 @@ class EditorSessionTest {
     }
 
     @Test
+    fun compositionActivePrefixChipIgnoresExactDuplicateAndInsertsPredictions() {
+        // Prefix predictions that are not the typed word keep the 0.1.29 insert path
+        // with an active composition (accent/typo predictions stay insertable).
+        val prediction = Fixture()
+        prediction.engine.handle = { request -> prefixResult(request, "cosas") }
+        for (c in "deber") prediction.session.commitLetter(c.toString())
+        assertEquals("deber", prediction.session.composition)
+        val other = prediction.session.chips.firstOrNull { it.kind == SuggestionKind.PREFIX }
+        assertNotNull(other)
+        assertEquals(ChipApplyOutcome.Inserted("cosas "), prediction.session.tapChip(other!!))
+        assertEquals("cosas ", prediction.editor.text)
+
+        val exactHarness = Fixture()
+        exactHarness.engine.handle = { request ->
+            if (request is SuggestionRequest.ForWord) {
+                EngineResult(
+                    prefixes = listOf(
+                        SuggestExItem(SuggestionKind.PREFIX, "deber", 0),
+                        SuggestExItem(SuggestionKind.PREFIX, "deberías", 0),
+                    ),
+                    known = true,
+                )
+            } else {
+                EngineResult()
+            }
+        }
+        for (c in "deber") exactHarness.session.commitLetter(c.toString())
+        assertEquals("deber", exactHarness.session.composition)
+        assertTrue(
+            exactHarness.session.chips.none {
+                it.kind == SuggestionKind.PREFIX && it.text == "deber"
+            },
+        )
+        val exactRegions = exactHarness.editor.regionCalls.size
+        assertEquals(
+            ChipApplyOutcome.Ignored,
+            exactHarness.session.tapChip(SuggestionChip("deber", SuggestionKind.PREFIX)),
+        )
+        assertEquals("deber", exactHarness.editor.text)
+        assertEquals("deber", exactHarness.session.composition)
+        assertTrue(exactHarness.editor.deleteCalls.isEmpty())
+        assertTrue(exactHarness.editor.commitCalls.isEmpty())
+        assertEquals(exactRegions, exactHarness.editor.regionCalls.size)
+
+        val extended = exactHarness.session.chips.firstOrNull { it.kind == SuggestionKind.PREFIX }
+        assertNotNull(extended)
+        assertEquals("deberías", extended!!.text)
+        assertEquals(ChipApplyOutcome.Inserted("deberías "), exactHarness.session.tapChip(extended))
+        assertEquals("deberías ", exactHarness.editor.text)
+    }
+
+    @Test
     fun commitLetterReadoptsConfirmedWordAtEnd() {
         val f = Fixture("deber", 5)
         f.session.commitLetter("a")

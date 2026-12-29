@@ -436,10 +436,10 @@ object SuggestionPolicy {
             add(item, SuggestionKind.SPLIT, false)
         }
         for (item in result.prefixes) {
-            // Typo case: the typed word and the shown correction are not prefix chips.
-            if (effective != null && (item.text == request.word || item.text == effective.text)) {
-                continue
-            }
+            // The typed word is never a prefix chip (the engine may echo the exact word);
+            // a correction already shown as a chip is not duplicated as a prefix either.
+            if (item.text == request.word) continue
+            if (effective != null && item.text == effective.text) continue
             add(item, SuggestionKind.PREFIX, false)
         }
         return chips
@@ -499,6 +499,15 @@ object ChipCommit {
         // Selection state outranks composition: a stale chip must never edit selected text.
         if (hasSelection) return ChipTapDecision.Ignore
         if (midWord) return ChipTapDecision.Ignore
+        // With an active composition, tapping the typed word as a prefix would reinsert
+        // the same word plus a space; other prefix predictions keep the 0.1.29 insert path.
+        if (chip.kind == SuggestionKind.PREFIX &&
+            compositionActive &&
+            request is SuggestionRequest.ForWord &&
+            chip.text == request.word
+        ) {
+            return ChipTapDecision.Ignore
+        }
         if (compositionActive) return ChipTapDecision.Insert
         if (request == SuggestionRequest.None) return ChipTapDecision.Ignore
         if (chip.kind == SuggestionKind.PREFIX) {

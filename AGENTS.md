@@ -131,15 +131,24 @@ solo resetea cuando el texto real o la posicion indican cambio real (rango, curs
 fuera de la palabra, texto distinto) y emite `HOST reset_composition` al cerrar una
 region residual del host.
 
-Chip `PREFIX` y composicion verificada (`SuggestionPolicy.ChipCommit.decide`,
-`EditorSession.tapChip`, `TecladoBloodService`): un `PREFIX` sin composicion activa
-sobre una palabra confirmada (`ForWord` no `None`, `cursorAtWordEnd`,
+Chip `PREFIX` y composicion verificada (`SuggestionPolicy.buildWordChips`,
+`SuggestionPolicy.ChipCommit.decide`, `EditorSession.tapChip`,
+`TecladoBloodService`): `buildWordChips` nunca emite un chip `PREFIX` igual a la
+palabra tecleada (el motor puede repetir la palabra exacta en `P`; se descarta
+siempre, igual que en `buildWordMenu`). Con composicion activa verificada el chip
+decide `Insert` (tambien `PREFIX`) como en 0.1.29, salvo un `PREFIX` igual a la
+palabra tecleada (`chip.text == request.word`), que decide `Ignore` sin borrar ni
+escribir; el resto de predicciones `PREFIX` (incluidas tildes o erratas que no
+extienden estrictamente la palabra) siguen insertando, y `NEXT_WORD` sin
+composicion sigue con `Insert`. Un `PREFIX` sin composicion activa sobre una
+palabra confirmada (`ForWord` no `None`, `cursorAtWordEnd`,
 `previousTextMatches != false`, extension del chip case-insensitive mas larga que la
 palabra y `codePointCount <= 32` escalares) decide `Replace` (borra la palabra y
 escribe el chip con `commitTextAtCursor`) o `Ignore`, nunca `Insert`; el resto de
-casos sin composicion activa se ignoran. Con composicion activa verificada el chip
-decide `Insert` (tambien `PREFIX`), y `NEXT_WORD` sin composicion sigue con
-`Insert`. Antes de aplicar un chip la composicion local solo cuenta si
+casos sin composicion activa se ignoran. El chip `PREFIX` identico a la palabra
+escrita que reinsertaba la misma palabra mas un espacio al pulsarlo con composicion
+activa queda corregido en 0.1.30-blood. Antes de aplicar un chip la composicion
+local solo cuenta si
 `editor.textBeforeCursor(composition.length) == composition`; si no coincide se
 limpia (`resetComposition` + `finishComposingText` + resync) y el chip se decide como
 sobre palabra confirmada. Con decision `Replace`/`Insert` el chip se aplica de forma
@@ -507,8 +516,8 @@ Exportar trazas (confirmacion; si no hay eventos avisa y no crea fichero; SAF 41
 emite `ACTION_DIAGNOSTIC_CLEARED`, sin tocar diccionarios, aprendizaje ni ajustes).
 
 Identidad: `primigenum.blood.keyboard`, servicio
-`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.29-blood`,
-`versionCode 30`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
+`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.30-blood`,
+`versionCode 31`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
 
 ## Estructura
 
@@ -550,13 +559,13 @@ Identidad: `primigenum.blood.keyboard`, servicio
 - `app/src/main/assets/`: `catalog.json` (packs ES 0.2.3, EN 0.1.0, RU 0.1.0) y
   `licenses/`.
 - `app/src/debug/`: `DebugActivity` y stub x86_64 del motor (solo debug).
-- `app/src/test/`: tests JVM (JUnit 4); 38 suites, 815 tests por variante
-  (`EditorSessionTest` (137), `SentenceTypingTest` (8), `UserDataManagerTest` (23),
+- `app/src/test/`: tests JVM (JUnit 4); 38 suites, 818 tests por variante
+  (`EditorSessionTest` (138), `SentenceTypingTest` (8), `UserDataManagerTest` (23),
   `UserDataTransferTest` (21), `LearningBlocklistStoreTest` (8),
   `LearningPromotionStoreTest` (21), `LearningStoreTest` (37),
   `LearningPolicyTest` (10), `LearningUndoTest` (4), `DiagnosticLogTest` (18),
   `TypingTraceTest` (44), `TracePrivacyTest` (6), `BloodEngineTest` (59),
-  `PromotionQueueTest` (4), `SuggestionPolicyTest` (52), `WordSessionTest` (42),
+  `PromotionQueueTest` (4), `SuggestionPolicyTest` (54), `WordSessionTest` (42),
   `K31ReadCacheTest` (21), `K31ExtractSelectionTest` (3),
   `K31LearningPersistenceTest` (18), `ColorWheelMathTest` (18),
   `BorderColorUiTest` (19), `DialogLayoutTest` (6)
@@ -585,7 +594,7 @@ Desde la raiz del repo (el wrapper de Gradle 8.9 esta incluido):
 ```
 
 El rebuild limpio en una copia sin `build/`, `app/build/`, `.gradle/` ni `.kotlin/` debe dar
-APKs y `mapping.txt` byte-identicos (0.1.29-blood verificado).
+APKs y `mapping.txt` byte-identicos (0.1.30-blood verificado).
 
 - La primera build necesita red para bajar AGP 8.7.3, Kotlin 2.4.0 y JUnit; despues
   `--offline` funciona.
@@ -596,33 +605,33 @@ APKs y `mapping.txt` byte-identicos (0.1.29-blood verificado).
 - SDK Android: `ANDROID_HOME`/`ANDROID_SDK_ROOT` o `local.properties` (ignorado por
   git). El CI usa JDK 17, `platforms;android-35` y `build-tools;35.0.0`.
 - Emulador/debug: instala
-  `app/build/outputs/apk/debug/bloodboard-0.1.29-blood-debug.apk`, activa
+  `app/build/outputs/apk/debug/bloodboard-0.1.30-blood-debug.apk`, activa
   `primigenum.blood.keyboard/.TecladoBloodService` con `ime enable`/`ime set` y abre
   `DebugActivity` (`am start -n primigenum.blood.keyboard/.DebugActivity`). El
   stub x86_64 no ejecuta prediccion real.
 - `libblood_jni.so` arm64: sigue la receta comentada en `jni/Android.mk` (NDK r28c;
   `NDK_LIBS_OUT` en un directorio temporal y copiar solo `libblood_jni.so` a
   `app/src/main/jniLibs/arm64-v8a/`, conservando el prebuilt `libteclado_blood.so`).
-- Verificacion de APK (`bloodboard-0.1.29-blood.apk`, 1314545 B, sha256
-  `3a32f420ec34491d22bb83f2baf646b22f18ec46133ead92cdc066ee54c20de6`): `aapt2
+- Verificacion de APK (`bloodboard-0.1.30-blood.apk`, 1314541 B, sha256
+  `902f992dde2a4d51bbe3aafc074f2e350e409db4e557f6a7cbec8b15b333597d`): `aapt2
   dump permissions` (solo `package: primigenum.blood.keyboard`, 0 permisos),
-  `aapt2 dump badging` (`versionCode='30' versionName='0.1.29-blood'`, minSdk 28,
+  `aapt2 dump badging` (`versionCode='31' versionName='0.1.30-blood'`, minSdk 28,
   `targetSdk 35`, `ime`, `arm64-v8a`), `apksigner verify --min-sdk-version 26
   --verbose --print-certs` (v2/v3, certificado release `10dd1213…256f`, huella
   completa `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
   `zipalign -c -P 16 4` (release y debug OK), `unzip -l` (42 ficheros, 1 dex
-  `classes.dex` 367748 B sha256 `df7862cc…`, sin packs ni `DebugActivity`; debug
-  `bloodboard-0.1.29-blood-debug.apk` 4704260 B sha256
-  `8af399dab0b5430549cf380001f9c418b2ec3b3e661a4d3380ab166633cbdff5` con 45
-  ficheros, 3 dex `2626000`/`9180`/`937296` B y stub x86_64) y libs/catalog con
+  `classes.dex` 367856 B sha256 `89042b9b…`, sin packs ni `DebugActivity`; debug
+  `bloodboard-0.1.30-blood-debug.apk` 4704260 B sha256
+  `99302c4478c0a812af63dda79b4b5a04e5cc713c07ed46c40d82e5f4ddd25676` con 45
+  ficheros, 3 dex `2626000`/`9180`/`937380` B y stub x86_64) y libs/catalog con
   hashes exactos (`libteclado_blood.so` `bd99dacc…` 526944 B, `libblood_jni.so`
   `5c163372…` 13568 B, stub `19f7f14a…`/`0ff4d5a1…`, `catalog.json` `240d2af2…`
-  1848 B); `mapping.txt` 2782610 B sha256
-  `a6743a5a938e5e9c5e620110b7bbaade49ee3633260558fadbea1d820e110aa9`. Rebuild
+  1848 B); `mapping.txt` 2786797 B sha256
+  `ff7af25267b0d90f8710d5803534e16a2b7f2abc8b2288b909b9c45652e28fa2`. Rebuild
   limpio byte-identico (APKs release/debug y mapping) verificado en
-  `tb-k31/d/clean` (K31d); evidencia en `tb-k31/d/` (y copia firmada en
-  `artifacts/bloodboard-0.1.29-blood.apk`); libs/catalog sin cambios respecto a
-  0.1.28.
+  `tb-chip30/f2/clean` (F2); evidencia en `tb-chip30/f2/` (y copia firmada en
+  `artifacts/bloodboard-0.1.30-blood.apk`); libs/catalog sin cambios respecto a
+  0.1.29.
 - El repo core se valida con Bun: `bun scripts/validate_packs.ts` (manifiestos,
   hashes de payloads y zips publicados).
 

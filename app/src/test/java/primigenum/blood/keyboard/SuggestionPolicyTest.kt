@@ -662,30 +662,57 @@ class SuggestionPolicyTest {
     }
 
     @Test
-    fun buildChipsKeepsExactWordAndExpectedSmartPredictions() {
+    fun buildChipsDropsExactWordPrefixAndKeepsSmartPredictions() {
         val cases = listOf(
-            Triple("a", listOf("a", "al", "año", "ante"), listOf("a", "al", "año")),
-            Triple("va", listOf("va", "vale", "vas", "van"), listOf("va", "vale", "vas")),
-            Triple("van", listOf("van", "vano"), listOf("van", "vano")),
-            Triple("ah", listOf("ah", "ahí", "ahora"), listOf("ah", "ahí", "ahora")),
+            Triple("a", listOf("a", "al", "año", "ante"), listOf("al", "año", "ante")),
+            Triple("va", listOf("va", "vale", "vas", "van"), listOf("vale", "vas", "van")),
+            Triple("van", listOf("van", "vano"), listOf("vano")),
+            Triple("ah", listOf("ah", "ahí", "ahora"), listOf("ahí", "ahora")),
             Triple("rap", listOf("rápido", "rápida", "rápidamente", "rapidez"), listOf("rápido", "rápida", "rápidamente")),
         )
         for ((word, prefixTexts, expected) in cases) {
             val request = SuggestionPolicy.plan(TextContext(word, "", ""), EditorFlags()) as SuggestionRequest.ForWord
             val chips = SuggestionPolicy.buildChips(
                 request,
-                EngineResult(prefixes = prefixes(*prefixTexts.toTypedArray())),
+                EngineResult(prefixes = prefixes(*prefixTexts.toTypedArray()), known = true),
             )
             assertEquals(expected, chips.map { it.text })
             assertTrue(chips.all { it.kind == SuggestionKind.PREFIX })
         }
 
-        // Duplicates and request.word are not removed when there is no effective correction.
+        // Duplicates and request.word are excluded while other prefixes keep priority order.
         val duplicates = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("van", true),
-            EngineResult(prefixes = prefixes("van", "van", "vano", "vanidad", "vanidoso")),
+            EngineResult(prefixes = prefixes("van", "van", "vano", "vanidad", "vanidoso"), known = true),
         )
-        assertEquals(listOf("van", "vano", "vanidad"), duplicates.map { it.text })
+        assertEquals(listOf("vano", "vanidad", "vanidoso"), duplicates.map { it.text })
+        assertTrue(duplicates.all { it.kind == SuggestionKind.PREFIX })
+    }
+
+    @Test
+    fun buildChipsNeverEmitsPrefixEqualToTypedWordWithOrWithoutEffectiveCorrection() {
+        val noCorrection = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("avión", true),
+            EngineResult(prefixes = prefixes("avión", "aviones", "avioneta"), known = true),
+        )
+        assertEquals(listOf("aviones", "avioneta"), noCorrection.map { it.text })
+        assertTrue(noCorrection.all { it.kind == SuggestionKind.PREFIX })
+
+        val withCorrection = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("hol", true),
+            EngineResult(
+                prefixes = prefixes("hol", "hola", "holanda"),
+                corrections = corrections(correction("hola")),
+                known = true,
+            ),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("hola", SuggestionKind.CORRECTION),
+                SuggestionChip("holanda", SuggestionKind.PREFIX),
+            ),
+            withCorrection,
+        )
     }
 
     @Test
@@ -1172,6 +1199,86 @@ class SuggestionPolicyTest {
                 previousTextMatches = true,
             ),
         )
+    }
+
+    @Test
+    fun exactPrefixDuplicateIgnoredWithCompositionWhilePredictionsInsert() {
+        val word = SuggestionRequest.ForWord("deber", true)
+        val exact = SuggestionChip("deber", SuggestionKind.PREFIX)
+        val unrelated = SuggestionChip("cosas", SuggestionKind.PREFIX)
+        val extended = SuggestionChip("deberías", SuggestionKind.PREFIX)
+        // Only the exact duplicate is rejected with an active composition; any other
+        // prefix prediction keeps the 0.1.29 insert path (accent/typo predictions included).
+        assertEquals(
+            ChipTapDecision.Ignore,
+            ChipCommit.decide(
+                word,
+                exact,
+                compositionActive = true,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ),
+        )
+        for (chip in listOf(unrelated, extended)) {
+            assertEquals(
+                ChipTapDecision.Insert,
+                ChipCommit.decide(
+                    word,
+                    chip,
+                    compositionActive = true,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ),
+            )
+        }
+        assertEquals(
+            ChipTapDecision.Insert,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("rap", true),
+                SuggestionChip("rápido", SuggestionKind.PREFIX),
+                compositionActive = true,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Insert,
+            ChipCommit.decide(
+                SuggestionRequest.ForWord("Deber", true),
+                extended,
+                compositionActive = true,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = null,
+            ),
+        )
+        assertEquals(
+            ChipTapDecision.Replace(5, "deberías "),
+            ChipCommit.decide(
+                word,
+                extended,
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ),
+        )
+        for (chip in listOf(exact, unrelated)) {
+            assertEquals(
+                ChipTapDecision.Ignore,
+                ChipCommit.decide(
+                    word,
+                    chip,
+                    compositionActive = false,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ),
+            )
+        }
     }
 
     @Test
