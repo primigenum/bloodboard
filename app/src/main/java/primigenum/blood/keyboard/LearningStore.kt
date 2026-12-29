@@ -230,9 +230,9 @@ object LearningStore {
         packId: String,
         nowEpochDay: Long = currentEpochDay(),
         blockedWords: Set<String> = emptySet(),
-    ): List<LearningEntry> {
-        val file = fileFor(filesDir, packId) ?: return emptyList()
-        return try {
+    ): List<LearningEntry> = LearningFileGate.withLock {
+        val file = fileFor(filesDir, packId) ?: return@withLock emptyList()
+        try {
             if (!file.isFile) {
                 emptyList()
             } else {
@@ -253,8 +253,8 @@ object LearningStore {
         packId: String,
         entries: List<LearningEntry>,
         nowEpochDay: Long? = null,
-    ): Boolean {
-        val file = fileFor(filesDir, packId) ?: return false
+    ): Boolean = LearningFileGate.withLock {
+        val file = fileFor(filesDir, packId) ?: return@withLock false
         val text = format(canonical(entries, nowEpochDay))
         val bytes = text.toByteArray(Charsets.UTF_8)
         if (file.isFile) {
@@ -263,9 +263,9 @@ object LearningStore {
             } catch (e: Exception) {
                 null
             }
-            if (current != null && current.contentEquals(bytes)) return true
+            if (current != null && current.contentEquals(bytes)) return@withLock true
         }
-        return writeAtomically(file, text)
+        writeAtomically(file, text)
     }
 
     private data class RowKey(val prev2: String, val prev1: String, val next: String)

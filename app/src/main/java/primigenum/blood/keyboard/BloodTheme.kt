@@ -351,48 +351,110 @@ object KeyboardPalettes {
         KeyboardTheme.CLASSIC -> CLASSIC
     }
 
-    // Pressed border variant: lighten the chosen border 15% toward white.
-    private const val BORDER_PRESSED_WHITEN_FRACTION = 0.15f
+    // Accent pressed variant: lighten the chosen accent 15% toward white.
+    private const val ACCENT_PRESSED_WHITEN_FRACTION = 0.15f
+
+    // Pure extremes keep the higher-contrast pick at or above WCAG AA (4.5:1).
+    private val TEXT_ON_FILL_LIGHT = 0xFFFFFFFF.toInt()
+    private val TEXT_ON_FILL_DARK = 0xFF000000.toInt()
+
+    /** Picks white or black text for [fill] by higher WCAG contrast ratio. */
+    fun contrastTextOn(fill: Int): Int =
+        if (BloodTheme.contrastRatio(TEXT_ON_FILL_LIGHT, fill) >=
+            BloodTheme.contrastRatio(TEXT_ON_FILL_DARK, fill)
+        ) {
+            TEXT_ON_FILL_LIGHT
+        } else {
+            TEXT_ON_FILL_DARK
+        }
 
     /**
-     * Theme palette with an optional per-theme border color override (`#RRGGBB`).
-     * Null or invalid values return the untouched base palette. A valid color keeps
-     * fills, texts, currency, strip and radii intact; Blood derives its functional,
-     * layer, enter, shift, pressed and reveal borders from the pressed whiten while
-     * Classic only lightens its pressed border.
+     * Theme palette with optional per-theme accent (`borderColor`) and label
+     * (`textColor`) overrides (`#RRGGBB`). With neither override valid the untouched
+     * base palette is returned.
+     *
+     * A valid accent is the full accent color: besides the existing borders and press
+     * reveal it tints the function, layer, enter, shift-once and shift-on fills, the
+     * strip pressed fill, the selected popup row and the strip correction text; fills,
+     * backgrounds, currency, word-chip and popup text colors stay untouched. Without a
+     * valid label color the labels on those tinted fills pick their black/white
+     * contrast automatically. A valid label color overrides every keycap label (key,
+     * function, layer, enter, shift, space and hints) and always wins over the
+     * automatic contrast; popup, menu and remaining strip texts keep the theme colors.
      */
-    fun forSettings(theme: KeyboardTheme, borderColor: String?): KeyboardPalette {
+    fun forSettings(
+        theme: KeyboardTheme,
+        borderColor: String?,
+        textColor: String? = null,
+    ): KeyboardPalette {
         val base = forTheme(theme)
-        val color = HexColor.toArgb(borderColor) ?: return base
-        val pressed = BloodTheme.lerpColor(
-            color,
-            0xFFFFFFFF.toInt(),
-            BORDER_PRESSED_WHITEN_FRACTION,
-        )
-        return when (theme) {
-            KeyboardTheme.BLOOD -> base.copy(
-                keyBorder = color,
-                functionBorder = pressed,
-                layerBorder = pressed,
-                enterBorder = pressed,
-                shiftOnceBorder = pressed,
-                shiftOnBorder = pressed,
-                pressedBorder = pressed,
-                popupBorder = color,
-                pressRevealStart = color,
-                pressRevealEnd = pressed,
+        val accent = HexColor.toArgb(borderColor)
+        val label = HexColor.toArgb(textColor)
+        if (accent == null && label == null) return base
+        val accentPressed = accent?.let {
+            BloodTheme.lerpColor(it, TEXT_ON_FILL_LIGHT, ACCENT_PRESSED_WHITEN_FRACTION)
+        }
+        var palette = base
+        if (accent != null && accentPressed != null) {
+            val accentText = contrastTextOn(accent)
+            val pressedText = contrastTextOn(accentPressed)
+            palette = when (theme) {
+                KeyboardTheme.BLOOD -> palette.copy(
+                    keyBorder = accent,
+                    functionBorder = accentPressed,
+                    layerBorder = accentPressed,
+                    enterBorder = accentPressed,
+                    shiftOnceBorder = accentPressed,
+                    shiftOnBorder = accentPressed,
+                    pressedBorder = accentPressed,
+                    popupBorder = accent,
+                    pressRevealStart = accent,
+                    pressRevealEnd = accentPressed,
+                )
+                KeyboardTheme.CLASSIC -> palette.copy(
+                    keyBorder = accent,
+                    functionBorder = accent,
+                    layerBorder = accent,
+                    enterBorder = accent,
+                    shiftOnceBorder = accent,
+                    shiftOnBorder = accent,
+                    pressedBorder = accentPressed,
+                    popupBorder = accent,
+                )
+            }
+            palette = palette.copy(
+                functionFill = accent,
+                layerFill = accent,
+                enterFill = accent,
+                shiftOnceFill = accent,
+                shiftOnFill = accentPressed,
+                stripPressedFill = accent,
+                popupSelectedFill = accent,
+                stripCorrectionText = accent,
             )
-            KeyboardTheme.CLASSIC -> base.copy(
-                keyBorder = color,
-                functionBorder = color,
-                layerBorder = color,
-                enterBorder = color,
-                shiftOnceBorder = color,
-                shiftOnBorder = color,
-                pressedBorder = pressed,
-                popupBorder = color,
+            if (label == null) {
+                palette = palette.copy(
+                    functionText = accentText,
+                    layerText = accentText,
+                    enterText = accentText,
+                    shiftOnceText = accentText,
+                    shiftOnText = pressedText,
+                )
+            }
+        }
+        if (label != null) {
+            palette = palette.copy(
+                keyText = label,
+                functionText = label,
+                layerText = label,
+                enterText = label,
+                shiftOnceText = label,
+                shiftOnText = label,
+                spaceText = label,
+                hintText = label,
             )
         }
+        return palette
     }
 }
 

@@ -1280,7 +1280,9 @@ class KeyboardController {
      * Arms an automatic ONCE only from OFF; never overrides a manual ON or manual ONCE.
      * Clearing the active start drops an automatic ONCE but keeps a manual shift.
      */
-    fun applyAutoCapitalize(active: Boolean) {
+    fun applyAutoCapitalize(active: Boolean): Boolean {
+        val previousShift = shift
+        val previousAuto = autoShift
         if (active) {
             if (shift == ShiftState.OFF) {
                 shift = ShiftState.ONCE
@@ -1290,6 +1292,7 @@ class KeyboardController {
             if (shift == ShiftState.ONCE) shift = ShiftState.OFF
             autoShift = false
         }
+        return shift != previousShift || autoShift != previousAuto
     }
 
     fun labelFor(key: KeySpec): String = when {

@@ -251,4 +251,229 @@ class BorderColorUiTest {
             assertEquals("#123456", persistedAgain.overrideOnClose)
         }
     }
+
+    @Test
+    fun targetDefaultsAndLabelsCoverAccentAndText() {
+        for (theme in KeyboardTheme.entries) {
+            assertEquals(BorderColorUi.defaultHex(theme), BorderColorUi.defaultHex(theme, ColorTarget.ACCENT))
+            assertEquals("#FFFFFF", BorderColorUi.defaultHex(theme, ColorTarget.TEXT))
+            assertEquals(
+                HexColor.format(KeyboardPalettes.forTheme(theme).keyText),
+                BorderColorUi.defaultHex(theme, ColorTarget.TEXT),
+            )
+        }
+        val withColors = KeyboardSettings(
+            borderColorBlood = "#00FF00",
+            borderColorClassic = "#AABBCC",
+            textColorBlood = "#112233",
+            textColorClassic = "#445566",
+        )
+        assertEquals("#00FF00", BorderColorUi.overrideHex(withColors, KeyboardTheme.BLOOD, ColorTarget.ACCENT))
+        assertEquals("#112233", BorderColorUi.overrideHex(withColors, KeyboardTheme.BLOOD, ColorTarget.TEXT))
+        assertEquals("#AABBCC", BorderColorUi.overrideHex(withColors, KeyboardTheme.CLASSIC, ColorTarget.ACCENT))
+        assertEquals("#445566", BorderColorUi.overrideHex(withColors, KeyboardTheme.CLASSIC, ColorTarget.TEXT))
+        assertEquals("#112233", BorderColorUi.effectiveHex(withColors, KeyboardTheme.BLOOD, ColorTarget.TEXT))
+        assertEquals("#445566", BorderColorUi.effectiveHex(withColors, KeyboardTheme.CLASSIC, ColorTarget.TEXT))
+        assertEquals("Por defecto", BorderColorUi.rowLabel(KeyboardSettings(), KeyboardTheme.BLOOD, ColorTarget.TEXT, "Por defecto"))
+        assertEquals("#112233", BorderColorUi.rowLabel(withColors, KeyboardTheme.BLOOD, ColorTarget.TEXT, "Por defecto"))
+        assertEquals("#445566", BorderColorUi.rowLabel(withColors, KeyboardTheme.CLASSIC, ColorTarget.TEXT, "Por defecto"))
+
+        val invalid = KeyboardSettings(textColorBlood = "bad", textColorClassic = "#00FF00AA")
+        assertNull(BorderColorUi.overrideHex(invalid, KeyboardTheme.BLOOD, ColorTarget.TEXT))
+        assertNull(BorderColorUi.overrideHex(invalid, KeyboardTheme.CLASSIC, ColorTarget.TEXT))
+        assertEquals("#FFFFFF", BorderColorUi.effectiveHex(invalid, KeyboardTheme.BLOOD, ColorTarget.TEXT))
+        assertEquals("#FFFFFF", BorderColorUi.effectiveHex(invalid, KeyboardTheme.CLASSIC, ColorTarget.TEXT))
+    }
+
+    @Test
+    fun textOverrideHelpersOnlyTouchTextColorTarget() {
+        val both = customized.copy(textColorBlood = "#112233", textColorClassic = "#445566")
+        val updatedBloodText = BorderColorUi.withOverride(both, KeyboardTheme.BLOOD, ColorTarget.TEXT, "#aBcDeF")
+        assertEquals(both.copy(textColorBlood = "#ABCDEF"), updatedBloodText)
+        assertEquals("#00FF00", updatedBloodText.borderColorBlood)
+        assertEquals("#445566", updatedBloodText.textColorClassic)
+
+        val updatedClassicText = BorderColorUi.withOverride(both, KeyboardTheme.CLASSIC, ColorTarget.TEXT, "#FFEEDD")
+        assertEquals(both.copy(textColorClassic = "#FFEEDD"), updatedClassicText)
+        assertEquals("#AABBCC", updatedClassicText.borderColorClassic)
+        assertEquals("#112233", updatedClassicText.textColorBlood)
+
+        val clearedBloodText = BorderColorUi.withOverride(both, KeyboardTheme.BLOOD, ColorTarget.TEXT, null)
+        assertEquals(both.copy(textColorBlood = null), clearedBloodText)
+        assertEquals("#00FF00", clearedBloodText.borderColorBlood)
+        assertEquals("#445566", clearedBloodText.textColorClassic)
+        assertEquals(
+            both.copy(textColorBlood = null),
+            BorderColorUi.withOverride(both, KeyboardTheme.BLOOD, ColorTarget.TEXT, "nope"),
+        )
+
+        val clearedAccent = BorderColorUi.withOverride(both, KeyboardTheme.BLOOD, ColorTarget.ACCENT, null)
+        assertEquals(both.copy(borderColorBlood = null), clearedAccent)
+        assertEquals("#112233", clearedAccent.textColorBlood)
+        assertEquals("#FFFFFF", BorderColorUi.withOverride(both, KeyboardTheme.CLASSIC, ColorTarget.TEXT, "#ffffff").textColorClassic)
+    }
+
+    @Test
+    fun paletteReflectsBothAccentAndTextOverridesAndDefaults() {
+        val defaults = KeyboardSettings()
+        for (theme in KeyboardTheme.entries) {
+            assertSame(KeyboardPalettes.forTheme(theme), BorderColorUi.palette(defaults, theme))
+        }
+        val both = customized.copy(textColorBlood = "#123456", textColorClassic = "#ABCDEF")
+        for (theme in KeyboardTheme.entries) {
+            val accent = BorderColorUi.overrideHex(both, theme, ColorTarget.ACCENT)
+            val text = BorderColorUi.overrideHex(both, theme, ColorTarget.TEXT)
+            assertEquals(
+                KeyboardPalettes.forSettings(theme, accent, text),
+                BorderColorUi.palette(both, theme),
+            )
+        }
+        val p = BorderColorUi.palette(both, KeyboardTheme.BLOOD)
+        assertEquals(0xFF123456.toInt(), p.keyText)
+        assertEquals(0xFF123456.toInt(), p.functionText)
+        assertEquals(0xFF123456.toInt(), p.enterText)
+        assertEquals(0xFF123456.toInt(), p.hintText)
+        assertEquals(0xFF00FF00.toInt(), p.functionFill)
+        assertEquals(0xFF00FF00.toInt(), p.keyBorder)
+    }
+
+    @Test
+    fun paletteFollowsThemeAndBothOverridesAcrossSettingsChanges() {
+        var settings = KeyboardSettings(theme = KeyboardTheme.BLOOD)
+        assertSame(KeyboardPalettes.BLOOD, BorderColorUi.palette(settings, settings.theme))
+
+        settings = settings.copy(textColorBlood = "#112233")
+        assertEquals(
+            KeyboardPalettes.forSettings(KeyboardTheme.BLOOD, null, "#112233"),
+            BorderColorUi.palette(settings, settings.theme),
+        )
+        settings = settings.copy(borderColorBlood = "#00FF00")
+        assertEquals(
+            KeyboardPalettes.forSettings(KeyboardTheme.BLOOD, "#00FF00", "#112233"),
+            BorderColorUi.palette(settings, settings.theme),
+        )
+
+        // Classic starts with its own defaults; Blood overrides never leak into it.
+        settings = settings.copy(theme = KeyboardTheme.CLASSIC)
+        assertSame(KeyboardPalettes.CLASSIC, BorderColorUi.palette(settings, settings.theme))
+        settings = settings.copy(textColorClassic = "#aAbBcC")
+        assertEquals(
+            KeyboardPalettes.forSettings(KeyboardTheme.CLASSIC, null, "#AABBCC"),
+            BorderColorUi.palette(settings, settings.theme),
+        )
+        settings = settings.copy(borderColorClassic = "#445566")
+        assertEquals(
+            KeyboardPalettes.forSettings(KeyboardTheme.CLASSIC, "#445566", "#AABBCC"),
+            BorderColorUi.palette(settings, settings.theme),
+        )
+        assertEquals(
+            KeyboardPalettes.forSettings(KeyboardTheme.BLOOD, "#00FF00", "#112233"),
+            BorderColorUi.palette(settings, KeyboardTheme.BLOOD),
+        )
+    }
+
+    @Test
+    fun statePreviewIncludesOtherStoredOverrideAndRespectsTarget() {
+        val both = customized.copy(textColorBlood = "#112233", textColorClassic = "#445566")
+        for (theme in KeyboardTheme.entries) {
+            val accent = BorderColorUi.overrideHex(both, theme, ColorTarget.ACCENT)!!
+            val text = BorderColorUi.overrideHex(both, theme, ColorTarget.TEXT)!!
+            val accentState = BorderColorState.initial(both, theme, ColorTarget.ACCENT)
+            assertEquals(ColorTarget.ACCENT, accentState.target)
+            assertEquals(accent, accentState.persistedOverride)
+            assertEquals(accent, accentState.selectedHex)
+            assertEquals(text, accentState.otherOverride)
+            assertEquals(KeyboardPalettes.forSettings(theme, accent, text), accentState.previewPalette())
+
+            val textState = BorderColorState.initial(both, theme, ColorTarget.TEXT)
+            assertEquals(ColorTarget.TEXT, textState.target)
+            assertEquals(text, textState.persistedOverride)
+            assertEquals(text, textState.selectedHex)
+            assertEquals(accent, textState.otherOverride)
+            assertFalse(textState.hasPendingChanges)
+            assertEquals(KeyboardPalettes.forSettings(theme, accent, text), textState.previewPalette())
+
+            val pending = textState.select("#FF00FF")
+            assertEquals("#FF00FF", pending.selectedHex)
+            assertEquals("#FF00FF", pending.previewOverride)
+            assertEquals("#FF00FF", pending.overrideOnClose)
+            assertTrue(pending.hasPendingChanges)
+            assertEquals(KeyboardPalettes.forSettings(theme, accent, "#FF00FF"), pending.previewPalette())
+
+            val committed = pending.commitSelection()
+            assertEquals("#FF00FF", committed.persistedOverride)
+            assertFalse(committed.hasPendingChanges)
+            assertEquals("#FF00FF", committed.overrideOnClose)
+            assertEquals(KeyboardPalettes.forSettings(theme, accent, "#FF00FF"), committed.previewPalette())
+
+            val accentPending = accentState.select("#00FFFF")
+            assertEquals(KeyboardPalettes.forSettings(theme, "#00FFFF", text), accentPending.previewPalette())
+        }
+    }
+
+    @Test
+    fun textStateDefaultsAndResetAreIndependentFromAccent() {
+        val both = customized.copy(textColorBlood = "#112233", textColorClassic = "#445566")
+        for (theme in KeyboardTheme.entries) {
+            val accent = BorderColorUi.overrideHex(both, theme, ColorTarget.ACCENT)!!
+            val text = BorderColorUi.overrideHex(both, theme, ColorTarget.TEXT)!!
+
+            val initial = BorderColorState.initial(KeyboardSettings(), theme, ColorTarget.TEXT)
+            assertNull(initial.persistedOverride)
+            assertEquals("#FFFFFF", initial.selectedHex)
+            assertFalse(initial.hasPendingChanges)
+            assertNull(initial.previewOverride)
+            assertNull(initial.overrideOnClose)
+            assertSame(KeyboardPalettes.forTheme(theme), initial.previewPalette())
+            assertSame(initial, initial.commitSelection())
+            val sameDefault = initial.select("#FFFFFF").commitSelection()
+            assertNull(sameDefault.overrideOnClose)
+            assertFalse(sameDefault.hasPendingChanges)
+            assertSame(KeyboardPalettes.forTheme(theme), sameDefault.previewPalette())
+
+            val accentOnly = KeyboardSettings(
+                borderColorBlood = "#00FF00",
+                borderColorClassic = "#AABBCC",
+            )
+            val accentOnlyState = BorderColorState.initial(accentOnly, theme, ColorTarget.TEXT)
+            val accentOnlyHex = BorderColorUi.overrideHex(accentOnly, theme, ColorTarget.ACCENT)
+            assertEquals(accentOnlyHex, accentOnlyState.otherOverride)
+            assertEquals(
+                KeyboardPalettes.forSettings(theme, accentOnlyHex, null),
+                accentOnlyState.previewPalette(),
+            )
+
+            val textState = BorderColorState.initial(both, theme, ColorTarget.TEXT)
+            val resetText = textState.reset()
+            assertNull(resetText.persistedOverride)
+            assertEquals("#FFFFFF", resetText.selectedHex)
+            assertFalse(resetText.hasPendingChanges)
+            assertNull(resetText.overrideOnClose)
+            assertNull(resetText.previewOverride)
+            assertEquals(accent, resetText.otherOverride)
+            assertEquals(KeyboardPalettes.forSettings(theme, accent, null), resetText.previewPalette())
+
+            val resetAccent = BorderColorState.initial(both, theme, ColorTarget.ACCENT).reset()
+            assertNull(resetAccent.persistedOverride)
+            assertEquals(BorderColorUi.defaultHex(theme), resetAccent.selectedHex)
+            assertEquals(text, resetAccent.otherOverride)
+            assertEquals(KeyboardPalettes.forSettings(theme, null, text), resetAccent.previewPalette())
+
+            // Negative: resetting one target never clears the other on settings.
+            val afterResetText = BorderColorUi.withOverride(both, theme, ColorTarget.TEXT, null)
+            assertEquals(accent, BorderColorUi.overrideHex(afterResetText, theme, ColorTarget.ACCENT))
+            assertEquals(null, BorderColorUi.overrideHex(afterResetText, theme, ColorTarget.TEXT))
+            assertEquals(
+                if (theme == KeyboardTheme.BLOOD) "#445566" else "#112233",
+                if (theme == KeyboardTheme.BLOOD) afterResetText.textColorClassic else afterResetText.textColorBlood,
+            )
+            val afterResetAccent = BorderColorUi.withOverride(both, theme, ColorTarget.ACCENT, null)
+            assertEquals(null, BorderColorUi.overrideHex(afterResetAccent, theme, ColorTarget.ACCENT))
+            assertEquals(text, BorderColorUi.overrideHex(afterResetAccent, theme, ColorTarget.TEXT))
+            assertEquals(
+                if (theme == KeyboardTheme.BLOOD) "#AABBCC" else "#00FF00",
+                if (theme == KeyboardTheme.BLOOD) afterResetAccent.borderColorClassic else afterResetAccent.borderColorBlood,
+            )
+        }
+    }
 }

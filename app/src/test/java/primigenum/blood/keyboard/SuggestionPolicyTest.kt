@@ -1799,6 +1799,50 @@ class SuggestionPolicyTest {
     }
 
     @Test
+    fun compositionReconcileKeepsCoherentTextAndRespectsAuthoritativeHost() {
+        assertEquals(
+            SelectionReconcile.Keep(9, 9, 9),
+            CompositionSync.reconcileSelection("hola", 9, 9, "hola", 9, 9, 9),
+        )
+        assertEquals(
+            SelectionReconcile.Keep(9, 9, 9),
+            CompositionSync.reconcileSelection("hola", 4, 4, "hola", 9, 9, 9),
+        )
+        assertEquals(
+            SelectionReconcile.Keep(9, 9, 9),
+            CompositionSync.reconcileSelection("hola", 0, 4, "hola", 9, 9, 9),
+        )
+        assertEquals(
+            SelectionReconcile.Clear,
+            CompositionSync.reconcileSelection("hola", 4, 4, "hola", 9, 4, 4),
+        )
+        assertEquals(
+            SelectionReconcile.Clear,
+            CompositionSync.reconcileSelection("hola", 0, 4, "hola", 9, 0, 4),
+        )
+        assertEquals(
+            SelectionReconcile.Clear,
+            CompositionSync.reconcileSelection("hola", 9, 9, "holo", 9, 9, 9),
+        )
+        assertEquals(
+            SelectionReconcile.Keep(9, 9, 9),
+            CompositionSync.reconcileSelection("hola", 4, 4, "hola", 9, null, null),
+        )
+        assertEquals(
+            SelectionReconcile.Keep(9, 9, 9),
+            CompositionSync.reconcileSelection("hola", 3, 3, "hola", 9, null, null),
+        )
+        assertEquals(
+            SelectionReconcile.Clear,
+            CompositionSync.reconcileSelection("hola", 0, 4, "hola", 9, null, null),
+        )
+        assertEquals(
+            SelectionReconcile.Clear,
+            CompositionSync.reconcileSelection("hola", 4, 4, "holo", 9, null, null),
+        )
+    }
+
+    @Test
     fun planRejectsOverflowWordsAndParserDetectsMidWord() {
         val longWord = "a".repeat(33)
         val overflow = TextContextParser.parse(longWord)

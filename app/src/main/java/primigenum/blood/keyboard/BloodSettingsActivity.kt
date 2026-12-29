@@ -94,6 +94,11 @@ class BloodSettingsActivity : Activity() {
     private var borderSampleView: View? = null
     private var borderValueView: TextView? = null
     private var borderChooseButton: Button? = null
+    private var borderResetButton: Button? = null
+    private var textSampleView: View? = null
+    private var textValueView: TextView? = null
+    private var textChooseButton: Button? = null
+    private var textResetButton: Button? = null
     private val keyShapeButtons = ArrayList<RadioButton>()
     private val packActivateButtons = ArrayList<RadioButton>()
     private var themeSwitching = false
@@ -364,49 +369,10 @@ class BloodSettingsActivity : Activity() {
                 typefaces.bodyMedium,
             ),
         )
-        val borderRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(48)
-        }
-        val sample = View(this).apply {
-            contentDescription = getString(R.string.settings_border_color)
-        }
-        borderRow.addView(
-            sample,
-            LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(10) },
-        )
-        val valueColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(4), dp(8), dp(4))
-        }
-        valueColumn.addView(
-            labelText(getString(R.string.settings_border_color), 14f, palette.textSecondary, typefaces.body),
-        )
-        val value = labelText("", 15f, palette.textPrimary, typefaces.bodyMedium)
-        valueColumn.addView(value)
-        borderRow.addView(valueColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val choose = actionButton(getString(R.string.settings_border_color_choose), trackBusy = true) {
-            showBorderColorDialog()
-        }
-        borderRow.addView(
-            choose,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ),
-        )
-        card.addView(
-            borderRow,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(4)
-            },
-        )
-        card.addView(bodyText(getString(R.string.settings_border_color_summary), 13f, palette.textSecondary))
-        borderSampleView = sample
-        borderValueView = value
-        borderChooseButton = choose
-        updateBorderColorRow()
+        addAppearanceColorRow(card, ColorTarget.ACCENT)
+        addDivider(card)
+        addAppearanceColorRow(card, ColorTarget.TEXT)
+        updateColorRows()
         addDivider(card)
 
         card.addView(
@@ -461,16 +427,119 @@ class BloodSettingsActivity : Activity() {
         content.addView(card, cardLayoutParams())
     }
 
-    private fun updateBorderColorRow() {
+    private fun addAppearanceColorRow(card: LinearLayout, target: ColorTarget) {
+        val labelRes = when (target) {
+            ColorTarget.ACCENT -> R.string.settings_border_color
+            ColorTarget.TEXT -> R.string.settings_text_color
+        }
+        val summaryRes = when (target) {
+            ColorTarget.ACCENT -> R.string.settings_border_color_summary
+            ColorTarget.TEXT -> R.string.settings_text_color_summary
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
+        }
+        val sample = View(this).apply {
+            contentDescription = getString(labelRes)
+        }
+        row.addView(
+            sample,
+            LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(10) },
+        )
+        val valueColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(4), dp(8), dp(4))
+        }
+        valueColumn.addView(
+            labelText(getString(labelRes), 14f, palette.textSecondary, typefaces.body),
+        )
+        val value = labelText("", 15f, palette.textPrimary, typefaces.bodyMedium)
+        valueColumn.addView(value)
+        row.addView(valueColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val choose = actionButton(getString(R.string.settings_border_color_choose), trackBusy = true) {
+            showColorDialog(target)
+        }
+        buttons.addView(
+            choose,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        val reset = actionButton(getString(R.string.settings_border_reset), trackBusy = true) {
+            resetColor(target)
+        }
+        buttons.addView(
+            reset,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(4) },
+        )
+        row.addView(
+            buttons,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        card.addView(
+            row,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(4)
+            },
+        )
+        card.addView(bodyText(getString(summaryRes), 13f, palette.textSecondary))
+        when (target) {
+            ColorTarget.ACCENT -> {
+                borderSampleView = sample
+                borderValueView = value
+                borderChooseButton = choose
+                borderResetButton = reset
+            }
+            ColorTarget.TEXT -> {
+                textSampleView = sample
+                textValueView = value
+                textChooseButton = choose
+                textResetButton = reset
+            }
+        }
+    }
+
+    private fun updateColorRows() {
         val theme = settings.theme
-        val override = BorderColorUi.overrideHex(settings, theme)
-        val color = HexColor.toArgb(override) ?: KeyboardPalettes.forTheme(theme).keyBorder
-        borderSampleView?.background = roundedDrawable(color, palette.fieldBorder, BloodTheme.RADIUS_CHIP_DP)
+        val base = KeyboardPalettes.forTheme(theme)
+        val defaultLabel = getString(R.string.settings_border_color_default)
+        val accentOverride = BorderColorUi.overrideHex(settings, theme, ColorTarget.ACCENT)
+        val accentColor = HexColor.toArgb(accentOverride) ?: base.keyBorder
+        borderSampleView?.background = roundedDrawable(accentColor, palette.fieldBorder, BloodTheme.RADIUS_CHIP_DP)
         borderValueView?.text = BorderColorUi.rowLabel(
             settings,
             theme,
-            getString(R.string.settings_border_color_default),
+            ColorTarget.ACCENT,
+            defaultLabel,
         )
+        borderResetButton?.visibility = if (accentOverride == null) View.GONE else View.VISIBLE
+        val textOverride = BorderColorUi.overrideHex(settings, theme, ColorTarget.TEXT)
+        val textColor = HexColor.toArgb(textOverride) ?: base.keyText
+        textSampleView?.background = roundedDrawable(textColor, palette.fieldBorder, BloodTheme.RADIUS_CHIP_DP)
+        textValueView?.text = BorderColorUi.rowLabel(
+            settings,
+            theme,
+            ColorTarget.TEXT,
+            defaultLabel,
+        )
+        textResetButton?.visibility = if (textOverride == null) View.GONE else View.VISIBLE
+    }
+
+    private fun resetColor(target: ColorTarget) {
+        val theme = settings.theme
+        if (BorderColorUi.overrideHex(settings, theme, target) == null) return
+        updateSettings(BorderColorUi.withOverride(settings, theme, target, null))
+        updateColorRows()
     }
 
     private fun addPacksCard() {
@@ -1605,8 +1674,10 @@ class BloodSettingsActivity : Activity() {
                     getString(R.string.settings_export_lexicon_success, words.size)
                 } else {
                     val now = LearningStore.currentEpochDay()
-                    val blocked = LearningBlocklistStore.load(filesDir, packId).toSet()
-                    val entries = LearningStore.load(filesDir, packId, now, blocked)
+                    val entries = LearningFileGate.withLock {
+                        val blocked = LearningBlocklistStore.load(filesDir, packId).toSet()
+                        LearningStore.load(filesDir, packId, now, blocked)
+                    }
                     writeExportFile(uri, UserDataTransfer.exportLearning(entries))
                     getString(R.string.settings_export_learning_success, entries.size)
                 }
@@ -1670,8 +1741,11 @@ class BloodSettingsActivity : Activity() {
                         }
                     } else {
                         val now = LearningStore.currentEpochDay()
-                        val blocked = LearningBlocklistStore.load(filesDir, packId).toSet()
-                        val current = LearningStore.load(filesDir, packId, now, blocked)
+                        val (blocked, current) = LearningFileGate.withLock {
+                            val loadedBlocked =
+                                LearningBlocklistStore.load(filesDir, packId).toSet()
+                            loadedBlocked to LearningStore.load(filesDir, packId, now, loadedBlocked)
+                        }
                         val parsed = UserDataTransfer.importLearning(current, text, now, blocked)
                         val error = parsed.error
                         if (error != null) {
@@ -1770,7 +1844,14 @@ class BloodSettingsActivity : Activity() {
                 else -> try {
                     saved = when (pending) {
                         is PendingImport.Lexicon -> UserLexiconStore.save(filesDir, currentPack, pending.result.words)
-                        is PendingImport.Learning -> LearningStore.save(filesDir, currentPack, pending.result.rows)
+                        is PendingImport.Learning -> {
+                            val rows = pending.result.rows
+                            LearningFileGate.withLock {
+                                val ok = LearningStore.save(filesDir, currentPack, rows)
+                                if (ok) LearningFileGate.markExternalChangeLocked()
+                                ok
+                            }
+                        }
                     }
                     if (saved && pending is PendingImport.Lexicon) {
                         // Imported lexicon words are manual: drop c/r rows for words now in
@@ -1858,6 +1939,9 @@ class BloodSettingsActivity : Activity() {
         for (button in keyShapeButtons) button.isEnabled = controlsEnabled
         for (button in packActivateButtons) button.isEnabled = controlsEnabled
         borderChooseButton?.isEnabled = controlsEnabled
+        borderResetButton?.isEnabled = controlsEnabled
+        textChooseButton?.isEnabled = controlsEnabled
+        textResetButton?.isEnabled = controlsEnabled
     }
 
     private fun openUrl(url: String) {
@@ -2007,11 +2091,23 @@ class BloodSettingsActivity : Activity() {
         statusView.text = text
     }
 
-    private fun showBorderColorDialog() {
+    private fun showColorDialog(target: ColorTarget) {
         if (isFinishing || isDestroyed || busy || themeSwitching) return
         colorDialog?.dismiss()
         val theme = settings.theme
-        var state = BorderColorState.initial(settings, theme)
+        var state = BorderColorState.initial(settings, theme, target)
+        val titleRes = when (target) {
+            ColorTarget.ACCENT -> R.string.settings_border_dialog_title
+            ColorTarget.TEXT -> R.string.settings_text_dialog_title
+        }
+        val previewDescriptionRes = when (target) {
+            ColorTarget.ACCENT -> R.string.settings_border_preview_description
+            ColorTarget.TEXT -> R.string.settings_text_preview_description
+        }
+        val resetLabelRes = when (target) {
+            ColorTarget.ACCENT -> R.string.settings_border_reset
+            ColorTarget.TEXT -> R.string.settings_text_reset
+        }
 
         val dialog = Dialog(this)
         val container = LinearLayout(this).apply {
@@ -2029,10 +2125,10 @@ class BloodSettingsActivity : Activity() {
             body,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        body.addView(sectionTitle(getString(R.string.settings_border_dialog_title)))
+        body.addView(sectionTitle(getString(titleRes)))
 
         val preview = BorderPreviewView(this).apply {
-            contentDescription = getString(R.string.settings_border_preview_description)
+            contentDescription = getString(previewDescriptionRes)
         }
         body.addView(
             preview,
@@ -2100,9 +2196,9 @@ class BloodSettingsActivity : Activity() {
         }
 
         fun persistOverride(override: String?) {
-            if (override == BorderColorUi.overrideHex(settings, theme)) return
-            updateSettings(BorderColorUi.withOverride(settings, theme, override))
-            updateBorderColorRow()
+            if (override == BorderColorUi.overrideHex(settings, theme, target)) return
+            updateSettings(BorderColorUi.withOverride(settings, theme, target, override))
+            updateColorRows()
         }
 
         fun selectFromWheel(hue: Float, saturation: Float) {
@@ -2142,7 +2238,7 @@ class BloodSettingsActivity : Activity() {
         }
 
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val reset = actionButton(getString(R.string.settings_border_reset), trackBusy = false) {
+        val reset = actionButton(getString(resetLabelRes), trackBusy = false) {
             state = state.reset()
             wheel.setColorHex(state.selectedHex)
             val hsv = ColorWheelMath.hexToHsv(state.selectedHex)

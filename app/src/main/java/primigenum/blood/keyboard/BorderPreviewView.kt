@@ -9,10 +9,12 @@ import android.util.AttributeSet
 import android.view.View
 
 /**
- * Compact live preview for the border-color dialog: a letter key, an Enter key, a
+ * Compact live preview for the color dialogs: a letter key, an Enter key, a
  * pressed key and a popup sample painted with the effective [KeyboardPalette].
- * It shows the chosen border C, the whiten-derived C' and keeps Blood's press
- * reveal / Classic's pressed palette untouched.
+ * It shows the chosen accent C and its derived C' on borders/fills, the label
+ * override on key texts and the untouched popup/pressed colors, so both color
+ * dialogs preview the whole palette derived from their draft plus the other
+ * stored override.
  */
 class BorderPreviewView @JvmOverloads constructor(
     context: Context,
@@ -46,7 +48,7 @@ class BorderPreviewView @JvmOverloads constructor(
     private val popupRect = RectF()
     private val cellRect = RectF()
 
-    /** Updates the preview palette; the wheel dialog calls this on every live change. */
+    /** Updates the preview palette; both color dialogs call this on every live change. */
     fun setPalette(theme: KeyboardTheme, palette: KeyboardPalette) {
         this.theme = theme
         this.palette = palette
@@ -88,11 +90,11 @@ class BorderPreviewView @JvmOverloads constructor(
         val keyWidth = (availableWidth - keyGap * 2f) / 3f
         if (keyWidth <= 0f) return
 
-        // Letter key: shows the selected border C in both themes.
+        // Letter key: shows the accent border and the label color override.
         keyRect.set(innerLeft, innerTop, innerLeft + keyWidth, innerTop + keysHeight)
         drawKey(canvas, keyRect, palette.keyFill, palette.keyBorder, palette.keyText, SAMPLE_LETTER)
 
-        // Enter key: derived C' border in Blood, C in Classic, straight from the palette.
+        // Enter key: accent fill/border and either the label override or contrast text.
         val enterLeft = innerLeft + keyWidth + keyGap
         keyRect.set(enterLeft, innerTop, enterLeft + keyWidth, innerTop + keysHeight)
         drawKey(canvas, keyRect, palette.enterFill, palette.enterBorder, palette.enterText, SAMPLE_ENTER)

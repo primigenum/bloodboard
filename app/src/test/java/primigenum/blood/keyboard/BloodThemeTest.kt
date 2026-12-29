@@ -351,15 +351,22 @@ class BloodThemeTest {
             assertSame(base, KeyboardPalettes.forSettings(theme, "#00FF00AA"))
             assertSame(base, KeyboardPalettes.forSettings(theme, "00FF00"))
             assertEquals(base, KeyboardPalettes.forSettings(theme, null))
+            assertSame(base, KeyboardPalettes.forSettings(theme, null, null))
+            assertSame(base, KeyboardPalettes.forSettings(theme, "", ""))
+            assertSame(base, KeyboardPalettes.forSettings(theme, "not-a-color", "#GGGGGG"))
+            assertSame(base, KeyboardPalettes.forSettings(theme, "#00FF00AA", "00FF00"))
+            assertEquals(base, KeyboardPalettes.forSettings(theme, null, null))
         }
     }
 
     @Test
-    fun bloodBorderOverrideDerivesPressedWhitenAndKeepsEverythingElse() {
+    fun bloodBorderOverrideDerivesPressedWhitenAndTintsAccentFills() {
         val base = KeyboardPalettes.BLOOD
         val color = 0xFF00FF00.toInt()
         val pressed = BloodTheme.lerpColor(color, 0xFFFFFFFF.toInt(), 0.15f)
         assertEquals(0xFF26FF26.toInt(), pressed)
+        val accentText = KeyboardPalettes.contrastTextOn(color)
+        val pressedText = KeyboardPalettes.contrastTextOn(pressed)
 
         val p = KeyboardPalettes.forSettings(KeyboardTheme.BLOOD, "#00ff00")
         assertEquals(color, p.keyBorder)
@@ -388,16 +395,38 @@ class BloodThemeTest {
                 popupBorder = color,
                 pressRevealStart = color,
                 pressRevealEnd = pressed,
+                functionFill = color,
+                layerFill = color,
+                enterFill = color,
+                shiftOnceFill = color,
+                shiftOnFill = pressed,
+                stripPressedFill = color,
+                popupSelectedFill = color,
+                stripCorrectionText = color,
+                functionText = accentText,
+                layerText = accentText,
+                enterText = accentText,
+                shiftOnceText = accentText,
+                shiftOnText = pressedText,
             ),
             p,
         )
         assertEquals(base.stripBorder, p.stripBorder)
+        assertEquals(base.stripMutedText, p.stripMutedText)
         assertEquals(base.currencyBorder, p.currencyBorder)
         assertEquals(base.currencyFill, p.currencyFill)
         assertEquals(base.currencyPressedFill, p.currencyPressedFill)
+        assertEquals(base.currencyText, p.currencyText)
         assertEquals(base.keyFill, p.keyFill)
-        assertEquals(base.functionFill, p.functionFill)
         assertEquals(base.keyText, p.keyText)
+        assertEquals(base.spaceText, p.spaceText)
+        assertEquals(base.hintText, p.hintText)
+        assertEquals(base.popupBackground, p.popupBackground)
+        assertEquals(base.popupText, p.popupText)
+        assertEquals(base.popupSelectedText, p.popupSelectedText)
+        assertEquals(base.wordChipFill, p.wordChipFill)
+        assertEquals(base.wordChipText, p.wordChipText)
+        assertEquals(base.wordUnderline, p.wordUnderline)
 
         // Constants stay untouched after deriving any override.
         assertEquals(BloodTheme.ACCENT, KeyboardPalettes.BLOOD.keyBorder)
@@ -413,11 +442,13 @@ class BloodThemeTest {
     }
 
     @Test
-    fun classicBorderOverrideDerivesOnlyPressedBorderAndKeepsEverythingElse() {
+    fun classicBorderOverrideDerivesPressedAccentWhitenAndTintsAccentFills() {
         val base = KeyboardPalettes.CLASSIC
         val color = 0xFF00FF00.toInt()
         val pressed = BloodTheme.lerpColor(color, 0xFFFFFFFF.toInt(), 0.15f)
         assertEquals(0xFF26FF26.toInt(), pressed)
+        val accentText = KeyboardPalettes.contrastTextOn(color)
+        val pressedText = KeyboardPalettes.contrastTextOn(pressed)
 
         val p = KeyboardPalettes.forSettings(KeyboardTheme.CLASSIC, "#00ff00")
         assertEquals(color, p.keyBorder)
@@ -440,16 +471,39 @@ class BloodThemeTest {
                 shiftOnBorder = color,
                 pressedBorder = pressed,
                 popupBorder = color,
+                functionFill = color,
+                layerFill = color,
+                enterFill = color,
+                shiftOnceFill = color,
+                shiftOnFill = pressed,
+                stripPressedFill = color,
+                popupSelectedFill = color,
+                stripCorrectionText = color,
+                functionText = accentText,
+                layerText = accentText,
+                enterText = accentText,
+                shiftOnceText = accentText,
+                shiftOnText = pressedText,
             ),
             p,
         )
         assertEquals(ClassicTheme.KEY_BORDER, p.stripBorder)
+        assertEquals(base.stripMutedText, p.stripMutedText)
         assertEquals(base.currencyBorder, p.currencyBorder)
         assertEquals(base.currencyFill, p.currencyFill)
         assertEquals(base.currencyPressedFill, p.currencyPressedFill)
+        assertEquals(base.currencyText, p.currencyText)
         assertEquals(base.keyFill, p.keyFill)
-        assertEquals(base.functionFill, p.functionFill)
+        assertEquals(base.keyText, p.keyText)
         assertEquals(base.pressedFill, p.pressedFill)
+        assertEquals(base.spaceText, p.spaceText)
+        assertEquals(base.hintText, p.hintText)
+        assertEquals(base.popupBackground, p.popupBackground)
+        assertEquals(base.popupText, p.popupText)
+        assertEquals(base.popupSelectedText, p.popupSelectedText)
+        assertEquals(base.wordChipFill, p.wordChipFill)
+        assertEquals(base.wordChipText, p.wordChipText)
+        assertEquals(base.wordUnderline, p.wordUnderline)
 
         // Without an override Classic keeps its red pressed/popup borders.
         assertSame(base, KeyboardPalettes.forSettings(KeyboardTheme.CLASSIC, null))
@@ -500,5 +554,157 @@ class BloodThemeTest {
         assertEquals(ClassicTheme.KEY_BORDER, classicBase.keyBorder)
         assertEquals(ClassicTheme.ACCENT, classicBase.pressedBorder)
         assertEquals(ClassicTheme.ACCENT, classicBase.popupBorder)
+    }
+
+    @Test
+    fun contrastTextOnPicksWhiteOrBlackByHigherWcagRatio() {
+        val white = 0xFFFFFFFF.toInt()
+        val black = 0xFF000000.toInt()
+        assertEquals(black, KeyboardPalettes.contrastTextOn(white))
+        assertEquals(white, KeyboardPalettes.contrastTextOn(black))
+        val samples = listOf(
+            "#000000", "#FFFFFF", "#FF0000", "#00FF00", "#0000FF",
+            "#FFFF00", "#00FFFF", "#FF00FF", "#3366CC", "#808080",
+            "#C0C0C0", "#0A0A0A", "#DC1F3A", "#F23652", "#2B1216",
+        )
+        for (raw in samples) {
+            val fill = HexColor.toArgb(raw)!!
+            val onWhite = BloodTheme.contrastRatio(white, fill)
+            val onBlack = BloodTheme.contrastRatio(black, fill)
+            val chosen = KeyboardPalettes.contrastTextOn(fill)
+            val chosenRatio = BloodTheme.contrastRatio(chosen, fill)
+            assertTrue("fill=$raw ratio=$chosenRatio", chosenRatio >= 4.5)
+            assertTrue("fill=$raw chosen=$chosen", chosenRatio >= maxOf(onWhite, onBlack) - 1e-9)
+            assertEquals(if (onWhite >= onBlack) white else black, chosen)
+        }
+    }
+
+    @Test
+    fun accentOnlyTintsAccentFillsAndDerivesReadableContrastText() {
+        val colors = listOf("#00FF00", "#3366CC", "#FFFF00", "#1A1A1A")
+        for (theme in KeyboardTheme.entries) {
+            val base = KeyboardPalettes.forTheme(theme)
+            for (raw in colors) {
+                val accent = HexColor.toArgb(raw)!!
+                val pressed = BloodTheme.lerpColor(accent, 0xFFFFFFFF.toInt(), 0.15f)
+                val p = KeyboardPalettes.forSettings(theme, raw)
+                assertEquals(accent, p.functionFill)
+                assertEquals(accent, p.layerFill)
+                assertEquals(accent, p.enterFill)
+                assertEquals(accent, p.shiftOnceFill)
+                assertEquals(pressed, p.shiftOnFill)
+                assertEquals(accent, p.stripPressedFill)
+                assertEquals(accent, p.popupSelectedFill)
+                assertEquals(accent, p.stripCorrectionText)
+                assertEquals(KeyboardPalettes.contrastTextOn(accent), p.functionText)
+                assertEquals(KeyboardPalettes.contrastTextOn(accent), p.layerText)
+                assertEquals(KeyboardPalettes.contrastTextOn(accent), p.enterText)
+                assertEquals(KeyboardPalettes.contrastTextOn(accent), p.shiftOnceText)
+                assertEquals(KeyboardPalettes.contrastTextOn(pressed), p.shiftOnText)
+                for (text in listOf(
+                    p.functionText,
+                    p.layerText,
+                    p.enterText,
+                    p.shiftOnceText,
+                )) {
+                    assertTrue(BloodTheme.contrastRatio(text, accent) >= 4.5)
+                }
+                assertTrue(BloodTheme.contrastRatio(p.shiftOnText, pressed) >= 4.5)
+                // Protected fields stay at their theme values.
+                assertEquals(base.keyFill, p.keyFill)
+                assertEquals(base.keyText, p.keyText)
+                assertEquals(base.spaceText, p.spaceText)
+                assertEquals(base.hintText, p.hintText)
+                assertEquals(base.stripBackground, p.stripBackground)
+                assertEquals(base.stripBorder, p.stripBorder)
+                assertEquals(base.stripDivider, p.stripDivider)
+                assertEquals(base.stripMutedText, p.stripMutedText)
+                assertEquals(base.currencyFill, p.currencyFill)
+                assertEquals(base.currencyBorder, p.currencyBorder)
+                assertEquals(base.currencyText, p.currencyText)
+                assertEquals(base.currencyPressedFill, p.currencyPressedFill)
+                assertEquals(base.currencyPressedBorder, p.currencyPressedBorder)
+                assertEquals(base.popupBackground, p.popupBackground)
+                assertEquals(base.popupText, p.popupText)
+                assertEquals(base.popupSelectedText, p.popupSelectedText)
+                assertEquals(base.wordChipFill, p.wordChipFill)
+                assertEquals(base.wordChipText, p.wordChipText)
+                assertEquals(base.wordUnderline, p.wordUnderline)
+            }
+        }
+    }
+
+    @Test
+    fun textColorOverrideChangesOnlyKeycapLabelsAndIgnoresInvalidAccent() {
+        val label = HexColor.toArgb("#FF8800")!!
+        for (theme in KeyboardTheme.entries) {
+            val base = KeyboardPalettes.forTheme(theme)
+            for (border in listOf(null, "", "not-a-color", "#00FF00AA")) {
+                val p = KeyboardPalettes.forSettings(theme, border, "#ff8800")
+                assertEquals(
+                    base.copy(
+                        keyText = label,
+                        functionText = label,
+                        layerText = label,
+                        enterText = label,
+                        shiftOnceText = label,
+                        shiftOnText = label,
+                        spaceText = label,
+                        hintText = label,
+                    ),
+                    p,
+                )
+                assertEquals(base.stripCorrectionText, p.stripCorrectionText)
+                assertEquals(base.stripPressedText, p.stripPressedText)
+                assertEquals(base.popupText, p.popupText)
+                assertEquals(base.popupSelectedText, p.popupSelectedText)
+                assertEquals(base.wordChipText, p.wordChipText)
+            }
+        }
+    }
+
+    @Test
+    fun textColorWinsOverDerivedContrastWhileAccentStillTintsFills() {
+        val accentRaw = "#00FF00"
+        val accent = HexColor.toArgb(accentRaw)!!
+        val label = HexColor.toArgb("#FFFFFF")!!
+        val derived = KeyboardPalettes.contrastTextOn(accent)
+        assertTrue("sample must differ from derived", derived != label)
+        for (theme in KeyboardTheme.entries) {
+            val base = KeyboardPalettes.forTheme(theme)
+            val accentOnly = KeyboardPalettes.forSettings(theme, accentRaw)
+            val both = KeyboardPalettes.forSettings(theme, accentRaw, "#ffffff")
+            assertEquals(accentOnly.functionFill, both.functionFill)
+            assertEquals(accentOnly.layerFill, both.layerFill)
+            assertEquals(accentOnly.enterFill, both.enterFill)
+            assertEquals(accentOnly.shiftOnceFill, both.shiftOnceFill)
+            assertEquals(accentOnly.shiftOnFill, both.shiftOnFill)
+            assertEquals(accentOnly.stripPressedFill, both.stripPressedFill)
+            assertEquals(accentOnly.popupSelectedFill, both.popupSelectedFill)
+            assertEquals(accentOnly.stripCorrectionText, both.stripCorrectionText)
+            assertEquals(accentOnly.keyBorder, both.keyBorder)
+            assertEquals(accentOnly.functionBorder, both.functionBorder)
+            assertEquals(accentOnly.pressedBorder, both.pressedBorder)
+            assertEquals(accentOnly.pressRevealStart, both.pressRevealStart)
+            assertEquals(accentOnly.pressRevealEnd, both.pressRevealEnd)
+            assertEquals(label, both.keyText)
+            assertEquals(label, both.functionText)
+            assertEquals(label, both.layerText)
+            assertEquals(label, both.enterText)
+            assertEquals(label, both.shiftOnceText)
+            assertEquals(label, both.shiftOnText)
+            assertEquals(label, both.spaceText)
+            assertEquals(label, both.hintText)
+            assertEquals(base.popupText, both.popupText)
+            assertEquals(base.popupSelectedText, both.popupSelectedText)
+            assertEquals(base.stripPressedText, both.stripPressedText)
+            assertEquals(accent, both.stripCorrectionText)
+        }
+        // Base palettes must never be mutated by override derivation.
+        assertEquals(BloodTheme.ACCENT, KeyboardPalettes.BLOOD.keyBorder)
+        assertEquals(BloodTheme.ACCENT, KeyboardPalettes.BLOOD.functionFill)
+        assertEquals(ClassicTheme.KEY_BORDER, KeyboardPalettes.CLASSIC.keyBorder)
+        assertEquals(ClassicTheme.SURFACE_ALT, KeyboardPalettes.CLASSIC.functionFill)
+        assertNull(KeyboardPalettes.CLASSIC.pressedText)
     }
 }

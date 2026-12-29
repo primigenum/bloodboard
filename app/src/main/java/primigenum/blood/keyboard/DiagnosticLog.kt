@@ -11,6 +11,7 @@ import java.io.FileOutputStream
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.Executor
 
 enum class DiagEvent {
     APP_START,
@@ -50,6 +51,7 @@ class DiagnosticLog(
     private val clock: () -> Long = { System.currentTimeMillis() },
     maxEvents: Int = DEFAULT_MAX_EVENTS,
     maxBytes: Int = DEFAULT_MAX_BYTES,
+    private val ioExecutor: Executor = Executor { it.run() },
 ) {
     private data class Entry(
         val epochMs: Long,
@@ -63,6 +65,7 @@ class DiagnosticLog(
     private val eventsFile = File(File(File(filesDir, ROOT_DIR), DIAG_DIR), FILE_NAME)
     private val maxEvents = maxEvents.coerceAtLeast(1)
     private val maxBytes = maxBytes.coerceAtLeast(0)
+    private var epoch = 0L
 
     // Appends in memory only (FIFO, dropping the oldest above maxEvents).
     // Callers decide when to flush(); never throws.
@@ -77,18 +80,36 @@ class DiagnosticLog(
         }
     }
 
-    // Persists atomically, dropping the oldest events (from memory and file)
-    // until the TSV fits maxBytes. If no event fits, only the magic line is
-    // written; if the magic line itself exceeds maxBytes, the file is written
-    // empty. Never throws.
+    // Persists atomically on the ioExecutor, dropping the oldest events (from
+    // memory and file) until the TSV fits maxBytes. If no event fits, only the
+    // magic line is written; if the magic line itself exceeds maxBytes, the
+    // file is written empty. A clear()/epoch bump before the task runs or writes
+    // discards the stale flush so it cannot resurrect cleared events. Never throws.
     fun flush() {
+        val scheduledEpoch = try {
+            synchronized(lock) { epoch }
+        } catch (_: Throwable) {
+            return
+        }
+        try {
+            ioExecutor.execute { runFlushTask(scheduledEpoch) }
+        } catch (_: Throwable) {
+            // Executor rejected (shutdown): the buffer stays for a later attempt.
+        }
+    }
+
+    private fun runFlushTask(scheduledEpoch: Long) {
         try {
             val text = synchronized(lock) {
+                if (epoch != scheduledEpoch) return
                 pruneToMaxBytesLocked()
                 val body = persistTextLocked()
                 if (utf8Size(body) <= maxBytes) body else ""
             }
-            writeAtomically(eventsFile, text)
+            // Re-check before writing; with a single-thread FIFO executor a later
+            // clear() also queues its delete after this task, so it cannot be undone.
+            val stillCurrent = synchronized(lock) { epoch == scheduledEpoch }
+            if (stillCurrent) writeAtomically(eventsFile, text)
         } catch (_: Throwable) {
             // Best-effort: an unwritable filesDir leaves the buffer untouched.
         }
@@ -121,17 +142,31 @@ class DiagnosticLog(
         }
     }
 
-    // Empties memory and removes the persisted file, ignoring errors.
+    // Empties memory immediately and removes the persisted file on the
+    // ioExecutor, ignoring errors. The epoch bump invalidates queued flushes so
+    // stale writes cannot resurrect cleared events; later events may persist.
     fun clear() {
+        val scheduledEpoch: Long
         try {
-            synchronized(lock) { events.clear() }
+            scheduledEpoch = synchronized(lock) {
+                events.clear()
+                epoch++
+                epoch
+            }
         } catch (_: Throwable) {
-            // Nothing to do: the next flush/load will resync from disk.
+            return
         }
         try {
-            eventsFile.delete()
+            ioExecutor.execute {
+                try {
+                    val stillCurrent = synchronized(lock) { epoch == scheduledEpoch }
+                    if (stillCurrent) eventsFile.delete()
+                } catch (_: Throwable) {
+                    // Best effort, same as flush.
+                }
+            }
         } catch (_: Throwable) {
-            // Best effort, same as flush.
+            // Executor rejected (shutdown): the next flush/load resyncs from disk.
         }
     }
 

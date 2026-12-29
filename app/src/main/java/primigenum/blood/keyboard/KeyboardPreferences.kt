@@ -20,6 +20,8 @@ class KeyboardPreferences internal constructor(
         currency = readString(KeyboardSettings.KEY_CURRENCY),
         borderColorBlood = readString(KeyboardSettings.KEY_BORDER_COLOR_BLOOD),
         borderColorClassic = readString(KeyboardSettings.KEY_BORDER_COLOR_CLASSIC),
+        textColorBlood = readString(KeyboardSettings.KEY_TEXT_COLOR_BLOOD),
+        textColorClassic = readString(KeyboardSettings.KEY_TEXT_COLOR_CLASSIC),
     )
 
     /** Uses commit so an activity or IME restart right after a toggle sees the new values. */
@@ -37,8 +39,10 @@ class KeyboardPreferences internal constructor(
         } else {
             editor.putString(KeyboardSettings.KEY_ACTIVE_PACK, activePack)
         }
-        putBorderColor(editor, KeyboardSettings.KEY_BORDER_COLOR_BLOOD, settings.borderColorBlood)
-        putBorderColor(editor, KeyboardSettings.KEY_BORDER_COLOR_CLASSIC, settings.borderColorClassic)
+        putColorOverride(editor, KeyboardSettings.KEY_BORDER_COLOR_BLOOD, settings.borderColorBlood)
+        putColorOverride(editor, KeyboardSettings.KEY_BORDER_COLOR_CLASSIC, settings.borderColorClassic)
+        putColorOverride(editor, KeyboardSettings.KEY_TEXT_COLOR_BLOOD, settings.textColorBlood)
+        putColorOverride(editor, KeyboardSettings.KEY_TEXT_COLOR_CLASSIC, settings.textColorClassic)
         return editor.commit()
     }
 
@@ -57,8 +61,8 @@ class KeyboardPreferences internal constructor(
         }
 
     /** Stores canonical #RRGGBB or removes the key so the theme default stays implicit. */
-    private fun putBorderColor(editor: SharedPreferences.Editor, key: String, raw: String?) {
-        val normalized = KeyboardSettings.parseBorderColor(raw)
+    private fun putColorOverride(editor: SharedPreferences.Editor, key: String, raw: String?) {
+        val normalized = HexColor.normalize(raw)
         if (normalized == null) {
             editor.remove(key)
         } else {

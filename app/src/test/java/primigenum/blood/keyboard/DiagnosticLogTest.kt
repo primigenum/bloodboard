@@ -8,7 +8,30 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+
+private class DiagManualExecutor : Executor {
+    private val tasks = ArrayDeque<Runnable>()
+    var rejected = false
+        private set
+    val pending: Int
+        get() = tasks.size
+
+    override fun execute(command: Runnable) {
+        if (rejected) throw RejectedExecutionException("shutdown")
+        tasks.addLast(command)
+    }
+
+    fun shutdown() {
+        rejected = true
+    }
+
+    fun drain() {
+        while (tasks.isNotEmpty()) tasks.removeFirst().run()
+    }
+}
 
 class DiagnosticLogTest {
 
@@ -402,6 +425,93 @@ class DiagnosticLogTest {
         assertEquals(50, eventLines(log.render(header())).size)
         log.flush()
         assertTrue(eventsFile().readBytes().size <= DiagnosticLog.DEFAULT_MAX_BYTES)
+    }
+
+    @Test
+    fun flushRunsOnInjectedExecutorAndWritesOnlyAfterDrain() {
+        val executor = DiagManualExecutor()
+        val log = DiagnosticLog(temp.root, ::clock, ioExecutor = executor)
+        log.record(DiagEvent.APP_START, value = 7, detail = 3)
+        log.flush()
+        assertFalse(eventsFile().exists())
+        assertEquals(1, executor.pending)
+        executor.drain()
+        assertEquals(0, executor.pending)
+        assertEquals(
+            "bloodboard-diag-v1\n${now}\tAPP_START\t7\t3\n",
+            eventsFile().readText(),
+        )
+    }
+
+    @Test
+    fun queuedFlushBeforeClearDoesNotResurrectClearedEvents() {
+        val executor = DiagManualExecutor()
+        val log = DiagnosticLog(temp.root, ::clock, ioExecutor = executor)
+        log.record(DiagEvent.APP_START, value = 1)
+        log.flush()
+        executor.drain()
+        assertTrue(eventsFile().readText().contains("\tAPP_START\t1\t0"))
+
+        log.record(DiagEvent.ENGINE_READY, value = 2)
+        log.flush()
+        log.clear()
+        assertEquals(0, log.eventCount())
+        assertTrue(eventsFile().isFile)
+        executor.drain()
+        assertFalse(eventsFile().exists())
+    }
+
+    @Test
+    fun eventRecordedAfterClearPersistsWhileStaleFlushIsDropped() {
+        val executor = DiagManualExecutor()
+        val log = DiagnosticLog(temp.root, ::clock, ioExecutor = executor)
+        log.record(DiagEvent.APP_START, value = 1)
+        log.flush()
+        executor.drain()
+
+        log.record(DiagEvent.ENGINE_READY, value = 2)
+        log.flush()
+        log.clear()
+        log.record(DiagEvent.ADD_WORD_FAILED, value = 3)
+        log.flush()
+        executor.drain()
+        assertEquals(
+            "bloodboard-diag-v1\n${now}\tADD_WORD_FAILED\t3\t0\n",
+            eventsFile().readText(),
+        )
+    }
+
+    @Test
+    fun clearDeletesFileOnlyWhenExecutorDrains() {
+        val executor = DiagManualExecutor()
+        val log = DiagnosticLog(temp.root, ::clock, ioExecutor = executor)
+        log.record(DiagEvent.APP_START, value = 1)
+        log.flush()
+        executor.drain()
+        assertTrue(eventsFile().isFile)
+
+        log.clear()
+        assertTrue(eventsFile().isFile)
+        executor.drain()
+        assertFalse(eventsFile().exists())
+    }
+
+    @Test
+    fun queuedFlushSurvivesExecutorShutdownWhileLaterFlushesAreRejected() {
+        val executor = DiagManualExecutor()
+        val log = DiagnosticLog(temp.root, ::clock, ioExecutor = executor)
+        log.record(DiagEvent.APP_START, value = 5)
+        log.flush()
+        executor.shutdown()
+        executor.drain()
+        assertEquals(
+            "bloodboard-diag-v1\n${now}\tAPP_START\t5\t0\n",
+            eventsFile().readText(),
+        )
+
+        log.record(DiagEvent.ENGINE_READY, value = 6)
+        log.flush()
+        assertFalse(eventsFile().readText().contains("ENGINE_READY"))
     }
 
     private companion object {

@@ -58,21 +58,27 @@ transicion (letra, borrado, frontera, seleccion, chip, campo, pack o ajustes) li
 la palabra desconocida y el menu. Subrayado best-effort en el texto del host
 (`EditorSession.compositionStyler`/`composingText`/`syncUnderlinedComposition`,
 `TecladoBloodService.styleComposingText`): `Editor.setComposingText(CharSequence)`
-envia `SpannableStringBuilder` con `UnderlineSpan` estandar (sin color ni otros
-spans) solo mientras la composicion actual coincide con `word.unknownWord` permitida
-(mismo gating; nunca en password/restringidos/`noSuggestions`/
-`noPersonalizedLearning`/sugerencias desactivadas), `String` plano en el resto y
-fallback a texto plano si crear el span lanza `RuntimeException`; la presentacion
-se concilia tras cada resultado del motor (solo se reenvia cuando cambia respecto a
-lo ya presentado al host: subrayado si la palabra desconocida coincide, plano si
-desaparece la marca con composicion viva), al desaparecer la marca con
+envia `SpannableStringBuilder` con `UnderlineSpan` estandar y `ForegroundColorSpan`
+con el color de peligro del tema activo (`wordUnderline`, Blood `#FF4057`), ambos
+`SPAN_EXCLUSIVE_EXCLUSIVE`, solo mientras la composicion actual coincide con
+`word.unknownWord` permitida (mismo gating; nunca en password/restringidos/
+`noSuggestions`/`noPersonalizedLearning`/sugerencias desactivadas), `String` plano en
+el resto y fallback a texto plano si crear los spans lanza `RuntimeException`; la
+presentacion se concilia tras cada resultado del motor (solo se reenvia cuando cambia
+respecto a lo ya presentado al host: subrayado rojo si la palabra desconocida
+coincide, plano si desaparece la marca con composicion viva), con
+`hostCompositionVerified` previo (cursor colapsado al final, region reportada por el
+host igual o desconocida y `textBeforeCursor(composed.length) == composed`) para no
+reescribir una region del host mas ancha o desplazada, actualizando
+`selStart`/`selEnd`/`compositionCursor` al enviar; al desaparecer la marca con
 composicion viva se restaura plano sin enviar `setComposingText("")`, y un
 `setComposingText` que devuelve `false` no marca la presentacion y se reintenta en
 el siguiente resultado. Limitacion Android: el subrayado ondulado garantizado solo
-se dibuja en la franja del teclado; el host puede ignorar el span o pintar su propio
-subrayado recto; las palabras ya confirmadas no se subrayan y no hay popup sobre el
-texto de otra app. Las trazas
-`bloodboard-traces-v1` no cambian: aplicar una fila del menu emite `CHIP` o
+se dibuja en la franja del teclado; desde un IME no hay API para pintar ondulado rojo
+en el texto de otra app, el host puede ignorar los spans (o pintar su propio
+subrayado recto) y el color rojo del texto en el host es best-effort; las palabras ya
+confirmadas no se subrayan y no hay popup sobre el texto de otra app. Las trazas
+`bloodboard-traces-v2`: aplicar una fila del menu emite `CHIP` o
 `ADD_WORD` con `slot` omitido y el hueco de palabra desconocida cuenta como `null`
 en el estado.
 
@@ -115,7 +121,15 @@ doble espacio antes de espacio/puntuacion, no sustituye palabras de mas de 32
 escalares, tolera reentrada de callbacks y `deleteSurroundingText=false`,
 deduplica peticiones por posicion (ocurrencias identicas) y sincroniza la
 composicion con `expectedCursor`; un resultado tardio tras cambiar la seleccion se
-descarta.
+descarta. `onUpdateSelection` tolera callbacks atrasados, offsets obsoletos o regiones
+`candidates` mas anchas: si la comprobacion estricta falla,
+`CompositionSync.reconcileSelection` conserva la composicion solo cuando
+`textBeforeCursor(composition.length) == composition` y la seleccion real del host esta
+colapsada al final o dentro de la composicion (sin seleccion del host manda el
+texto si el callback llega colapsado; un rango en el callback resetea);
+solo resetea cuando el texto real o la posicion indican cambio real (rango, cursor
+fuera de la palabra, texto distinto) y emite `HOST reset_composition` al cerrar una
+region residual del host.
 
 Chip `PREFIX` y composicion verificada (`SuggestionPolicy.ChipCommit.decide`,
 `EditorSession.tapChip`, `TecladoBloodService`): un `PREFIX` sin composicion activa
@@ -127,13 +141,23 @@ casos sin composicion activa se ignoran. Con composicion activa verificada el ch
 decide `Insert` (tambien `PREFIX`), y `NEXT_WORD` sin composicion sigue con
 `Insert`. Antes de aplicar un chip la composicion local solo cuenta si
 `editor.textBeforeCursor(composition.length) == composition`; si no coincide se
-limpia (reset local, `finishComposingText`, resync) y el chip se decide como sobre
-palabra confirmada. Con composicion verificada el chip se aplica de forma
-determinista: borra la composicion con `deleteSurroundingText(composition.length, 0)`
-y luego `commitText`; si el borrado devuelve `false` cae al `commitText` actual (el
-host sustituye la composicion). Si `commitText` falla tras borrar, `Replace` restaura
-la palabra original (`editor.commitText(original)`) e `Insert` restaura la composicion
-borrada con `commitText(localComposition)`; la palabra nunca se pierde. Con composicion local vacia `tapChip` cierra una composicion residual del host con `finishComposingText` antes de `Replace`/`Insert`, `commitBoundary` la cierra tras un `commitText` correcto y `onUpdateSelection` con region `candidates` no vacia la cierra; con composicion activa se mantiene `deleteSurroundingText` sin `finishComposingText`. `deleteBackward`
+limpia (`resetComposition` + `finishComposingText` + resync) y el chip se decide como
+sobre palabra confirmada. Con decision `Replace`/`Insert` el chip se aplica de forma
+verificada: primero cierra la composicion del host (`finishComposingText`; si falla o
+el texto antes del cursor no se puede leer, no se escribe y se conserva la proteccion
+`hostCompositionUncertain` hasta un callback autoritativo o hasta que una escritura
+posterior acote la region con `setComposingRegion` aceptado), luego borra con
+`deleteSurroundingText` solo si el texto real termina en la palabra/composicion,
+comprueba cuanto borro el host (`extractedSelection` o inferencia por el prefijo del
+texto capturado) y restaura lo perdido si borro de menos o de mas; al commitear
+verifica que el texto real antes del cursor es el prefijo esperado mas el chip y, si
+el host conservo una region mas ancha y sustituyo texto previo, retira lo insertado y
+restaura la ventana capturada antes de abortar. Si `commitText` falla, `Replace`
+restaura la palabra original e `Insert` la composicion borrada; un chip ignorado emite
+`HOST chip_apply` con `decision: Ignore` y `delete_count: 0`. Con composicion local
+vacia `tapChip` cierra una composicion residual del host con `finishComposingText`
+antes de `Replace`/`Insert`, `commitBoundary` la cierra tras un `commitText` correcto
+y `onUpdateSelection` con region `candidates` no vacia la cierra. `deleteBackward`
 no es optimista: si `setComposingText(remaining)` devuelve `false` no avanza
 composicion ni cursor, resincroniza y, si el texto real ya no contiene la composicion
 local, la limpia con `resetComposition` + `finishComposingText`. `commitLetter` con
@@ -143,11 +167,33 @@ completa con `setComposingRegion(cursor - word.length, cursor)` +
 `WordSession.readopt(word, letter)` + `setComposingText(palabra + letra)` para que el
 motor reciba `ForWord` de la palabra completa; si el host no soporta
 `setComposingRegion` (devuelve `false`) cae al comportamiento anterior (composicion
-solo con la letra) y si `setComposingText` falla tras marcar region cierra con
+solo con la letra); si devuelve `true` pero ignora la region y duplica la insercion,
+la retira y vuelve al camino de solo la letra cuando puede cerrar y limpiar (si no,
+no escribe mas), y si `setComposingText` falla tras marcar region cierra con
 `finishComposingText`, limpia la composicion local y recalcula sugerencias sobre el
 texto confirmado. `FieldStartTracker` evita resetear composicion/estado en
 `beginField` cuando `onStartInput`/`onStartInputView` llegan con `restarting=true` y
-la misma conexion activa; `endField` lo limpia.
+la misma conexion activa; `endField` lo limpia. Las escrituras directas del servicio
+(`noSuggestions` o sugerencias apagadas) pasan por `prepareHostForDirectWrite` y se
+omiten si el host no queda en un estado seguro.
+
+Coste de lecturas y seleccion acotada (`EditorSession`, `TecladoBloodService`):
+`extractedSelection` pide `ExtractedTextRequest` acotado (`flags = 0`,
+`EXTRACTED_TEXT_HINT_MAX_CHARS = 4096`, `EXTRACTED_TEXT_HINT_MAX_LINES = 1`) y solo
+consume los offsets (`extractedSelectionOffsets`: `startOffset + selectionStart/End`;
+si el host ignora los hints, los offsets siguen siendo correctos); nunca hace
+lecturas de 1 M ni usa el texto extraido. Las lecturas de contexto se acotan a
+`HOST_TEXT_LIMIT = 4096`; con `ExtractedText` nulo la seleccion cae a `-1..-1`
+(sin seleccion conocida) y en campos largos los chips se verifican por sufijo
+acotado; con ventana truncada sin caret real no se restaura a ciegas y se aborta.
+Cada accion reutiliza una unica pareja de lecturas `textBeforeCursor`/
+`textAfterCursor` cacheada por seleccion (invalidada en escrituras; reutilizada
+en la accion siguiente confirmada) que alimenta a la vez el snapshot de traza, la
+composicion y la peticion; con trazas activas no se hace ningun IPC extra respecto
+a trazas apagadas (el snapshot de texto se deriva de las lecturas ya hechas).
+`onUpdateSelection` tiene fast path sin lecturas ni peticiones cuando el callback es
+el ack de la ultima escritura propia o un duplicado del estado actual (evita
+auto-mayuscula y trabajo derivado en cada ack).
 
 La tecla de moneda es una sola tecla al final de la fila 1 de la pag. 1 (id
 `sym_currency`, indice 9): su etiqueta y lo que inserta al pulsarla es la moneda
@@ -168,8 +214,8 @@ tras «Tecla de idioma» y al final de la tarjeta, hay un dropdown `Spinner` «M
 predeterminada» con las 4 opciones que persiste en `bloodboard_settings` (clave
 `currency`, valores `eur`/`usd`/`gbp`/`jpy`) y actualiza el teclado en vivo sin
 recrear la Activity; el desplegable se deshabilita con los demas controles
-mientras hay operaciones o cambio de tema. Tema, color del borde y forma de teclas
-viven en la tarjeta APARIENCIA (ver abajo).
+mientras hay operaciones o cambio de tema. Tema, color de acento, color de la letra y
+forma de teclas viven en la tarjeta APARIENCIA (ver abajo).
 
 Diccionario de usuario y aprendizaje local por pack activo. Con `Sugerencias`
 activo, sin `noSuggestions`/`noPersonalizedLearning`, motor `READY` y pack activo,
@@ -192,7 +238,9 @@ sigue las reglas de mas abajo (N=3 confirmaciones de palabras nuevas), respeta e
 interruptor `learning_enabled` (default on), `Sugerencias`, flags y campos
 restringidos (ver Privacidad), y no aprende en seleccion, borrados, cursor ni
 sugerencias apagadas; debounce 750 ms con flush al cambiar de campo/pack y en
-`onDestroy`. El `count` almacenado es el peso en `lastSeenEpochDay` y el decaimiento
+`onDestroy`, siempre en un ejecutor de fondo ordenado (`blood-learning`, un hilo;
+`onDestroy` no bloquea el hilo principal: encola el flush pendiente y el shutdown
+deja terminar las tareas ya encoladas). El `count` almacenado es el peso en `lastSeenEpochDay` y el decaimiento
 se deriva al leer/registrar/rankear/replay con `effectiveCount(count, lastSeen,
 today)` (semi-vida fija `HALF_LIFE_DAYS=30`: `count ushr (dias/30)`, bloques
 parciales y dias futuros no decaen, >=31 bloques -> 0); `record` decae la fila
@@ -232,10 +280,25 @@ filas y lista negra. Cada operacion emite
 try/catch y el servicio (`RECEIVER_NOT_EXPORTED` en API 33+) recarga, limpia cache
 y reaplica (`replayPersonal`).
 
-Promocion automatica al diccionario (`LearningPromotionStore`, logica pura).
-Una palabra nueva (no en `lexicon.txt`, desconocida del pack via
+Concurrencia con Ajustes (`LearningFileGate`, `LearningPersistence`): todo I/O de
+`learning.tsv` y `learning_blocklist.txt` (`LearningStore`/`LearningBlocklistStore`,
+lecturas/escrituras de export/import y `deleteLearningWord`/`clearLearning`/
+`snapshot` de `UserDataManager`) pasa por el lock reentrante de `LearningFileGate`;
+las escrituras externas de Ajustes incrementan un epoch externo (`markExternalChangeLocked`)
+bajo el mismo lock. `LearningPersistence` lleva `stateGateEpoch` y `generation`: los
+saves se capturan en main en orden y se ejecutan FIFO en `blood-learning`, bajo el
+lock del gate, solo si `generation` y epoch siguen vigentes (si no, el snapshot se
+descarta sin escribir y sin limpiar `dirty`); un save en vuelo termina antes de un
+clear/import/delete externo y los saves/reloads obsoletos no resucitan filas
+borradas. El flush de otro pack A->B sigue completandose. `reload` lee bajo lock y
+captura el epoch en la misma seccion critica; en main descarta el resultado si el
+epoch cambio.
+
+Promocion automatica al diccionario (`LearningPromotionStore`, logica pura,
+`PromotionQueue`). Una palabra nueva (no en `lexicon.txt`, desconocida del pack via
 `BloodEngine.isKnown` — consulta sincrona acotada que se ejecuta en el hilo
-`blood-engine` con timeout `IS_KNOWN_TIMEOUT_MS=500` y `false` conservador —, no
+`blood-engine` con timeout `IS_KNOWN_TIMEOUT_MS=500` y `false` conservador; el
+servicio solo la invoca desde su hilo de promocion —, no
 bloqueada, solo letras Unicode con 2..32 escalares y
 `UserLexiconStore.isValidWord`) suma una confirmacion por cada commit de frontera
 (`onCommitText` con `outcome.word` no vacio y `!outcome.hadSelection`) o Enter
@@ -257,7 +320,14 @@ eliminan (pasa a manual); `r` y `knownInPack` son no-op. Si falla el guardado de
 lexico no hay cambio; si falla promociones tras guardar el lexico se revierte el
 lexico y, si la reversion tambien falla, se emite `USER_DATA_SAVE_FAILED` (value 1,
 detail 3) y el servicio recarga la personalizacion; si el lexico cambia el servicio
-llama `applyPersonalData()` sin reiniciar el motor. `save` es atomico, omite
+llama `applyPersonalData()` sin reiniciar el motor. La confirmacion no corre en el
+hilo principal: `confirmPromotion` captura pack, palabra y dia en la frontera/Enter y
+encola en `PromotionQueue` (hilo de fondo unico `promotion-worker`, orden FIFO);
+`isKnown` y `LearningPromotionStore.confirm` (con `fsync`) se ejecutan alli, y los
+diagnosticos y el `applyPersonalData()` al cambiar el lexico se publican al hilo
+principal; el hilo de UI nunca espera `isKnown` ni I/O, las confirmaciones encoladas
+no se pierden (el shutdown deja terminar las ya encoladas) y un fallo solo emite diag.
+`save` es atomico, omite
 reescritura si los bytes formateados son identicos, caduca candidatas `c` con
 `today - lastSeen > 90` dias (nunca `a`/`r`) y poda por encima de 4000 filas solo
 filas no protegidas (nunca `a` con palabra en el lexico) por `(count asc,
@@ -303,45 +373,59 @@ y no persistente. Con pack activo Exportar e Importar estan siempre visibles y
 `Borrar` por palabra solo al activarlo; sin pack activo se ocultan resumen,
 interruptor, acciones y lista; botones por palabra con `trackBusy`.
 
-Tarjeta APARIENCIA y color del borde por tema. En Ajustes, tras TECLADO, la
-tarjeta APARIENCIA contiene: Tema (Blood | Clasico), «Personalización de «<Tema>»»
-(fila «Color del borde» con muestra y valor: hex o «Por defecto», y boton «Elegir
-color» que abre el dialogo) y Forma de teclas (Gota | Cuadrado | Redondo,
+Tarjeta APARIENCIA, color de acento y color de la letra por tema. En Ajustes, tras
+TECLADO, la tarjeta APARIENCIA contiene: Tema (Blood | Clasico), «Personalización de
+«<Tema>»» con dos filas («Color de acento» y «Color de la letra»; cada una con
+muestra, valor hex o «Por defecto», boton «Elegir color» que abre su dialogo y, si hay
+override, boton en linea «Restablecer») y Forma de teclas (Gota | Cuadrado | Redondo,
 compartida por ambos temas). TECLADO conserva autocorreccion, sugerencias, tecla
-de idioma y moneda; ya no contiene Tema ni Forma. El override de color del borde
-se guarda por tema en `bloodboard_settings` con las claves `border_color_blood` y
-`border_color_classic` (`KeyboardSettings.KEY_BORDER_COLOR_BLOOD`/
-`KEY_BORDER_COLOR_CLASSIC`, `BorderColorUi`); valor canonico `#RRGGBB` en
-mayusculas (`HexColor.normalize`/`KeyboardSettings.parseBorderColor`, solo 6
+de idioma y moneda; ya no contiene Tema ni Forma. Los overrides se guardan por tema
+en `bloodboard_settings` con las claves `border_color_blood`/`border_color_classic`
+(acento) y `text_color_blood`/`text_color_classic` (letra) (`KeyboardSettings.KEY_*`,
+`ColorTarget`, `BorderColorUi`); valor canonico `#RRGGBB` en mayusculas
+(`HexColor.normalize`/`KeyboardSettings.parseBorderColor`/`parseTextColor`, solo 6
 digitos hex tras `#`, sin trim, alfa ni formas cortas); ausente, `null` o invalido
-equivale al borde por defecto del tema (`BorderColorUi.defaultHex` = `keyBorder`
-de la paleta base: Blood `#DC1F3A`, Classic `#343230`) y al guardar un `null`
-`KeyboardPreferences.putBorderColor` elimina la clave. `KeyboardPalettes.forSettings`
-devuelve la paleta base intacta si no hay override o es invalido; con override
-valido `C` conserva rellenos, textos, tecla de moneda dorada (`CURRENCY_*`),
-linea de la franja (`stripBorder`) y radios, y deriva los bordes: en Blood
-`keyBorder=C`, `functionBorder`/`layerBorder`/`enterBorder`/`shiftOnceBorder`/
-`shiftOnBorder`/`pressedBorder=C'` con `C'=lerp(C, blanco, 0.15)`,
-`popupBorder=C` y revelado al pulsar `pressRevealStart=C`->`pressRevealEnd=C'`;
-en Classic `keyBorder`/`functionBorder`/`layerBorder`/`enterBorder`/
-`shiftOnceBorder`/`shiftOnBorder`/`popupBorder=C` y `pressedBorder=C'`. Sin
-override la paleta base no cambia (Classic mantiene pressed/popup rojos). Cada
-tema recuerda su color al cambiar de Tema y el IME aplica el cambio en vivo
-(`BloodKeyboardView.setSettings` detecta el override activo).
+equivale al valor por defecto del tema (`BorderColorUi.defaultHex`: acento =
+`keyBorder` de la paleta base, Blood `#DC1F3A`, Classic `#343230`; letra = `keyText`
+del tema) y al guardar un `null` `KeyboardPreferences.putColorOverride` elimina la
+clave. `KeyboardPalettes.forSettings(theme, borderColor, textColor)` devuelve la
+paleta base intacta (mismos valores que `forTheme`) si no hay override valido; con
+acento valido `C` conserva fondos, `keyFill` de letras, tecla de moneda dorada
+(`CURRENCY_*`), `word*` (el subrayado de palabra desconocida sigue en rojo de
+peligro), linea de la franja (`stripBorder`), radios y textos de popups/menu, y
+aplica `C` a bordes y rellenos: en Blood `keyBorder=C`, `functionBorder`/`layerBorder`/
+`enterBorder`/`shiftOnceBorder`/`shiftOnBorder`/`pressedBorder=C'` con
+`C'=lerp(C, blanco, 0.15)`, `popupBorder=C` y revelado al pulsar
+`pressRevealStart=C`->`pressRevealEnd=C'`; en Classic `keyBorder`/`functionBorder`/
+`layerBorder`/`enterBorder`/`shiftOnceBorder`/`shiftOnBorder`/`popupBorder=C` y
+`pressedBorder=C'`; en ambos temas `functionFill`/`layerFill`/`enterFill`/
+`shiftOnceFill`/`stripPressedFill`/`popupSelectedFill`/`stripCorrectionText=C` y
+`shiftOnFill=C'` (Mayus off/once/on, Borrar, ?123, Intro, chip pulsado, fila
+seleccionada del menu/popup y texto de correccion de la franja usan el acento). Si hay
+acento y no hay color de letra, los textos sobre rellenos tintados (`functionText`/
+`layerText`/`enterText`/`shiftOnceText`/`shiftOnText`) eligen blanco o negro por mayor
+contraste WCAG (`contrastTextOn`); si hay color de letra `T`, sobrescribe todos los
+textos de teclas (`keyText`, `functionText`, `layerText`, `enterText`, `shiftOnceText`,
+`shiftOnText`, `spaceText`, `hintText`) y manda sobre el auto-contraste; popups, menu y
+resto de textos de la franja conservan los del tema. Sin overrides la paleta base no
+cambia (Classic mantiene pressed/popup rojos). Cada tema recuerda sus dos colores al
+cambiar de Tema y el IME aplica los cambios en vivo (`BloodKeyboardView.setSettings`
+detecta tema, acento o letra).
 
-Dialogo «Color del borde» (`BloodSettingsActivity`, `BorderColorUi`,
-`BorderPreviewView`, `ColorWheelView`, `ColorWheelMath`, `DialogLayout`): preview
-en vivo, rueda HSV (hue 0-360 grados horario desde +X, saturacion por distancia
-al centro), deslizador Brillo 0-100, muestra + hex; Restablecer borra solo la
-clave del tema activo y vuelve a su borde por defecto; Hecho cierra. Guarda al
-soltar rueda o brillo, al Restablecer y al cerrar (BACK, toque fuera o arrastre
-sin soltar); abrir y cerrar sin cambios no crea claves
-(`BorderColorState.hasPendingChanges`/`overrideOnClose`). La ventana se acota al
-area segura con `DialogLayout.dialogHeight` (min(90% de pantalla, alto seguro -
-margen) y ancho 92%), el ScrollView usa peso 1 y los botones quedan en un pie fijo
-siempre visible (probado en 1280x800). Cubierto por `ColorWheelMathTest` (18),
-`BorderColorUiTest` (13), `DialogLayoutTest` (6) y ampliaciones en
-`KeyboardSettingsTest` (20) y `BloodThemeTest` (21).
+Dialogos «Color de acento» y «Color de la letra» (`BloodSettingsActivity`,
+`BorderColorUi`, `BorderPreviewView`, `ColorWheelView`, `ColorWheelMath`,
+`DialogLayout`): preview en vivo con ambos overrides (letra, Enter, pulsada y popup),
+rueda HSV (hue 0-360 grados horario desde +X, saturacion por distancia al centro),
+deslizador Brillo 0-100, muestra + hex; Restablecer borra solo la clave del tema y
+objetivo activos y vuelve a su valor por defecto (en el dialogo de letra se rotula
+«Restablecer letra»); Hecho cierra. Guarda al soltar rueda o brillo, al Restablecer y
+al cerrar (BACK, toque fuera o arrastre sin soltar); abrir y cerrar sin cambios no
+crea claves (`BorderColorState.hasPendingChanges`/`overrideOnClose`). La ventana se
+acota al area segura con `DialogLayout.dialogHeight` (min(90% de pantalla, alto
+seguro - margen) y ancho 92%), el ScrollView usa peso 1 y los botones quedan en un pie
+fijo siempre visible (probado en 1280x800). Cubierto por `ColorWheelMathTest` (18),
+`BorderColorUiTest` (19), `DialogLayoutTest` (6) y ampliaciones en
+`KeyboardSettingsTest` (23) y `BloodThemeTest` (25).
 
 Diagnostico tecnico y trazas de escritura (`DiagnosticLog.kt`, `TypingTrace.kt`,
 `TracePrivacy.kt`, `EditorSession`, `BloodSettingsActivity`, `TecladoBloodService`).
@@ -357,19 +441,50 @@ excepcion; formato `bloodboard-diag-v1` en `filesDir/teclado_blood/diag/events.t
 tope 500 eventos y 64 KiB (poda los mas antiguos), escritura atomica
 `.tmp`+`fsync`+rename y lectura que tolera lineas corruptas o truncadas;
 `recordDiag` agrupa escrituras con flush diferido de 750 ms y `onDestroy` hace
-flush. Las trazas de escritura son opt-in (`KeyboardPreferences.KEY_TRACES_ENABLED`
+flush en un ejecutor de fondo ordenado (`blood-diag`, un hilo; no bloquea el hilo
+principal y el shutdown deja terminar las tareas encoladas). Las trazas de escritura son opt-in (`KeyboardPreferences.KEY_TRACES_ENABLED`
 = `"diag_traces_enabled"`, default `false`): `TraceRecorder` (logica pura) escribe JSONL
-`bloodboard-traces-v1` en `filesDir/teclado_blood/traces/traces.jsonl` con
-`TraceAction` (`START`, `LETTER`, `BOUNDARY`, `BACKSPACE`, `CHIP`, `ADD_WORD`,
-`COMMIT`, `SELECTION`, `STOP`), estado (`textBefore` 256 escalares, `textAfter` 64,
-campos 64, max 8 chips, `char` 8) y cabecera version/api/abi; topes 10 000 eventos y
-4 MiB, truncado por code points sin partir surrogados, escritura atomica y
-tolerancia a lineas corruptas. El sink `EditorSession.traceSink`
+`bloodboard-traces-v2` en `filesDir/teclado_blood/traces/traces.jsonl`; la cabecera
+lleva `format`, `app`, `app_code`, `android_api` y `abi`, y `t` es relativo en ms
+desde la activacion (no se reinicia por campo; `START`/`STOP` delimitan segmentos).
+Acciones v1: `START`, `LETTER`, `BOUNDARY`, `BACKSPACE`, `CHIP`, `ADD_WORD`,
+`COMMIT`, `SELECTION`, `STOP`; v2 anade `RESULT` (fin de peticion al motor con
+`request` `ForWord`/`ForNextWord`, `request_id` monotono, `latency_ms`, `outcome`
+`ok`/`stale`/`error`/`cancelled`, `word`, `composition` y `chips`; `ok` entregado y
+aplicado, `stale` descartado por token/texto, `error` motor `complete=false`,
+`cancelled` pendiente sustituida), `HOST` (resultado de operaciones al host con `op`
+`chip_apply`/`sync_composition`/`reset_composition`, `ok` y `failed` con
+`finish_composing`/`delete_surrounding`/`commit_text`/`set_composing`/
+`set_composing_region`; en `chip_apply` ademas `decision` `Replace`/`Insert`/`Ignore`
+y `delete_count`) y `STOP` con `reason` `field_end` (al cerrar campo, `endField`) o
+`disabled` (al desactivar trazas). `RESULT`/`HOST`/`STOP` no leen el editor ni llevan
+snapshot de texto (`RESULT` pasa `word`/`composition`/`chips` ya calculados, `HOST`
+claves de texto vacias y `STOP` solo `t`/`action`/`reason`); `STOP` nunca se emite en
+campo privado. Estado en acciones de texto: `textBefore` 256 escalares, `textAfter`
+64, campos 64, max 8 chips, `char` 8, truncado por code points sin partir surrogados;
+topes 10 000 eventos y 4 MiB. Carga compatible: acepta cabecera
+`bloodboard-traces-v1` y `bloodboard-traces-v2` (otros formatos ignoran el fichero),
+tolera lineas corruptas o truncadas y normaliza `STOP` sin `reason` a `disabled`; un
+fichero v1 se reescribe como v2 en el siguiente flush. Coste contenido: `record`
+cachea en memoria la linea serializada; cada accion de edicion captura un unico
+`TraceTextSnapshot` reutilizado por sus eventos (el `COMMIT` del chip deriva el texto
+sin IPC extra) y las lecturas ya cacheadas (0 IPC extra con trazas ON vs OFF);
+`record` no espera serializacion, poda, fusion ni `fsync`: el trabajo pesado se
+planifica y ejecuta fuera del lock (el calculo de bytes del rewrite se hace una vez
+en el plan, y la poda valida el prefijo por identidad+secuencia en O(1) y reconstruye
+en bloque, sin bucles por entrada bajo el lock); `flush` se ejecuta en un ejecutor
+de fondo de un hilo (`blood-traces`)
+con debounce de 750 ms, primera escritura/compactacion atomica
+(temp+`fsync`+rename) y siguientes flush incrementales con append+`fsync`; `loadAsync`
+lee el fichero fuera del hilo principal y fusiona los eventos previos; `clear()` y los
+cambios de epoca invalidan cargas y flushes pendientes; `onDestroy` hace flush y apaga
+el ejecutor (sin bloquear el hilo principal). Formato v2, acciones, topes, privacidad
+y compatibilidad v1 no cambian. El sink `EditorSession.traceSink`
 (`EditorTraceEvent`) solo se conecta con trazas activas y campo no privado;
 `TraceStateBuilder` arma el estado (texto, palabra, composicion, `prev1`/`prev2`,
 peticion, chips, pack, motor, autocorreccion/sugerencias). El servicio registra
-`START` al activar las trazas o entrar en un campo normal, `STOP` al desactivarlas,
-y hace flush diferido de 750 ms y en `onDestroy`. `TracePrivacy.isPasswordField`
+`START` al activar las trazas o entrar en un campo normal y `STOP` con `reason` al
+cerrar campo (`field_end`) o desactivar (`disabled`). `TracePrivacy.isPasswordField`
 (logica pura) considera privados los campos con `IME_FLAG_NO_PERSONALIZED_LEARNING`
 y las variaciones password de texto (`password`/`visible_password`/`web_password`) y
 numero (`number_password`): en ellos se suprime toda traza (se quita el sink, se
@@ -392,8 +507,8 @@ Exportar trazas (confirmacion; si no hay eventos avisa y no crea fichero; SAF 41
 emite `ACTION_DIAGNOSTIC_CLEARED`, sin tocar diccionarios, aprendizaje ni ajustes).
 
 Identidad: `primigenum.blood.keyboard`, servicio
-`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.27-blood`,
-`versionCode 28`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
+`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.29-blood`,
+`versionCode 30`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
 
 ## Estructura
 
@@ -401,9 +516,11 @@ Identidad: `primigenum.blood.keyboard`, servicio
   `styleComposingText` best-effort),
   `BloodKeyboardView` (dibujo y gestos), `KeyboardModel` (layouts, acciones,
   popups), `BloodTheme`/`KeyboardSettings`, `BloodSettingsActivity`,
-  `PackCatalog`/`PackImporter`/`PackStore`, `BloodEngine`/JNI, `SuggestionPolicy`
+  `PackCatalog`/`PackImporter`/`PackStore`, `BloodEngine`/JNI, `PromotionQueue`
+  (hilo de promocion asincrona), `SuggestionPolicy`
   (incluye `SuggestionKind.ADD_WORD`, `allowAddWord`, `placeInSlots`,
-  `buildWordMenu`, `MIN_CORRECTION_SCALARS` y `MIN_AUTOCORRECT_LENGTH`),
+  `buildWordMenu`, `MIN_CORRECTION_SCALARS`, `MIN_AUTOCORRECT_LENGTH` y
+  `CompositionSync`/`SelectionReconcile`),
   `WordMenuUiState` (`WordMenuInteraction`, `WordUnderline`, `WordTextFit`),
   `EditorSession`
   (edicion/cursor/seleccion puros sobre `Editor`/`SuggestionEngine`, con
@@ -411,10 +528,11 @@ Identidad: `primigenum.blood.keyboard`, servicio
   `compositionStyler`/`syncUnderlinedComposition`, `traceSink`/`EditorTraceEvent`
   y `TraceStateBuilder`),
   `LearningPolicy`, `UserLexiconStore`, `LearningStore`, `LearningBlocklistStore`,
-  `LearningPromotionStore`, `UserDataManager`, `UserDataTransfer`, `CursorGesture`, `MultiTouch`,
-  `BorderColorUi`, `BorderPreviewView`, `ColorWheelMath`, `ColorWheelView`,
-  `DialogLayout` (color del borde por tema y dialogo), `DiagnosticLog` (eventos
-  tecnicos sin texto), `TypingTrace`/`TraceRecorder` (trazas opt-in), `TracePrivacy`
+  `LearningFileGate`, `LearningPersistence`, `LearningPromotionStore`,
+  `UserDataManager`, `UserDataTransfer`, `CursorGesture`, `MultiTouch`,
+  `BorderColorUi`/`ColorTarget`, `BorderPreviewView`, `ColorWheelMath`, `ColorWheelView`,
+  `DialogLayout` (colores de acento/letra por tema y dialogos), `DiagnosticLog` (eventos
+  tecnicos sin texto), `TypingTrace`/`TraceRecorder` (trazas opt-in v1/v2), `TracePrivacy`
   (deteccion de campos privados).
 - `app/src/main/res/`: recursos, fuentes OFL y `xml/method.xml`.
 - `app/src/main/jniLibs/`: binarios prebuilt para `arm64-v8a`:
@@ -432,14 +550,17 @@ Identidad: `primigenum.blood.keyboard`, servicio
 - `app/src/main/assets/`: `catalog.json` (packs ES 0.2.3, EN 0.1.0, RU 0.1.0) y
   `licenses/`.
 - `app/src/debug/`: `DebugActivity` y stub x86_64 del motor (solo debug).
-- `app/src/test/`: tests JVM (JUnit 4); 34 suites, 654 tests por variante
-  (`EditorSessionTest` (73), `SentenceTypingTest` (8), `UserDataManagerTest` (23),
-  `UserDataTransferTest` (21), `LearningBlocklistStoreTest`,
+- `app/src/test/`: tests JVM (JUnit 4); 38 suites, 815 tests por variante
+  (`EditorSessionTest` (137), `SentenceTypingTest` (8), `UserDataManagerTest` (23),
+  `UserDataTransferTest` (21), `LearningBlocklistStoreTest` (8),
   `LearningPromotionStoreTest` (21), `LearningStoreTest` (37),
-  `LearningPolicyTest` (10), `LearningUndoTest` (4), `DiagnosticLogTest` (13),
-  `TypingTraceTest` (16), `TracePrivacyTest` (6), `BloodEngineTest` (55),
-  `ColorWheelMathTest` (18), `BorderColorUiTest` (13), `DialogLayoutTest` (6)
-  incluidas; ampliados `KeyboardSettingsTest` (20), `BloodThemeTest` (21) y
+  `LearningPolicyTest` (10), `LearningUndoTest` (4), `DiagnosticLogTest` (18),
+  `TypingTraceTest` (44), `TracePrivacyTest` (6), `BloodEngineTest` (59),
+  `PromotionQueueTest` (4), `SuggestionPolicyTest` (52), `WordSessionTest` (42),
+  `K31ReadCacheTest` (21), `K31ExtractSelectionTest` (3),
+  `K31LearningPersistenceTest` (18), `ColorWheelMathTest` (18),
+  `BorderColorUiTest` (19), `DialogLayoutTest` (6)
+  incluidas; ampliados `KeyboardSettingsTest` (23), `BloodThemeTest` (25) y
   `WordMenuUiStateTest` (16)).
 - `jni/`: `blood_jni.c`, `teclado_blood.h` (header con
   `teclado_blood_suggest_ex_ctx` y las 6 funciones K14 `is_known`, `user_add`,
@@ -463,8 +584,8 @@ Desde la raiz del repo (el wrapper de Gradle 8.9 esta incluido):
 ./gradlew clean :app:assembleDebug :app:assembleRelease --offline --no-build-cache --rerun-tasks --console=plain
 ```
 
-El rebuild limpio en una copia sin `build/`, `app/build/` ni `.gradle/` debe dar
-APKs y `mapping.txt` byte-identicos (0.1.27-blood verificado).
+El rebuild limpio en una copia sin `build/`, `app/build/`, `.gradle/` ni `.kotlin/` debe dar
+APKs y `mapping.txt` byte-identicos (0.1.29-blood verificado).
 
 - La primera build necesita red para bajar AGP 8.7.3, Kotlin 2.4.0 y JUnit; despues
   `--offline` funciona.
@@ -475,31 +596,33 @@ APKs y `mapping.txt` byte-identicos (0.1.27-blood verificado).
 - SDK Android: `ANDROID_HOME`/`ANDROID_SDK_ROOT` o `local.properties` (ignorado por
   git). El CI usa JDK 17, `platforms;android-35` y `build-tools;35.0.0`.
 - Emulador/debug: instala
-  `app/build/outputs/apk/debug/bloodboard-0.1.27-blood-debug.apk`, activa
+  `app/build/outputs/apk/debug/bloodboard-0.1.29-blood-debug.apk`, activa
   `primigenum.blood.keyboard/.TecladoBloodService` con `ime enable`/`ime set` y abre
   `DebugActivity` (`am start -n primigenum.blood.keyboard/.DebugActivity`). El
   stub x86_64 no ejecuta prediccion real.
 - `libblood_jni.so` arm64: sigue la receta comentada en `jni/Android.mk` (NDK r28c;
   `NDK_LIBS_OUT` en un directorio temporal y copiar solo `libblood_jni.so` a
   `app/src/main/jniLibs/arm64-v8a/`, conservando el prebuilt `libteclado_blood.so`).
-- Verificacion de APK (`bloodboard-0.1.27-blood.apk`, 1264881 B, sha256
-  `4436f1b51d605513da019cd83af1a974c841e76afd1f25421685d23439a0d1d1`): `aapt2
-  dump permissions` (solo `package: primigenum.blood.keyboard`), `aapt2 dump
-  badging` (`versionCode='28' versionName='0.1.27-blood'`, minSdk 28,
+- Verificacion de APK (`bloodboard-0.1.29-blood.apk`, 1314545 B, sha256
+  `3a32f420ec34491d22bb83f2baf646b22f18ec46133ead92cdc066ee54c20de6`): `aapt2
+  dump permissions` (solo `package: primigenum.blood.keyboard`, 0 permisos),
+  `aapt2 dump badging` (`versionCode='30' versionName='0.1.29-blood'`, minSdk 28,
   `targetSdk 35`, `ime`, `arm64-v8a`), `apksigner verify --min-sdk-version 26
   --verbose --print-certs` (v2/v3, certificado release `10dd1213…256f`, huella
   completa `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
   `zipalign -c -P 16 4` (release y debug OK), `unzip -l` (42 ficheros, 1 dex
-  `classes.dex` 323292 B sha256 `94f22729…`, sin packs ni `DebugActivity`; debug
-  `bloodboard-0.1.27-blood-debug.apk` 4572680 B sha256
-  `3f59e68df925fc56d727afdf3d3fa316cc9babda733fe06af164e459c20de33c` con 45
-  ficheros, 3 dex `2626000`/`8952`/`808932` B y stub x86_64) y libs/catalog con
+  `classes.dex` 367748 B sha256 `df7862cc…`, sin packs ni `DebugActivity`; debug
+  `bloodboard-0.1.29-blood-debug.apk` 4704260 B sha256
+  `8af399dab0b5430549cf380001f9c418b2ec3b3e661a4d3380ab166633cbdff5` con 45
+  ficheros, 3 dex `2626000`/`9180`/`937296` B y stub x86_64) y libs/catalog con
   hashes exactos (`libteclado_blood.so` `bd99dacc…` 526944 B, `libblood_jni.so`
   `5c163372…` 13568 B, stub `19f7f14a…`/`0ff4d5a1…`, `catalog.json` `240d2af2…`
-  1848 B); `mapping.txt` 2273720 B sha256
-  `d82caa1a7daa6d366b7f2adb8c15866ae2fd4b4a35988827048227480c10e7ea`. Rebuild
+  1848 B); `mapping.txt` 2782610 B sha256
+  `a6743a5a938e5e9c5e620110b7bbaade49ee3633260558fadbea1d820e110aa9`. Rebuild
   limpio byte-identico (APKs release/debug y mapping) verificado en
-  `tb-k25/f/rebuild-clean/ws` (K25f); evidencia en `tb-k25/f/`.
+  `tb-k31/d/clean` (K31d); evidencia en `tb-k31/d/` (y copia firmada en
+  `artifacts/bloodboard-0.1.29-blood.apk`); libs/catalog sin cambios respecto a
+  0.1.28.
 - El repo core se valida con Bun: `bun scripts/validate_packs.ts` (manifiestos,
   hashes de payloads y zips publicados).
 
@@ -511,8 +634,9 @@ APKs y `mapping.txt` byte-identicos (0.1.27-blood verificado).
   codigos `DiagEvent` e enteros: `bloodboard-diag-v1`, 500 eventos / 64 KiB en
   `filesDir/teclado_blood/diag/events.tsv`). Las trazas de escritura son opt-in
   (apagadas por defecto, `diag_traces_enabled`), guardan texto y predicciones en
-  texto plano sin cifrar (`bloodboard-traces-v1`, 10 000 eventos / 4 MiB en
-  `filesDir/teclado_blood/traces/traces.jsonl`), solo en `filesDir` privado,
+  texto plano sin cifrar (`bloodboard-traces-v2`, carga v1 y la reescribe, `RESULT`/
+  `HOST`/`STOP`, 10 000 eventos / 4 MiB en `filesDir/teclado_blood/traces/traces.jsonl`),
+  solo en `filesDir` privado,
   exportables a mano por SAF con aviso de texto plano y borrables desde Ajustes;
   nunca se graban en campos de contraseña ni con `IME_FLAG_NO_PERSONALIZED_LEARNING`.
   El aprendizaje local y la personalizacion del motor solo se activan con
