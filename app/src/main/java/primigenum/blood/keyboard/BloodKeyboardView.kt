@@ -843,6 +843,15 @@ class BloodKeyboardView(
     }
 
     /**
+     * Opens the modal unknown-word menu for the strip state last delivered by the service
+     * (a tap on a confirmed marked unknown word). Ignored when no actionable menu is active.
+     */
+    fun openWordMenu() {
+        openWordMenuFromStrip()
+        invalidate()
+    }
+
+    /**
      * Opens the unknown-word menu after a strip tap. The alternatives popup takes
      * precedence; otherwise concurrent pointers and the popup are dropped before the
      * modal menu opens so no key or strip gesture stays alive underneath.

@@ -546,4 +546,64 @@ class WordMenuUiStateTest {
         assertEquals("", WordTextFit.fit("canci\u00f3n", 0f, measure))
         assertEquals("\u2026", WordTextFit.fit("abc", 5f, measure))
     }
+
+    @Test
+    fun staleLayoutRowIndicesOutsideReducedMenuAreIgnoredOrClose() {
+        val menu = wordMenu(6)
+        val opened = WordMenuInteraction.open(menu, true)
+        val layout = layoutFor(opened, menu)
+        assertEquals(6, layout.rows.size)
+        assertEquals(1, layout.pageCount)
+        assertEquals(0..5, layout.visibleRange)
+        assertNull(layout.prevPage)
+        assertNull(layout.nextPage)
+
+        // A layout cached for six rows can outlive a menu that shrank to two items: any
+        // touch that resolves to an index outside the live menu must not crash or act.
+        val reduced = menu.copy(menu = menu.menu.take(2))
+        val lastRow = layout.rows.last()
+        val down = WordMenuInteraction.dispatch(
+            opened,
+            WordMenuTouchPhase.DOWN,
+            layout,
+            reduced.menu,
+            lastRow.centerX,
+            lastRow.centerY,
+        )
+        assertEquals(WordMenuUiState.CLOSED, down.state)
+        assertEquals(WordMenuTouchAction.None, down.action)
+        assertTrue(down.consumed)
+
+        val armed = opened.copy(pressedRow = 5)
+        val move = WordMenuInteraction.dispatch(
+            armed,
+            WordMenuTouchPhase.MOVE,
+            layout,
+            reduced.menu,
+            lastRow.centerX - 50f,
+            lastRow.centerY - 50f,
+        )
+        assertEquals(armed.copy(pressedRow = null), move.state)
+        assertEquals(WordMenuTouchAction.None, move.action)
+        assertTrue(move.consumed)
+
+        val up = WordMenuInteraction.dispatch(
+            armed,
+            WordMenuTouchPhase.UP,
+            layout,
+            reduced.menu,
+            lastRow.centerX,
+            lastRow.centerY,
+        )
+        assertEquals(armed.copy(pressedRow = null), up.state)
+        assertEquals(WordMenuTouchAction.None, up.action)
+        assertTrue(up.consumed)
+
+        val reducedLayout = layoutFor(opened, reduced)
+        val first = reducedLayout.rows.first()
+        val picked = click(opened, reducedLayout, reduced, first.centerX, first.centerY)
+        assertEquals(WordMenuUiState.CLOSED, picked.state)
+        assertEquals(WordMenuTouchAction.SelectItem(0), picked.action)
+        assertTrue(picked.consumed)
+    }
 }

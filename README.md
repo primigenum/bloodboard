@@ -14,14 +14,14 @@ la app no tiene permiso `INTERNET` ni codigo de red.
 |---|---|
 | Paquete | `primigenum.blood.keyboard` |
 | Servicio IME | `primigenum.blood.keyboard/.TecladoBloodService` |
-| Version | `0.1.30-blood` (versionCode `31`) |
+| Version | `0.1.31-blood` (versionCode `32`) |
 | ABI de la release | `arm64-v8a` |
 | Android | minSdk 28 (Android 9), targetSdk 35, compileSdk 35 |
 | Permisos | ninguno (sin `INTERNET`) |
-| APK release | `bloodboard-0.1.30-blood.apk`, 1314541 bytes |
-| SHA-256 del APK | `902f992dde2a4d51bbe3aafc074f2e350e409db4e557f6a7cbec8b15b333597d` |
-| APK debug | `bloodboard-0.1.30-blood-debug.apk`, 4704260 bytes, SHA-256 `99302c4478c0a812af63dda79b4b5a04e5cc713c07ed46c40d82e5f4ddd25676` |
-| `mapping.txt` release | 2786797 bytes, SHA-256 `ff7af25267b0d90f8710d5803534e16a2b7f2abc8b2288b909b9c45652e28fa2` |
+| APK release | `bloodboard-0.1.31-blood.apk`, 1314545 bytes |
+| SHA-256 del APK | `0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb` |
+| APK debug | `bloodboard-0.1.31-blood-debug.apk`, 4720644 bytes, SHA-256 `5eaf2c448e8ebca36045be94bb89d678ec956968bc7dd24ce2e65ba9cb349b0f` |
+| `mapping.txt` release | 2853008 bytes, SHA-256 `728b4de70654dfa4c0a5edd64471a21968a6b60802bf0dd36789fe0a3684841a` |
 | Pack ES del catalogo | `0.2.3` (`es-0.2.3.zip`, 727687 bytes) |
 | Licencia | MIT-0 (ver `LICENSE` y `NOTICE`) |
 
@@ -31,7 +31,7 @@ La distribucion son releases de GitHub en `primigenum/bloodboard`. Hacen falta
 varias porque las URLs de los packs llevan la version del pack y estan fijadas
 dentro del catalogo embebido en el APK:
 
-- `v0.1.0`: APK release `0.1.30-blood`, packs EN/RU 0.1.0, `catalog.json` y `SHA256SUMS` (pendiente de publicar); `0.1.29-blood` queda como historico.
+- `v0.1.0`: APK release `0.1.31-blood`, packs EN/RU 0.1.0, `catalog.json` y `SHA256SUMS` (pendiente de publicar); `0.1.30-blood` queda como historico.
 - `v0.2.1`: historico, pack ES 0.2.1, `catalog.json` y `SHA256SUMS`.
 - `v0.2.2`: historico, pack ES 0.2.2, `catalog.json` y `SHA256SUMS`.
 - `v0.2.3`: pack ES 0.2.3, `catalog.json` y `SHA256SUMS` (pendiente de publicar).
@@ -47,14 +47,14 @@ Paginas de release:
 
 | Fichero | Bytes | SHA-256 | URL |
 |---|---|---|---|
-| `bloodboard-0.1.30-blood.apk` | 1314541 | `902f992dde2a4d51bbe3aafc074f2e350e409db4e557f6a7cbec8b15b333597d` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.30-blood.apk` |
+| `bloodboard-0.1.31-blood.apk` | 1314545 | `0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.31-blood.apk` |
 | `en-0.1.0.zip` | 273436 | `725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip` |
 | `ru-0.1.0.zip` | 307024 | `ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip` |
 | `catalog.json` | 1848 | `240d2af26446bea2c6a4c8608388c931d8e31571d9855a42a3c8f8f2c97c1d28` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/catalog.json` |
 | `SHA256SUMS` | pendiente | pendiente de publicar | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/SHA256SUMS` |
 
-La APK anterior `bloodboard-0.1.29-blood.apk` (1314545 bytes, SHA-256
-`3a32f420ec34491d22bb83f2baf646b22f18ec46133ead92cdc066ee54c20de6`) queda como
+La APK anterior `bloodboard-0.1.30-blood.apk` (1314541 bytes, SHA-256
+`902f992dde2a4d51bbe3aafc074f2e350e409db4e557f6a7cbec8b15b333597d`) queda como
 historico y ya no es el asset activo de `v0.1.0`.
 
 ### Assets de `v0.2.2` (historico)
@@ -80,8 +80,8 @@ descarga nada: los zips se bajan con el navegador o con `gh`/`curl` y se importa
 desde Ajustes. Los assets de `v0.1.0` y de `v0.2.3` estan pendientes de
 publicacion; hasta entonces sus URLs devuelven 404 y los ficheros se entregan en
 local (`teclado_blood_core/build/packs/es-0.2.3.zip`,
-`teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.1.30-blood.apk` y
-`teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.1.30-blood-debug.apk`). Las
+`teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.1.31-blood.apk` y
+`teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.1.31-blood-debug.apk`). Las
 filas de `v0.2.1`/`v0.2.2` son historicas y se conservan como referencia.
 
 ### Verificar integridad
@@ -102,7 +102,7 @@ Salida esperada: todas las lineas indican coincidencia (en locale ingles
 `OK`; en espanol `La suma coincide`):
 
 ```text
-bloodboard-0.1.30-blood.apk: OK
+bloodboard-0.1.31-blood.apk: OK
 catalog.json: OK
 en-0.1.0.zip: OK
 ru-0.1.0.zip: OK
@@ -113,8 +113,8 @@ es-0.2.3.zip: OK
 Alternativa con `curl` para un fichero concreto:
 
 ```sh
-curl -fL -O https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.30-blood.apk
-sha256sum bloodboard-0.1.30-blood.apk
+curl -fL -O https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.31-blood.apk
+sha256sum bloodboard-0.1.31-blood.apk
 ```
 
 El SHA-256 debe ser exactamente el de la tabla. Si no coincide, borra el fichero y
@@ -126,7 +126,7 @@ Requisito: Android 9 o superior en un dispositivo `arm64-v8a` y `adb` con el
 dispositivo autorizado (`adb devices` debe mostrar `<serial> device`).
 
 ```sh
-adb install -r bloodboard-0.1.30-blood.apk
+adb install -r bloodboard-0.1.31-blood.apk
 # Success
 adb shell ime enable primigenum.blood.keyboard/.TecladoBloodService
 adb shell ime set primigenum.blood.keyboard/.TecladoBloodService
@@ -150,7 +150,7 @@ en un dispositivo limpio.
 
 ## Instalacion manual (personas)
 
-1. Descarga `bloodboard-0.1.30-blood.apk` desde la pagina del release `v0.1.0`
+1. Descarga `bloodboard-0.1.31-blood.apk` desde la pagina del release `v0.1.0`
    (`https://github.com/primigenum/bloodboard/releases/tag/v0.1.0`) en el navegador
    del movil.
 2. Toca el `.apk` descargado. Si Android pide permiso para instalar apps
@@ -206,6 +206,15 @@ en un dispositivo limpio.
   (`MIN_CORRECTION_SCALARS = 2`), pero la autocorreccion automatica en frontera
   sigue exigiendo al menos 4 (`MIN_AUTOCORRECT_LENGTH = 4`): una palabra corta
   muestra chip y nunca se autocorrige al pulsar espacio o signo.
+- **Extensiones puras sombreadas por un prefijo más largo**: una corrección `C`
+  que solo alarga la palabra tecleada (sin edición interna;
+  `SuggestionPolicy.isPurePrefixExtension`) se descarta si existe al menos un
+  prefijo `P` estrictamente más largo que esa corrección (`isShadowedExtension`):
+  no se ofrece como chip `C` ni en la franja ni en el menú modal y no se
+  autocorrige en frontera (`effectiveCorrection`). Con un `P` más largo, los
+  prefijos largos ocupan los huecos; sin él se mantiene el comportamiento
+  (`transcripcione` -> `transcripciones`). Las correcciones con edición interna
+  (`perrro` -> `perro`) siguen mostrándose y autocorrigiéndose.
 - **Cursor, seleccion y edicion segura**: una seleccion de texto limpia los chips
   y la composicion; tocar un chip obsoleto no cambia el texto. Mover el cursor a
   mitad de palabra limpia los chips y no sustituye nada; al volver al final se
@@ -299,8 +308,8 @@ en un dispositivo limpio.
   y se rechaza si la palabra cambió, hay selección o el cursor está a mitad de
   palabra; añadir reutiliza el mismo flujo del diccionario de usuario. No cambian
   la altura del teclado ni la geometría de las teclas. Limitación Android: el
-  subrayado rojo ondulado garantizado solo se dibuja en la franja del teclado (no
-  sobre palabras ya confirmadas). Mientras la palabra en composición es desconocida
+  subrayado rojo ondulado garantizado solo se dibuja en la franja del teclado.
+  Mientras la palabra en composición es desconocida
   y permitida, la app intenta además un subrayado rojo en el texto de la otra app:
   en lugar del texto plano de la composición envía un texto con `UnderlineSpan`
   estándar y `ForegroundColorSpan` con el color de peligro del tema activo
@@ -312,7 +321,18 @@ en un dispositivo limpio.
   al texto plano, y si crear los spans falla se usa texto plano. Desde un IME no
   hay API para pintar ondulado rojo en el texto de otra app: el host puede ignorar
   los spans y el rojo del subrayado en el host es best-effort; el ondulado
-  garantizado es el de la franja. Las trazas `bloodboard-traces-v2`: aplicar una
+  garantizado es el de la franja. Al confirmar una palabra desconocida accionable
+  (espacio, signo o Enter) la app envía los mismos spans sobre la palabra
+  confirmada y la recuerda en una memoria de sesión de hasta 64 palabras (FIFO,
+  sin persistencia): si el host conserva spans en `commitText`, el rojo
+  permanece tras confirmar; tocar la palabra (solo llega por `onUpdateSelection`
+  con una selección nueva) mueve el cursor al final y reabre el menú de la palabra
+  confirmada, donde añadir la reescribe en plano y `Desistir` conserva texto y
+  rojo. La memoria se limpia al cambiar de campo, desactivar sugerencias, cambiar
+  ajustes o cubrir la palabra con una selección. Limitación: el host debe
+  conservar los spans en `commitText` y notificar el toque como selección nueva;
+  los spans Android reales y el cableado del servicio no se cubren en los tests
+  JVM. Las trazas `bloodboard-traces-v2`: aplicar una
   fila del menú emite `CHIP`/`ADD_WORD` sin `slot` y el hueco de palabra
   desconocida cuenta como `null`.
 - **Aprendizaje local**: con **Sugerencias** y el interruptor **Aprender de cómo
@@ -424,8 +444,8 @@ en un dispositivo limpio.
   diccionarios, aprendizaje ni ajustes. Los datos viven solo en
   `filesDir/teclado_blood/diag/events.tsv` (diagnóstico: códigos `DiagEvent` e
   enteros, máximo 500 eventos / 64 KiB) y
-  `filesDir/teclado_blood/traces/traces.jsonl` (trazas opt-in: máximo 10 000
-  eventos / 4 MiB, campos de texto truncados). El formato v2 mantiene `START`,
+  `filesDir/teclado_blood/traces/traces.jsonl` (trazas opt-in: máximo 20 000
+  eventos / 8 MiB, campos de texto truncados). El formato v2 mantiene `START`,
   `LETTER`, `BOUNDARY`, `BACKSPACE`, `CHIP`, `ADD_WORD`, `COMMIT`, `SELECTION` y
   `STOP` (con `reason` `field_end` al cerrar campo o `disabled` al desactivar las
   trazas) y añade `RESULT` (fin de petición al motor con `request`, `request_id`,
@@ -503,11 +523,11 @@ en un dispositivo limpio.
 - **Ajustes**: se abre solo desde el popup de **Intro** (mantener pulsado); la
   franja de sugerencias no tiene boton de engranaje y los chips usan todo el ancho.
 
-### Prueba en movil (0.1.30-blood)
+### Prueba en movil (0.1.31-blood)
 
 Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+):
 
-1. Instala `bloodboard-0.1.30-blood.apk` (con ADB o manualmente) y activa
+1. Instala `bloodboard-0.1.31-blood.apk` (con ADB o manualmente) y activa
    BloodBoard como teclado. En Ajustes -> pack ES debe aparecer `Instalado 0.2.3`.
 2. Escribe `hol` en un campo de texto y comprueba que la franja muestra `hola` en
    el hueco central; escribe `hola q` y `hola que t` para ver los prefijos de la
@@ -735,13 +755,20 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
     (incluido cambiar de app y volver): no debe haber bloqueos visibles, ni letras
     perdidas o duplicadas, ni retrocesos del cursor; las sugerencias pueden llegar
     con retraso pero el texto tecleado se conserva.
-51. Subrayado rojo en el host: escribe una palabra desconocida en un campo normal
-    (por ejemplo `xqwerty` con el pack ES): en la franja debe verse el subrayado
-    rojo ondulado y, en apps que respetan spans, el texto de la composición se ve
-    subrayado y en rojo; al corregir la palabra o confirmarla desaparece la marca.
-    En campos de contraseña o con `noSuggestions` no debe aparecer ninguno de los
-    dos. Comprueba también que mover el cursor o cambiar de app no deja una
-    composición residual ni corrompe texto.
+51. Rojo persistente y menú al tocar: escribe una palabra desconocida en un campo
+    normal (por ejemplo `xqwerty` con el pack ES): en la franja debe verse el
+    subrayado rojo ondulado y, en apps que respetan spans, el texto de la
+    composición se ve subrayado y en rojo. Al confirmarla con espacio, signo o
+    Enter, en apps que conservan spans, la palabra confirmada sigue en rojo.
+    Toca dentro de la palabra marcada: el cursor debe ir al final y abrirse el
+    menú de la palabra confirmada; un toque en la posición exacta del cursor
+    actual no cambia la selección y no abre el menú. Toca `Desistir` y comprueba
+    que el texto y el rojo no cambian; vuelve a tocarla y aplica una corrección
+    o `Añadir`: la palabra se reescribe en plano y el rojo desaparece. Al
+    corregir la palabra o añadirla desaparece la marca. En campos de contraseña
+    o con `noSuggestions` no debe aparecer ninguno de los dos. Comprueba también
+    que mover el cursor o cambiar de app no deja una composición residual ni
+    corrompe texto.
 
 ## Privacidad
 
@@ -763,7 +790,7 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   el estado de sugerencias, las predicciones mostradas y el resultado/latencia de las
   peticiones al motor y de las operaciones sobre el campo, en
   `filesDir/teclado_blood/traces/traces.jsonl` (`bloodboard-traces-v2`, máximo
-  10 000 eventos / 4 MiB, truncado de campos; un fichero v1 se lee y se reescribe
+  20 000 eventos / 8 MiB, truncado de campos; un fichero v1 se lee y se reescribe
   como v2). En campos de contraseña o con
   `IME_FLAG_NO_PERSONALIZED_LEARNING` la grabación se suprime por completo (sin
   eventos ni flush mientras el campo siga enfocado). Las trazas se exportan solo a
@@ -834,24 +861,24 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   un chip de prefijo sobre una palabra confirmada la reemplaza (no la duplica) y
   la readopcion de la palabra completa evita perder el contexto tras un callback
   atrasado del campo. Si ves `deberdeberías`, comprueba que la version instalada
-  es `0.1.30-blood` (`versionCode 31`).
+  es `0.1.31-blood` (`versionCode 32`).
 - **Chip que duplicaba texto o dejaba restos de composición en WhatsApp**: corregido
   en `0.1.28-blood`; el chip cierra la composición del host, comprueba cuánto borra
   y que el texto escrito coincide con lo esperado, restaura lo perdido si el campo
   borra de menos o de más y retira lo insertado si el host conservó una región más
   ancha. Si ves `Por cuertocierto` o restos al tocar un chip, comprueba que la
-  versión instalada es `0.1.30-blood` (`versionCode 31`).
+  versión instalada es `0.1.31-blood` (`versionCode 32`).
 - **Tecleo con bloqueos o letras perdidas**: corregido en `0.1.28-blood`; la
   promoción al diccionario se hace en segundo plano (el hilo del teclado no espera
   al motor ni al disco) y los callbacks atrasados u offsets obsoletos del campo ya
   no descartan la composición válida. Si notas pausas o letras perdidas, comprueba
-  que la versión instalada es `0.1.30-blood` (`versionCode 31`).
+  que la versión instalada es `0.1.31-blood` (`versionCode 32`).
 - **Tecleo con pausas con trazas activas o al borrar**: mejorado en `0.1.29-blood`;
   las lecturas del campo se reutilizan por accion (sin lecturas extra con trazas),
   la selección se pide acotada (sin ventanas de 1 M), el ack de selección propio es
   fast path y el aprendizaje/diagnóstico/trazas escriben en segundo plano sin
   bloquear el hilo del teclado. Si notas pausas al escribir, comprueba que la
-  versión instalada es `0.1.30-blood` (`versionCode 31`).
+  versión instalada es `0.1.31-blood` (`versionCode 32`).
 - **Chip de prefijo igual a la palabra escrita**: corregido en `0.1.30-blood`; la
   franja ya no muestra ningun chip `PREFIX` igual a la palabra tecleada (el motor
   puede repetir la palabra exacta en `P`) y, con composicion activa, un `PREFIX`
@@ -860,13 +887,20 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   predicciones `PREFIX` (incluidas tildes o erratas que no extienden la palabra)
   siguen insertando con composicion activa como en `0.1.29`, y sin composicion solo
   se reemplaza la palabra si el chip la extiende estrictamente. Si ves un chip que
-  repite el texto, comprueba que la version instalada es `0.1.30-blood`
-  (`versionCode 31`).
+  repite el texto, comprueba que la version instalada es `0.1.31-blood`
+  (`versionCode 32`).
 - **Subrayado rojo en el texto de otra app**: solo está garantizado en la franja
   del teclado (ondulado rojo). En el texto del host la app envía `UnderlineSpan` y
   `ForegroundColorSpan` con el color de peligro del tema, pero Android no da a un
   IME una API para pintar ondulado en otra app: algunos hosts ignoran los spans o
-  dibujan su propio subrayado; no es un fallo de BloodBoard.
+  dibujan su propio subrayado; no es un fallo de BloodBoard. Al confirmar una
+  palabra desconocida la app envía esos mismos spans sobre la palabra y la
+  recuerda en una memoria de sesión de 64 palabras (FIFO) para que el rojo
+  persista si el host conserva spans en `commitText`; tocar una palabra marcada
+  solo abre el menú si el host notifica el toque como una selección nueva
+  (`onUpdateSelection`) y el cursor se coloca al final de la palabra. Si el host
+  descarta los spans o no notifica el toque, no hay rojo persistente ni menú al
+  tocar; no es un fallo de BloodBoard.
 - **Emulador x86_64**: la prediccion real solo funciona en `arm64-v8a`; la APK
   release es `arm64-v8a` y el emulador x86_64 usa un stub sin prediccion. Para
   desarrollo usa la APK debug.
@@ -880,8 +914,11 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
 - **Limites conocidos**: no hay idiomas CJK (sin espacios) ni RTL; la latencia solo
   se ha medido en host x86_64, no en un dispositivo arm64 real; el teclado no
   predice en el emulador x86_64 (stub). El subrayado ondulado rojo solo está
-  garantizado en la franja del teclado; en el texto del host el subrayado rojo es
-  best-effort (el host puede ignorar los spans). El split tolerante a 1 errata solo
+  garantizado en la franja del teclado; en el texto del host el subrayado rojo y el
+  rojo persistente al confirmar son best-effort (el host puede ignorar los spans) y
+  el menú al tocar una palabra confirmada solo funciona si el host notifica el
+  toque como selección nueva y se coloca el cursor al final de la palabra. El split
+  tolerante a 1 errata solo
   actua sobre palabras desconocidas de 5 a 16 caracteres, 2 piezas y no autocorrige
   (`auto=false`), por lo que puede proponer splits en nombres propios o palabras
   extranjeras; las palabras conocidas no pasan. `ha funciona` no se corrige a
@@ -901,8 +938,8 @@ export ANDROID_HOME=/opt/android-sdk   # o crea local.properties con sdk.dir=...
 
 La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 4.13.2; despues puedes anadir `--offline`. Resultado esperado: `BUILD SUCCESSFUL`,
-38 suites y 818 tests por variante (los mismos en Debug y Release), y
-`app/build/outputs/apk/debug/bloodboard-0.1.30-blood-debug.apk` (incluye
+38 suites y 855 tests por variante (los mismos en Debug y Release), y
+`app/build/outputs/apk/debug/bloodboard-0.1.31-blood-debug.apk` (incluye
 `arm64-v8a` y un stub x86_64 para emulador).
 
 `assembleRelease` aplica R8 y shrink de recursos y exige la configuracion de firma
@@ -910,7 +947,7 @@ La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 `app/build.gradle.kts`; los valores viven fuera del repositorio). Sin ellas la
 tarea falla a proposito para no publicar un APK sin firmar. La APK release se firma
 con v2/v3 por el mantenimiento del proyecto; no se incluye keystore ni contrasena
-en el repositorio. El APK 0.1.30-blood (`versionCode 31`) se verifico reproducible
+en el repositorio. El APK 0.1.31-blood (`versionCode 32`) se verifico reproducible
 byte a byte en una copia limpia (`./gradlew clean :app:assembleDebug
 :app:assembleRelease --offline --no-build-cache --rerun-tasks`) y esta pendiente de
 publicar.
@@ -960,7 +997,7 @@ app/src/main/assets/catalog.json                catalogo de packs embebido
 app/src/main/assets/licenses/                   textos OFL y CC BY 2.0 FR
 app/src/main/jniLibs/arm64-v8a/                 libteclado_blood.so (motor) y libblood_jni.so
 app/src/debug/                                  DebugActivity y stub x86_64 para emulador
-app/src/test/                                   tests JVM (JUnit 4), 38 suites / 818 tests
+app/src/test/                                   tests JVM (JUnit 4), 38 suites / 855 tests
                                                 (incluye EditorSessionTest.kt,
                                                 SentenceTypingTest.kt,
                                                 SuggestionPolicyTest.kt,
@@ -1024,13 +1061,13 @@ almacenamiento.
    (salida esperada: las cuatro lineas `OK`) y en `../bloodboard-v0.2.3` las dos
    lineas `OK`. Si algun hash falla, detente y reporta el fichero; no instales.
 3. **Comprobar metadatos del APK** (opcional, sin dispositivo):
-   `aapt2 dump permissions bloodboard-0.1.30-blood.apk` debe imprimir solo
+   `aapt2 dump permissions bloodboard-0.1.31-blood.apk` debe imprimir solo
    `package: primigenum.blood.keyboard`;
-   `aapt2 dump badging bloodboard-0.1.30-blood.apk` debe contener
-   `versionCode='31' versionName='0.1.30-blood'`, `minSdkVersion:'28'`,
+   `aapt2 dump badging bloodboard-0.1.31-blood.apk` debe contener
+   `versionCode='32' versionName='0.1.31-blood'`, `minSdkVersion:'28'`,
    `targetSdkVersion:'35'` y `native-code: 'arm64-v8a'`.
 4. **Si hay ADB y dispositivo arm64 autorizado** (`adb devices` muestra
-   `<serial> device`): instala con `adb install -r bloodboard-0.1.30-blood.apk`
+   `<serial> device`): instala con `adb install -r bloodboard-0.1.31-blood.apk`
    (esperado `Success`), activa y selecciona el IME con `adb shell ime enable
    primigenum.blood.keyboard/.TecladoBloodService` y `adb shell ime set
    primigenum.blood.keyboard/.TecladoBloodService`, y confirma con
@@ -1113,13 +1150,20 @@ optimista si `setComposingText` devuelve `false`, y `FieldStartTracker` no
 resetea la composicion con `restarting` y la misma conexion. El subrayado rojo de
 palabra desconocida en el host es best-effort (`UnderlineSpan` +
 `ForegroundColorSpan` con `wordUnderline` del tema, verificado el texto antes del
-cursor antes de reenviar). La franja es estatica, con 3 huecos fijos e iguales
+cursor antes de reenviar); al confirmar se mantiene la marca en una memoria de
+sesion de 64 palabras FIFO y tocar una palabra marcada (solo via
+`onUpdateSelection` con seleccion nueva) coloca el cursor al final y reabre el menu
+de la palabra confirmada (`ConfirmedWordTap`). La franja es estatica, con 3 huecos fijos e iguales
 (izquierda, centro, derecha): el centro lleva `chips[0]`, los chips de palabra
 nueva prefieren la derecha y el resto la izquierda, con respaldo en el otro hueco
 si esta ocupado y desbordes descartados (`SuggestionPolicy.placeInSlots`). `S` incluye los splits
 exactos y, como fallback del core cuando no hay split exacto, un split tolerante a
 1 errata (2 piezas, 1 edicion total, palabra 5..16 escalares, pieza aproximada >=3,
-`auto=false`; `Holanque` -> `Hola que`, `holque`/`holsque` -> `hola que`).
+`auto=false`; `Holanque` -> `Hola que`, `holque`/`holsque` -> `hola que`). Una
+correccion `C` de extension pura (`isPurePrefixExtension`) se descarta si hay un `P`
+estrictamente mas largo que la extiende (`isShadowedExtension`): no se ofrece en
+franja ni menu y no se autocorrige en frontera (`effectiveCorrection`), con
+controles `transcripcione` -> `transcripciones` y `perrro` -> `perro`.
 `+ Añadir «palabra»` convive con los chips del motor sin desplazarlos: ocupa el
 hueco libre (hasta 3 en total), no se crea con 3 chips del motor ni sin motor
 `READY`/pack activo, y ya no lo suprime un prefijo `P`. Ademas, el
@@ -1167,16 +1211,16 @@ propias de carga de packs, evaluacion y latencia host.
 
 ### Mediciones reales (2026-12-29)
 
-- APK release 0.1.30-blood: **1314541 bytes** (objetivo <= 2 MB, sin diccionarios
-  dentro), 42 entradas en el zip, 1 dex (`classes.dex` 367856 bytes, SHA-256
-  `89042b9b260072f21cb73de7c112d41ec047426c669f56d8983e44b6b782bbdd`), firmada
+- APK release 0.1.31-blood: **1314545 bytes** (objetivo <= 2 MB, sin diccionarios
+  dentro), 42 entradas en el zip, 1 dex (`classes.dex` 373816 bytes, SHA-256
+  `a2144dbea54e27c07148d731a267a526c8487fcf73bcf9058c2601f62f6b964d`), firmada
   v2/v3 (certificado release `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
   `zipalign -c -P 16 4` correcto, 0 permisos, `classes.dex` sin `DebugActivity`;
   rebuild limpio reproducible byte a byte (APK release/debug y mapping) en
-  `tb-chip30/f2/clean`; SHA-256
-  `902f992dde2a4d51bbe3aafc074f2e350e409db4e557f6a7cbec8b15b333597d` (pendiente de
-  publicar; copia en `artifacts/bloodboard-0.1.30-blood.apk`). `mapping.txt`: 2786797 bytes, SHA-256
-  `ff7af25267b0d90f8710d5803534e16a2b7f2abc8b2288b909b9c45652e28fa2`.
+  `tb-rojo/r5/clean-rebuild`; SHA-256
+  `0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb` (pendiente de
+  publicar; copia en `artifacts/bloodboard-0.1.31-blood.apk`). `mapping.txt`: 2853008 bytes, SHA-256
+  `728b4de70654dfa4c0a5edd64471a21968a6b60802bf0dd36789fe0a3684841a`.
 - `libteclado_blood.so` arm64: **526944 bytes**
   (`bd99dacc8c3832d449eec0c5afcac3fb494ad609d608f1ed076236fc9f6580df`, motor Blood
   K25b+K25d: `next_words` con ranking suavizado/interpolado trigrama+bigrama+unigram
@@ -1197,7 +1241,7 @@ propias de carga de packs, evaluacion y latencia host.
   **273436 bytes**, RU 0.1.0 **307024 bytes**; lexicos de 25509, 26207 y 26152
   palabras; 135081, 30049 y 30043 n-gramas (ES: 81 curados + 135000 minados;
   `ngrams.txt` 2096687 bytes).
-- Tests JVM: **38 suites, 818 tests por variante** (Debug y Release, 0 fallos,
+- Tests JVM: **38 suites, 855 tests por variante** (Debug y Release, 0 fallos,
   0 omitidos; desglose por suite en `AGENTS.md`). Tests
   del core Blood: **65/65** (45 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d), lint 0.
 - Evaluacion del motor: **285/285** casos (ES **182/182** con `prefix` 20/20,
@@ -1214,15 +1258,17 @@ propias de carga de packs, evaluacion y latencia host.
   513.755 us y `suggest_ex porejemplo` 462.418 us; mediciones historicas
   2026-12-26 RU 2.323 ms y EN 1.563 ms no re-medidas; no medida en dispositivo
   arm64.
-- APK debug (desarrollo/emulador): 4704260 bytes, SHA-256
-  `99302c4478c0a812af63dda79b4b5a04e5cc713c07ed46c40d82e5f4ddd25676` (45 entradas,
-  3 dex: `classes.dex` 2626000, `classes2.dex` 9180, `classes3.dex` 937380 bytes;
+- APK debug (desarrollo/emulador): 4720644 bytes, SHA-256
+  `5eaf2c448e8ebca36045be94bb89d678ec956968bc7dd24ce2e65ba9cb349b0f` (45 entradas,
+  3 dex: `classes.dex` 2626000, `classes2.dex` 9180, `classes3.dex` 953140 bytes;
   incluye `arm64-v8a` y stub x86_64).
 - Limites: CJK y RTL fuera de alcance; sin medicion de latencia en movil arm64; el
   emulador x86_64 no ejecuta prediccion real (stub); el subrayado ondulado rojo
-  solo esta garantizado en la franja del teclado (en el texto del host es
-  best-effort: `UnderlineSpan` + `ForegroundColorSpan` pueden ser ignorados por el
-  host); el split de 1 errata puede
+  solo esta garantizado en la franja del teclado (en el texto del host el subrayado
+  rojo y el rojo persistente al confirmar son best-effort: `UnderlineSpan` +
+  `ForegroundColorSpan` pueden ser ignorados por el host; el menu al tocar una
+  palabra confirmada solo funciona si el host notifica el toque como seleccion
+  nueva y el cursor se mueve al final de la palabra); el split de 1 errata puede
   proponer splits en palabras desconocidas, nombres propios o extranjeras (solo
   palabras desconocidas de 5..16 escalares, 2 piezas, `auto=false`); la correccion
   contextual corta solo actua con `prev1` no vacio sobre palabras desconocidas de

@@ -24,6 +24,10 @@ private const val SELECTION_CONTEXT_SCAN = 4096
 // an empty prefix through the coverage rule in selectionTraceSnapshot.
 private const val SELECTION_GAP_SCAN = 16384
 
+// Cap for the in-memory set of unknown words committed with the danger spans in the
+// current field; oldest entries are evicted so a long session stays bounded.
+private const val MARKED_UNKNOWN_WORD_LIMIT = 64
+
 data class EditorExtract(val selectionStart: Int, val selectionEnd: Int)
 
 /** Action notification emitted to the optional trace sink; fields mirror TraceRecorder.record. */
@@ -80,7 +84,7 @@ interface Editor {
     fun setComposingText(text: CharSequence): Boolean
     fun setComposingRegion(start: Int, end: Int): Boolean
     fun finishComposingText(): Boolean
-    fun commitText(text: String): Boolean
+    fun commitText(text: CharSequence): Boolean
     fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean
     fun setSelection(start: Int, end: Int): Boolean
     fun sendDpad(steps: Int)
@@ -136,8 +140,10 @@ class EditorSession(
     private val suggestionsSetting: () -> Boolean = { true },
     private val allowAddWord: () -> Boolean = { false },
     private val onChipsChanged: () -> Unit = {},
-    private val compositionStyler: (text: String, underline: Boolean) -> CharSequence =
-        { text, _ -> text },
+    // spanLength is how many leading chars get the danger spans; the rest of the text
+    // stays plain (e.g. a boundary appended after a committed unknown word).
+    private val compositionStyler: (text: String, underline: Boolean, spanLength: Int) -> CharSequence =
+        { text, _, _ -> text },
     private val traceClockMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     val word = WordSession()
@@ -165,6 +171,19 @@ class EditorSession(
     // Composition text last presented to the host with an underline span; null when
     // plain or when the host has not accepted the styled text yet.
     private var underlinedComposition: String? = null
+    // Unknown words committed with the danger spans in this field, oldest first, so a
+    // tap on a word that stays red can be recognized later. Never persisted or traced.
+    private val markedUnknownWords = LinkedHashSet<String>()
+    // Unknown word handed to the service by the last onEnter, so its commit can carry the
+    // danger spans before the service reports the write back through confirmEnterCommit.
+    private var enterMarkedWord: String? = null
+    // Tap on a marked committed word: the pending ForWord request (token, host word and
+    // caret when issued), the confirmed word whose unknown-word menu is open and the
+    // one-shot open request the service turns into the view's modal menu.
+    private class PendingConfirmed(val token: Long, val word: String, val cursor: Int)
+    private var pendingConfirmed: PendingConfirmed? = null
+    private var confirmedWord: String? = null
+    private var menuOpenRequested: Boolean = false
 
     // Bounded text cache shared by one action's reads; any host write or selection/text
     // change invalidates it. The key is the session selection the read was taken at.
@@ -232,7 +251,14 @@ class EditorSession(
         get() = word.suggestionsEnabled
         set(value) {
             word.suggestionsEnabled = value
-            if (!value) syncUnderlinedComposition()
+            if (!value) {
+                markedUnknownWords.clear()
+                enterMarkedWord = null
+                pendingConfirmed = null
+                confirmedWord = null
+                menuOpenRequested = false
+                syncUnderlinedComposition()
+            }
         }
     val composition: String
         get() = word.composition
@@ -263,6 +289,11 @@ class EditorSession(
         }
         applyingChip = false
         underlinedComposition = null
+        markedUnknownWords.clear()
+        enterMarkedWord = null
+        pendingConfirmed = null
+        confirmedWord = null
+        menuOpenRequested = false
         pendingTrace = null
         clearSelectionConfirmation()
         hostAckProven = false
@@ -272,20 +303,36 @@ class EditorSession(
 
     fun cancelPending(): List<SuggestionChip> {
         val chips = word.cancelPending()
+        pendingConfirmed = null
+        confirmedWord = null
+        menuOpenRequested = false
         syncUnderlinedComposition()
         return chips
     }
 
     fun clearChips() {
         word.clearChips()
+        pendingConfirmed = null
+        confirmedWord = null
+        menuOpenRequested = false
         syncUnderlinedComposition()
     }
 
     /** Drops cached request identity so the next suggestion request is never deduped. */
     fun invalidateRequestCache() {
         word.clearUnknownWord()
+        pendingConfirmed = null
+        confirmedWord = null
+        menuOpenRequested = false
         clearRequestState()
         syncUnderlinedComposition()
+    }
+
+    /** One-shot flag set when a confirmed-word result must open the modal menu. */
+    fun consumeWordMenuOpenRequest(): Boolean {
+        if (!menuOpenRequested) return false
+        menuOpenRequested = false
+        return true
     }
 
     private fun clearRequestState() {
@@ -298,8 +345,60 @@ class EditorSession(
     private fun shouldUnderlineComposition(text: String): Boolean =
         text.isNotEmpty() && word.unknownWord?.word == text
 
-    private fun composingText(text: String, underline: Boolean): CharSequence =
-        compositionStyler(text, underline)
+    private fun composingText(
+        text: String,
+        underline: Boolean,
+        spanLength: Int = text.length,
+    ): CharSequence = compositionStyler(text, underline, spanLength)
+
+    /** True while [word] is a committed unknown word still marked with the danger spans. */
+    fun isMarkedUnknownWord(word: String): Boolean = word in markedUnknownWords
+
+    private fun markedUnknownWordKey(word: String): String? =
+        markedUnknownWords.firstOrNull { it == word }
+            ?: markedUnknownWords.firstOrNull { it.equals(word, ignoreCase = true) }
+
+    private fun forgetMarkedUnknownWord(word: String) {
+        val key = markedUnknownWordKey(word) ?: return
+        markedUnknownWords.remove(key)
+    }
+
+    /** Drops marked words covered by a selection that is about to be replaced or deleted. */
+    private fun forgetSelectedMarkedWord() {
+        if (markedUnknownWords.isEmpty()) return
+        val selected = editor.selectedText() ?: return
+        val covered = markedUnknownWords.filter { selected.contains(it, ignoreCase = true) }
+        for (key in covered) markedUnknownWords.remove(key)
+    }
+
+    private fun rememberMarkedUnknownWord(word: String) {
+        if (word.isEmpty()) return
+        markedUnknownWords.remove(word)
+        markedUnknownWords.add(word)
+        while (markedUnknownWords.size > MARKED_UNKNOWN_WORD_LIMIT) {
+            markedUnknownWords.remove(markedUnknownWords.first())
+        }
+    }
+
+    /** Same gating as the underlined unknown-word presentation and the word menu. */
+    private fun confirmedTapAllowed(): Boolean =
+        suggestionsSetting() && word.suggestionsEnabled &&
+            !word.flags.noSuggestions && !word.flags.noPersonalizedLearning
+
+    /** Clears tap/menu state; a confirmed unknown-word mark belongs to an empty composition. */
+    private fun clearConfirmedWord() {
+        pendingConfirmed = null
+        confirmedWord = null
+        menuOpenRequested = false
+        if (word.composition.isEmpty()) word.clearUnknownWord()
+    }
+
+    /** Same-word validation used by the confirmed menu and its plain rewrite. */
+    fun isConfirmedWord(word: String): Boolean {
+        val confirmed = confirmedWord ?: return false
+        return confirmed.equals(word, ignoreCase = true) &&
+            markedUnknownWordKey(confirmed) != null
+    }
 
     /**
      * Sends the composition to the host and keeps the underlined-presentation mark in
@@ -717,7 +816,11 @@ class EditorSession(
      */
     fun isCurrentMenuItem(item: WordMenuItem): Boolean {
         val state = word.unknownWord ?: return false
-        if (state.word != word.composition) return false
+        val activeComposition = state.word == word.composition && word.composition.isNotEmpty()
+        val confirmed = word.composition.isEmpty() &&
+            confirmedWord != null && state.word == confirmedWord &&
+            markedUnknownWordKey(state.word) != null
+        if (!activeComposition && !confirmed) return false
         return state.menu.any { it == item }
     }
 
@@ -923,12 +1026,17 @@ class EditorSession(
         return fresh
     }
 
-    private fun finishTracedRequest(traced: PendingTrace?, token: Long, result: EngineResult) {
+    private fun finishTracedRequest(
+        traced: PendingTrace?,
+        token: Long,
+        result: EngineResult,
+        staleOverride: Boolean = false,
+    ) {
         if (traced == null) return
         if (pendingTrace !== traced) return
         val now = traceClockMs()
         val latency = (now - traced.sentAtMs).coerceAtLeast(0L)
-        val current = token == word.currentToken && word.suggestionsEnabled
+        val current = !staleOverride && token == word.currentToken && word.suggestionsEnabled
         val outcome = when {
             !current -> "stale"
             !result.complete -> "error"
@@ -997,7 +1105,7 @@ class EditorSession(
         return ok
     }
 
-    private fun hostCommitText(text: String): Boolean {
+    private fun hostCommitText(text: CharSequence): Boolean {
         val ok = editor.commitText(text)
         hostOps?.record("commit_text", ok)
         noteHostWrite()
@@ -1039,6 +1147,7 @@ class EditorSession(
         val hadHostSpan = hostComposingStart >= 0 || hostComposingEnd >= 0
         if ((hadComposition || hadHostSpan) && !closeHostComposition()) return false
         word.resetComposition()
+        clearConfirmedWord()
         underlinedComposition = null
         compositionCursor = -1
         resetHostComposition()
@@ -1060,6 +1169,7 @@ class EditorSession(
         val hadHostSpan = hostComposingStart >= 0 || hostComposingEnd >= 0
         if ((hadComposition || hadHostSpan) && !closeHostComposition()) return
         word.resetComposition()
+        clearConfirmedWord()
         underlinedComposition = null
         compositionCursor = -1
         resetHostComposition()
@@ -1069,6 +1179,8 @@ class EditorSession(
 
     fun requestSuggestions() {
         if (applyingChip) return
+        // Any regular request supersedes a confirmed-word tap/menu state.
+        clearConfirmedWord()
         if (hasSelection()) {
             clearForSelectionWithTrace()
             onChipsChanged()
@@ -1269,6 +1381,7 @@ class EditorSession(
                 }
             }
         } else if (newSelStart != newSelEnd) {
+            forgetSelectedMarkedWord()
             clearForSelectionWithTrace()
         } else if (candidatesStart >= 0 && candidatesEnd > candidatesStart) {
             // Host kept a stale composing region with no local composition to sync.
@@ -1277,8 +1390,165 @@ class EditorSession(
             emitHostTrace("reset_composition", ops)
             underlinedComposition = null
         }
-        requestSuggestions()
+        if (!maybeHandleConfirmedWordTap()) requestSuggestions()
         return false
+    }
+
+    /**
+     * Detects an external tap on a committed unknown word still marked with danger spans.
+     * Runs only with no composition, a collapsed caret, valid suggestion gating and at
+     * least one marked word, so unmarked fields keep the existing read/request path. The
+     * text after the caret is read only when the suffix before it is a prefix or suffix of
+     * a marked word; a completed match moves the caret to the word end (when the tap landed
+     * inside) and issues a ForWord request for the confirmed word.
+     */
+    private fun maybeHandleConfirmedWordTap(): Boolean {
+        if (word.composition.isNotEmpty()) return false
+        if (selStart < 0 || selEnd < 0 || selStart != selEnd) return false
+        if (markedUnknownWords.isEmpty() || !confirmedTapAllowed()) return false
+        val rules = rulesProvider()
+        val before = readBefore(ConfirmedWordTap.LOOKBEHIND_CHARS) ?: return false
+        val fragment = ConfirmedWordTap.suffixBefore(before, rules) ?: return false
+        if (!ConfirmedWordTap.matchesMarkedFragment(fragment, markedUnknownWords)) return false
+        val afterLimit = ConfirmedWordTap.afterReadLimit(fragment, markedUnknownWords)
+        if (afterLimit <= 0) return false
+        val after = readAfter(afterLimit)
+        val full = ConfirmedWordTap.matchFullWord(fragment, after, markedUnknownWords, rules)
+            ?: return false
+        val missing = full.length - fragment.length
+        if (missing > 0) {
+            val target = selEnd + missing
+            if (!editor.setSelection(target, target)) return false
+            selStart = target
+            selEnd = target
+            resetHostComposition()
+            noteHostWrite()
+            clearRequestState()
+            expectHostAck()
+        }
+        return requestConfirmedWord(full)
+    }
+
+    /**
+     * Issues the confirmed-word tap request. Mirrors the regular request path (bounded
+     * reads, parse, ForWord plan with corrections, same engine caching for traces) but
+     * remembers a pending confirmation so the result can open the menu for the committed
+     * word without a live composition.
+     */
+    private fun requestConfirmedWord(fullWord: String): Boolean {
+        if (word.composition.isNotEmpty()) return false
+        if (selectionNonEmpty()) return false
+        if (!confirmedTapAllowed()) return false
+        val rules = rulesProvider()
+        val traceReads = traceSink != null
+        val before = readBefore(
+            if (traceReads) TraceRecorder.MAX_BEFORE_SCALARS else TextContextParser.LOOKBEHIND_CHARS,
+        ) ?: return false
+        val after = readAfter(if (traceReads) TraceRecorder.MAX_AFTER_SCALARS else 1)
+        if (TextContextParser.isMidWord(after, rules)) return false
+        val context = TextContextParser.parse(before, rules)
+        if (context.wordOverflow || context.currentWord != fullWord) return false
+        val planned = SuggestionPolicy.plan(context, word.flags, word.suggestionsEnabled)
+        if (planned !is SuggestionRequest.ForWord || planned.word != fullWord ||
+            !planned.wantCorrections
+        ) {
+            return false
+        }
+        val bloodEngine = engineProvider() ?: return false
+        clearConfirmedWord()
+        word.clearUnknownWord()
+        val (token, request) = word.requestFor(context)
+        if (request !is SuggestionRequest.ForWord || request.word != fullWord) {
+            word.cancelPending()
+            return false
+        }
+        val pending = PendingConfirmed(token, fullWord, selEnd)
+        pendingConfirmed = pending
+        confirmedWord = null
+        menuOpenRequested = false
+        val position = if (selStart >= 0 && selEnd >= 0) selEnd else -1
+        lastRequestContext = context
+        lastRequestEngine = bloodEngine
+        lastRequestPosition = position
+        onChipsChanged()
+        val traced = beginTracedRequest(token, request)
+        bloodEngine.request(request) { requestOut, result ->
+            handleConfirmedResult(pending, requestOut, result, traced)
+        }
+        return true
+    }
+
+    /**
+     * Delivers the confirmed-tap result: stale callbacks (newer request/token or the
+     * selected text/caret moved) drop silently with a stale trace event. A valid result
+     * either opens the menu for the confirmed word or, when the engine knows the word or
+     * the menu is empty, drops the mark and stays plain.
+     */
+    private fun handleConfirmedResult(
+        pending: PendingConfirmed,
+        requestOut: SuggestionRequest,
+        result: EngineResult,
+        traced: PendingTrace?,
+    ) {
+        if (pendingConfirmed !== pending) {
+            finishTracedRequest(traced, pending.token, result, staleOverride = true)
+            return
+        }
+        val token = pending.token
+        val valid = token == word.currentToken &&
+            requestOut is SuggestionRequest.ForWord &&
+            requestOut.word == pending.word &&
+            confirmedTapAllowed() &&
+            confirmedRequestStillValid(pending)
+        if (!valid) {
+            pendingConfirmed = null
+            confirmedWord = null
+            menuOpenRequested = false
+            if (token == word.currentToken) word.cancelPending()
+            finishTracedRequest(traced, token, result, staleOverride = true)
+            syncUnderlinedComposition()
+            onChipsChanged()
+            return
+        }
+        word.onResult(token, requestOut, result, allowAddWord())
+        val menu = SuggestionPolicy.buildWordMenu(
+            requestOut,
+            result,
+            word.flags,
+            word.suggestionsEnabled,
+            allowAddWord(),
+        )
+        pendingConfirmed = null
+        if (menu.isEmpty()) {
+            forgetMarkedUnknownWord(pending.word)
+            confirmedWord = null
+            menuOpenRequested = false
+            word.clearUnknownWord()
+            finishTracedRequest(traced, token, result)
+            syncUnderlinedComposition()
+            onChipsChanged()
+            return
+        }
+        confirmedWord = pending.word
+        word.setConfirmedUnknownWord(requestOut.word, menu)
+        menuOpenRequested = true
+        finishTracedRequest(traced, token, result)
+        syncUnderlinedComposition()
+        onChipsChanged()
+    }
+
+    /** The confirmed request only applies while the caret/text still show the same word. */
+    private fun confirmedRequestStillValid(pending: PendingConfirmed): Boolean {
+        if (word.composition.isNotEmpty()) return false
+        if (selStart < 0 || selEnd < 0 || selStart != selEnd) return false
+        if (selEnd != pending.cursor) return false
+        if (selectionNonEmpty()) return false
+        val rules = rulesProvider()
+        invalidateTextCache()
+        val after = readAfter(1) ?: return false
+        if (!ChipCommit.isCursorAtWordEnd(after, rules)) return false
+        val before = readBefore(pending.word.length + 1) ?: return false
+        return ChipCommit.previousWordMatches(before, pending.word, rules)
     }
 
     /**
@@ -1288,6 +1558,7 @@ class EditorSession(
      */
     fun noteDirectHostWrite() {
         noteHostWrite()
+        clearConfirmedWord()
         selStart = -1
         selEnd = -1
         resetHostComposition()
@@ -1341,6 +1612,7 @@ class EditorSession(
 
     fun commitLetter(letter: String) {
         if (applyingChip) return
+        clearConfirmedWord()
         syncSelection()
         if (!resolveUncertainHostComposition()) return
         val hadSelection = selectionNonEmpty()
@@ -1348,6 +1620,7 @@ class EditorSession(
         if (!hadSelection && oldComposition.isEmpty()) {
             val rules = rulesProvider()
             val wordBefore = readoptWordAtCursor(rules)
+            if (wordBefore != null) forgetMarkedUnknownWord(wordBefore)
             if (wordBefore != null && setHostComposingRegion(selEnd - wordBefore.length, selEnd)) {
                 val readopted = word.readopt(wordBefore, letter)
                 val expected = selEnd - wordBefore.length + readopted.length
@@ -1446,9 +1719,11 @@ class EditorSession(
 
     fun commitBoundary(text: String): BoundaryOutcome {
         if (applyingChip) return BoundaryOutcome("", "", false)
+        clearConfirmedWord()
         syncSelection()
         if (!resolveUncertainHostComposition()) return BoundaryOutcome("", "", false)
         val hadSelection = selectionNonEmpty()
+        if (hadSelection) forgetSelectedMarkedWord()
         if (hadSelection && !clearForSelection()) return BoundaryOutcome("", "", false)
         val oldComposition = word.composition
         val commitBase = when {
@@ -1459,8 +1734,16 @@ class EditorSession(
             else -> -1
         }
         if (!ensureHostSpanReadyForWrite()) return BoundaryOutcome("", "", false)
+        val unknownBefore = word.unknownWord?.word?.takeIf { shouldUnderlineComposition(it) }
         val committed = word.boundaryCommit(text)
-        val ok = hostCommitText(committed)
+        // A still-unknown word keeps the danger spans after the boundary so hosts that
+        // preserve spans keep it red; corrected or known words stay plain.
+        val markedWord = unknownBefore?.takeIf { committed == it + text }
+        // Only the word chars carry the danger spans; the boundary appended after it stays plain.
+        val payload: CharSequence =
+            if (markedWord != null) composingText(committed, true, markedWord.length) else committed
+        val ok = hostCommitText(payload)
+        if (ok && markedWord != null) rememberMarkedUnknownWord(markedWord)
         val finished = if (ok) hostFinishComposingText() else false
         hostCompositionUncertain = !(ok && finished)
         hostSpanNeedsBound = ok && finished
@@ -1483,9 +1766,11 @@ class EditorSession(
 
     fun deleteBackward() {
         if (applyingChip) return
+        clearConfirmedWord()
         syncSelection()
         if (!resolveUncertainHostComposition()) return
         if (selectionNonEmpty()) {
+            forgetSelectedMarkedWord()
             val selectionStart = if (selStart >= 0 && selEnd >= 0) minOf(selStart, selEnd) else -1
             if (!clearForSelection()) return
             if (!ensureHostSpanReadyForWrite()) return
@@ -1549,6 +1834,17 @@ class EditorSession(
             emitTrace(TraceAction.BACKSPACE)
             return
         }
+        val rules = rulesProvider()
+        if (markedUnknownWords.isNotEmpty() && cursor >= 0) {
+            val wordBefore = readoptWordAtCursor(rules)
+            if (wordBefore != null && markedUnknownWordKey(wordBefore) != null) {
+                if (handleMarkedWordBackspace(wordBefore, cursor)) {
+                    emitTrace(TraceAction.BACKSPACE)
+                    return
+                }
+            }
+        }
+        if (markedUnknownWords.isNotEmpty()) forgetMarkedWordsTouchedByDelete(rules)
         if (!ensureHostSpanReadyForWrite()) return
         word.deleteBackward()
         val deleted = hostDeleteSurroundingText(1, 0)
@@ -1566,8 +1862,137 @@ class EditorSession(
         emitTrace(TraceAction.BACKSPACE)
     }
 
+    /**
+     * Backspace over a marked confirmed unknown word re-adopts the remaining prefix as the
+     * host composition so the next request and menu come from the edited word, and drops
+     * the obsolete mark. Falls back to the normal single-character delete when the host
+     * rejects the region or the composing write.
+     */
+    private fun handleMarkedWordBackspace(wordBefore: String, cursor: Int): Boolean {
+        if (wordBefore.length < 2) {
+            forgetMarkedUnknownWord(wordBefore)
+            return false
+        }
+        val start = cursor - wordBefore.length
+        if (!setHostComposingRegion(start, cursor)) {
+            forgetMarkedUnknownWord(wordBefore)
+            return false
+        }
+        forgetMarkedUnknownWord(wordBefore)
+        val remaining = wordBefore.dropLast(1)
+        val expected = start + remaining.length
+        word.adoptComposition(remaining)
+        clearRequestState()
+        if (sendComposingText(remaining)) {
+            if (!readoptInsertedDuplicate(remaining, wordBefore, expected)) {
+                selStart = expected
+                selEnd = expected
+                compositionCursor = expected
+                noteHostComposition(expected, remaining.length)
+                expectHostAck()
+                requestSuggestions()
+                return true
+            }
+            val repaired = hostDeleteSurroundingText(remaining.length, 0)
+            val closed = closeHostComposition()
+            word.resetComposition()
+            underlinedComposition = null
+            compositionCursor = -1
+            resetHostComposition()
+            clearRequestState()
+            syncSelection()
+            if (!repaired || !closed) {
+                requestSuggestions()
+                return true
+            }
+            return false
+        }
+        closeHostComposition()
+        word.resetComposition()
+        underlinedComposition = null
+        compositionCursor = -1
+        resetHostComposition()
+        clearRequestState()
+        syncSelection()
+        return false
+    }
+
+    /** Drops marks whose word covers the character about to be deleted before the caret. */
+    private fun forgetMarkedWordsTouchedByDelete(rules: PackRules?) {
+        if (markedUnknownWords.isEmpty()) return
+        val suffix = ConfirmedWordTap.suffixBefore(
+            readBefore(ConfirmedWordTap.LOOKBEHIND_CHARS),
+            rules,
+        ) ?: return
+        val touched = markedUnknownWords.filter { candidate ->
+            candidate.length >= suffix.length &&
+                (candidate.startsWith(suffix, ignoreCase = true) ||
+                    candidate.endsWith(suffix, ignoreCase = true))
+        }
+        for (key in touched) markedUnknownWords.remove(key)
+    }
+
+    /**
+     * Rewrites the confirmed unknown word as plain text so a host that kept the danger
+     * spans drops them once the word joined the dictionary. Verifies caret and word before
+     * deleting; a rejected finish keeps the host protection raised and skips the sync.
+     */
+    fun rewriteConfirmedWordPlain(target: String): Boolean {
+        if (!isConfirmedWord(target)) return false
+        if (!confirmedTapAllowed()) return false
+        syncSelection()
+        if (word.composition.isNotEmpty()) return false
+        if (selectionNonEmpty()) return false
+        if (!resolveUncertainHostComposition()) return false
+        if (selStart < 0 || selEnd < 0 || selStart != selEnd) return false
+        val rules = rulesProvider()
+        val after = readAfter(1) ?: return false
+        if (!ChipCommit.isCursorAtWordEnd(after, rules)) return false
+        val preWindow = completeTextBeforeCursor() ?: return false
+        if (!ChipCommit.previousWordMatches(preWindow, target, rules)) return false
+        val confirmed = confirmedWord ?: return false
+        var committed = false
+        applyingChip = true
+        try {
+            if (hostFinishComposingText()) {
+                hostCompositionUncertain = false
+                hostSpanNeedsBound = false
+                resetHostComposition()
+                underlinedComposition = null
+                if (deleteVerifiedBeforeCursor(target) == ChipDeleteOutcome.DELETED) {
+                    val expectedPrefix = completeTextBeforeCursor()
+                    if (expectedPrefix == null) {
+                        hostCommitText(target)
+                    } else {
+                        when (commitVerifiedChipText(target, expectedPrefix, preWindow)) {
+                            ChipCommitOutcome.COMMITTED -> committed = true
+                            ChipCommitOutcome.REJECTED -> {
+                                hostCommitText(target)
+                            }
+                            ChipCommitOutcome.MISMATCH -> Unit
+                        }
+                    }
+                }
+            } else {
+                hostCompositionUncertain = true
+                hostSpanNeedsBound = false
+            }
+        } finally {
+            applyingChip = false
+        }
+        clearConfirmedWord()
+        forgetMarkedUnknownWord(confirmed)
+        if (!hostCompositionUncertain) {
+            compositionCursor = -1
+            resetHostComposition()
+            syncSelection()
+        }
+        return committed
+    }
+
     fun moveCursor(steps: Int) {
         if (steps == 0 || applyingChip) return
+        clearConfirmedWord()
         clearSelectionConfirmation()
         syncSelection()
         if (!resolveUncertainHostComposition()) return
@@ -1643,6 +2068,7 @@ class EditorSession(
     }
 
     private fun fallbackDpad(steps: Int) {
+        clearConfirmedWord()
         if (steps != 0) {
             editor.sendDpad(steps)
             noteHostWrite()
@@ -1656,6 +2082,8 @@ class EditorSession(
 
     fun onEnter(): String? {
         if (applyingChip) return null
+        enterMarkedWord = null
+        clearConfirmedWord()
         clearSelectionConfirmation()
         syncSelection()
         if (!resolveUncertainHostComposition()) return null
@@ -1679,19 +2107,36 @@ class EditorSession(
             if (!closeHostCompositionAt(boundStart, boundEnd)) return null
         }
         if (selectionNonEmpty()) {
+            forgetSelectedMarkedWord()
             if (!clearForSelection()) return null
             if (!ensureHostSpanReadyForWrite()) return null
             onChipsChanged()
             emitTrace(TraceAction.BOUNDARY, char = "\n", kind = "enter")
             return null
         }
+        val unknownBefore = word.unknownWord?.word?.takeIf { shouldUnderlineComposition(it) }
         val pending = word.onEnter()
+        enterMarkedWord = unknownBefore?.takeIf { it == pending }
         underlinedComposition = null
         compositionCursor = -1
         resetHostComposition()
         clearRequestState()
         emitTrace(TraceAction.BOUNDARY, char = "\n", kind = "enter")
         return pending
+    }
+
+    /**
+     * Payload for the service's Enter commit of [pending]: a still-unknown word carries the
+     * danger spans on the whole word (Enter adds no boundary text here); everything else
+     * stays plain. Mirrors the commitBoundary gating.
+     */
+    fun enterCommitText(pending: String): CharSequence =
+        if (pending.isNotEmpty() && enterMarkedWord == pending) composingText(pending, true) else pending
+
+    /** Records [pending] as marked after the service's Enter commit succeeded. */
+    fun confirmEnterCommit(pending: String) {
+        if (pending.isNotEmpty() && enterMarkedWord == pending) rememberMarkedUnknownWord(pending)
+        enterMarkedWord = null
     }
 
     /**
@@ -2000,7 +2445,10 @@ class EditorSession(
         if (!resolveUncertainHostComposition()) return ChipApplyOutcome.Ignored
         // Applying a current chip or menu row invalidates the unknown-word mark; a later
         // result may mark the word again.
+        val confirmedBefore = confirmedWord
+        clearConfirmedWord()
         word.clearUnknownWord()
+        if (confirmedBefore != null) onChipsChanged()
         // Chip decisions verify the live host text directly; drop any cached text so a
         // host-side change without callback cannot feed stale context to the request.
         invalidateTextCache()
@@ -2061,6 +2509,10 @@ class EditorSession(
             } else {
                 null
             }
+        if (confirmedBefore != null && previousTextMatches == false) {
+            // The confirmed word no longer sits before the caret: its mark is obsolete.
+            forgetMarkedUnknownWord(confirmedBefore)
+        }
         // Some paths (ForNextWord, selection) reach the decision without a before read;
         // remember that so the Ignore CHIP snapshot can still request live text.
         val commonHasBefore = cacheMatchesSelection() && beforeCache != null
@@ -2207,6 +2659,7 @@ class EditorSession(
                                             )
                                         ) {
                                             ChipCommitOutcome.COMMITTED -> {
+                                                forgetMarkedUnknownWord(original)
                                                 hostCompositionUncertain = false
                                                 hostSpanNeedsBound = false
                                                 onApplied(chip)

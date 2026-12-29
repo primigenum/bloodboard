@@ -303,6 +303,25 @@ class TypingTraceTest {
     }
 
     @Test
+    fun defaultCapsAreTwentyThousandEventsAndEightMiB() {
+        assertEquals(20_000, TraceRecorder.DEFAULT_MAX_EVENTS)
+        assertEquals(8 * 1024 * 1024, TraceRecorder.DEFAULT_MAX_BYTES)
+
+        val recorder = TraceRecorder(temp.root, { 1L }, header = header())
+        recorder.enabled = true
+        recorder.record(TraceAction.LETTER, state(), char = "q")
+        val total = TraceRecorder.DEFAULT_MAX_EVENTS + 1
+        for (i in 1 until total) {
+            recorder.record(TraceAction.LETTER, state(), char = "a")
+        }
+        assertEquals(TraceRecorder.DEFAULT_MAX_EVENTS, recorder.eventCount())
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(TraceRecorder.DEFAULT_MAX_EVENTS, lines.size)
+        assertTrue(lines.none { it.contains("\"char\":\"q\"") })
+        assertTrue(lines.last().contains("\"char\":\"a\""))
+    }
+
+    @Test
     fun maxBytesPrunesOldestAndTinyBudgetsAreDefined() {
         val tinyHeader = TraceHeader("", 0, 0, "")
         val tinyHeaderLine = TraceRecorder(temp.root, { 0L }).exportText(tinyHeader)
@@ -1645,9 +1664,13 @@ class TypingTraceTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val largeSizes = AtomicInteger(0)
+        // Explicit old caps keep the large-rewrite prune path exercised without
+        // inflating the workload to the raised defaults.
         val recorder = TraceRecorder(
             root,
             { 0L },
+            maxEvents = 10_000,
+            maxBytes = 4 * 1024 * 1024,
             header = header(),
             ioExecutor = executor,
             textSize = { text ->
