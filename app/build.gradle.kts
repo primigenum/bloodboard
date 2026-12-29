@@ -21,8 +21,8 @@ android {
         applicationId = "primigenum.blood.keyboard"
         minSdk = 28
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.1.29-blood"
+        versionCode = 31
+        versionName = "0.1.30-blood"
     }
 
     val releaseKeystore = releaseStoreFile.orNull?.let { path ->

@@ -615,7 +615,7 @@ class WordSessionTest {
     }
 
     @Test
-    fun exactPrefixWordStaysVisibleAndCommitsAsPrefixChip() {
+    fun exactWordPrefixIsDroppedAndLongerCompletionCommitsAsPrefixChip() {
         val short = WordSession()
         short.resetField(EditorFlags())
         typeWord(short, "va")
@@ -625,11 +625,11 @@ class WordSessionTest {
         val chips = short.onResult(
             token,
             request,
-            EngineResult(prefixes = prefixes("va", "vale", "vas", "van")),
+            EngineResult(prefixes = prefixes("va", "vale", "vas", "van"), known = true),
         )
-        assertEquals(listOf("va", "vale", "vas"), chips.map { it.text })
+        assertEquals(listOf("vale", "vas", "van"), chips.map { it.text })
         assertTrue(chips.all { it.kind == SuggestionKind.PREFIX })
-        assertEquals("va ", short.applyChip(chips[0]))
+        assertEquals("vale ", short.applyChip(chips[0]))
 
         val exact = WordSession()
         exact.resetField(EditorFlags())
@@ -639,9 +639,9 @@ class WordSessionTest {
         val exactChips = exact.onResult(
             token2,
             request2,
-            EngineResult(prefixes = prefixes("van", "vano")),
+            EngineResult(prefixes = prefixes("van", "vano"), known = true),
         )
-        assertEquals(listOf("van", "vano"), exactChips.map { it.text })
+        assertEquals(listOf("vano"), exactChips.map { it.text })
         assertTrue(exactChips.all { it.kind == SuggestionKind.PREFIX })
         assertEquals("van ", exact.boundaryCommit(" "))
     }
