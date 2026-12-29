@@ -752,7 +752,7 @@ class WordSessionTest {
     }
 
     @Test
-    fun salgKeepsUpToTwoPrefixesAfterCorrectionForThreeChipsTotal() {
+    fun salgPrefixCompletionsShadowPureExtensionCorrection() {
         val session = WordSession()
         session.resetField(EditorFlags())
         session.autocorrectEnabled = true
@@ -767,10 +767,79 @@ class WordSessionTest {
                 corrections = listOf(correction("salgo", auto = true)),
             ),
         )
-        assertEquals(SuggestionChip("salgo", SuggestionKind.CORRECTION, 0, true), chips.first())
-        assertEquals(listOf("salga", "salgas"), chips.drop(1).map { it.text })
-        assertTrue(chips.drop(1).all { it.kind == SuggestionKind.PREFIX })
-        assertEquals("salgo ", session.boundaryCommit(" "))
+        // "salgo" is a pure extension of "salg" shadowed by longer completions: it yields
+        // to the prefix chips and never autocorrects the boundary.
+        assertEquals(
+            listOf(
+                SuggestionChip("salgo", SuggestionKind.PREFIX),
+                SuggestionChip("salga", SuggestionKind.PREFIX),
+                SuggestionChip("salgas", SuggestionKind.PREFIX),
+            ),
+            chips,
+        )
+        assertTrue(chips.all { it.kind == SuggestionKind.PREFIX })
+        assertEquals("salg ", session.boundaryCommit(" "))
+    }
+
+    @Test
+    fun pureExtensionCorrectionsYieldToLongerCompletionsInChipsMenuAndBoundary() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        session.autocorrectEnabled = true
+        val word = "flurbado"
+        assertEquals(8, word.length)
+        typeWord(session, word)
+        val (token, request) = session.requestFor(TextContext(word, "", ""))
+        assertEquals(SuggestionRequest.ForWord(word, true), request)
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(
+                prefixes = prefixes("flurbadora", "flurbadores"),
+                corrections = listOf(
+                    correction("flurbados", score = 90, auto = true),
+                    correction("flurbador", score = 80, auto = true),
+                ),
+            ),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("flurbadora", SuggestionKind.PREFIX),
+                SuggestionChip("flurbadores", SuggestionKind.PREFIX),
+                SuggestionChip(word, SuggestionKind.ADD_WORD),
+            ),
+            chips,
+        )
+        val state = session.unknownWord
+        assertNotNull(state)
+        assertEquals(word, state!!.word)
+        assertTrue(state.menu.none { it.kind == WordMenuItemKind.CORRECTION })
+        assertEquals(
+            listOf("flurbadora", "flurbadores"),
+            state.menu.filter { it.kind == WordMenuItemKind.PREFIX }.map { it.text },
+        )
+        assertEquals("$word ", session.boundaryCommit(" "))
+        assertEquals("", session.composition)
+    }
+
+    @Test
+    fun internalEditCorrectionStillAppliesWithLongerUnrelatedPrefixes() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        session.autocorrectEnabled = true
+        typeWord(session, "perrro")
+        val (token, request) = session.requestFor(TextContext("perrro", "", ""))
+        assertEquals(SuggestionRequest.ForWord("perrro", true), request)
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(
+                prefixes = prefixes("perro", "perros", "perrona"),
+                corrections = listOf(correction("perro", score = 90, auto = true)),
+            ),
+        )
+        assertEquals(SuggestionChip("perro", SuggestionKind.CORRECTION, 90, true), chips.first())
+        assertEquals("perro ", session.boundaryCommit(" "))
     }
 
     @Test
@@ -1054,5 +1123,53 @@ class WordSessionTest {
         )
         assertEquals(marked, stale.unknownWord)
         assertTrue(stale.unknownWord!!.menu.none { it.text == "viejo" })
+    }
+
+    @Test
+    fun adoptCompositionReplacesWordDropsMenuAndSuppressesAutocorrect() {
+        val session = markedSession()
+        assertNotNull(session.unknownWord)
+        assertTrue(session.chips.any { it.kind == SuggestionKind.ADD_WORD })
+        val tokenBefore = session.currentToken
+        session.adoptComposition("Xkop")
+        assertEquals("Xkop", session.composition)
+        assertTrue(session.autocorrectSuppressed)
+        assertNull(session.unknownWord)
+        assertTrue(session.chips.isEmpty())
+        assertEquals(SuggestionRequest.None, session.currentRequest)
+        assertTrue(session.currentToken > tokenBefore)
+        val (token, request) = session.requestFor(TextContext("Xkop", "", ""))
+        assertEquals(SuggestionRequest.ForWord("Xkop", true), request)
+        session.onResult(token, request, EngineResult(corrections = listOf(correction("Xko"))))
+        assertEquals("Xkop", session.unknownWord?.word)
+        session.adoptComposition("hola", suppressAutocorrect = false)
+        assertEquals("hola", session.composition)
+        assertFalse(session.autocorrectSuppressed)
+    }
+
+    @Test
+    fun setConfirmedUnknownWordSetsMenuWithoutTouchingCompositionAndHonorsGating() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        val menu = listOf(
+            WordMenuItem(WordMenuItemKind.CORRECTION, "cor1", "cor1", 90),
+            WordMenuItem(WordMenuItemKind.DISMISS, "", "Desistir"),
+        )
+        val tokenBefore = session.currentToken
+        session.setConfirmedUnknownWord("Xkopr", menu)
+        assertEquals(UnknownWordState("Xkopr", menu), session.unknownWord)
+        assertEquals("", session.composition)
+        assertEquals(SuggestionRequest.None, session.currentRequest)
+        assertEquals(tokenBefore, session.currentToken)
+        session.setConfirmedUnknownWord("", menu)
+        assertNull(session.unknownWord)
+        session.setConfirmedUnknownWord("Xkopr", emptyList())
+        assertNull(session.unknownWord)
+        session.setConfirmedUnknownWord("Xkopr", menu)
+        assertNotNull(session.unknownWord)
+        session.suggestionsEnabled = false
+        assertNull(session.unknownWord)
+        session.suggestionsEnabled = true
+        assertNull(session.unknownWord)
     }
 }

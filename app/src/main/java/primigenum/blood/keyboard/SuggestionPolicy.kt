@@ -261,12 +261,30 @@ object SuggestionPolicy {
 
     private fun prefixTexts(result: EngineResult): List<String> = result.prefixes.map { it.text }
 
+    /** A correction that only appends characters to the typed word (missing ending/plural). */
+    internal fun isPurePrefixExtension(word: String, candidate: String): Boolean =
+        candidate.length > word.length && candidate.startsWith(word, ignoreCase = true)
+
+    /**
+     * A pure extension correction is shadowed while a strictly longer completion extends the
+     * same typed word: the longer `P` already covers that intent, so the extension must not
+     * crowd it out of the strip or autocorrect the boundary.
+     */
+    internal fun isShadowedExtension(
+        word: String,
+        candidate: String,
+        prefixes: List<String>,
+    ): Boolean =
+        isPurePrefixExtension(word, candidate) &&
+            prefixes.any { it.length > candidate.length && it.startsWith(word, ignoreCase = true) }
+
     internal fun isAllowedCorrection(
         word: String,
         item: SuggestExItem,
         prefixes: List<String>,
     ): Boolean {
         if (item.text.isEmpty() || item.text == word) return false
+        if (isShadowedExtension(word, item.text, prefixes)) return false
         if (!hasValidCompletion(word, prefixes)) return true
         return item.text in prefixes
     }
@@ -371,7 +389,11 @@ object SuggestionPolicy {
             if (item.text.isEmpty() || !seen.add(item.text)) return
             menu.add(WordMenuItem(kind, item.text, item.text, item.score, item.auto))
         }
-        for (item in result.corrections) addCandidate(item, WordMenuItemKind.CORRECTION)
+        val prefixes = prefixTexts(result)
+        for (item in result.corrections) {
+            if (isShadowedExtension(request.word, item.text, prefixes)) continue
+            addCandidate(item, WordMenuItemKind.CORRECTION)
+        }
         for (item in result.splits) addCandidate(item, WordMenuItemKind.SPLIT)
         for (item in result.prefixes) {
             // The typed word is already the title and the ADD_WORD row, never a prefix row.
@@ -610,6 +632,92 @@ object RequestDeduper {
 }
 
 /**
+ * Pure matching for a tap on a committed unknown word still marked with danger spans.
+ * The suffix before the collapsed caret is compared case-insensitively with the marked
+ * words; the bounded text after the caret is only requested when that suffix is a
+ * prefix/suffix of a marked word, so a tap elsewhere never pays the extra read.
+ */
+object ConfirmedWordTap {
+    const val MAX_WORD_SCALARS = TextContextParser.MAX_WORD_CHARS
+    const val LOOKBEHIND_CHARS = TextContextParser.LOOKBEHIND_CHARS
+
+    /** Word-like suffix before the caret within the lookbehind bound and the scalar cap. */
+    fun suffixBefore(beforeCursor: String?, rules: PackRules? = null): String? {
+        if (beforeCursor == null) return null
+        var start = beforeCursor.length
+        while (start > 0 && TextContextParser.isWordChar(beforeCursor[start - 1], rules)) start--
+        if (start == 0 && beforeCursor.length >= LOOKBEHIND_CHARS) return null
+        val suffix = beforeCursor.substring(start)
+        if (suffix.isEmpty()) return null
+        if (Character.isLowSurrogate(suffix[0]) ||
+            Character.isHighSurrogate(suffix[suffix.length - 1])
+        ) {
+            return null
+        }
+        if (suffix.codePointCount(0, suffix.length) > MAX_WORD_SCALARS) return null
+        return suffix
+    }
+
+    private fun markedFragmentMatches(fragment: String, marked: Collection<String>): List<String> {
+        if (fragment.isEmpty()) return emptyList()
+        return marked.filter { candidate ->
+            candidate.length >= fragment.length &&
+                (candidate.startsWith(fragment, ignoreCase = true) ||
+                    candidate.endsWith(fragment, ignoreCase = true))
+        }
+    }
+
+    /** True when [fragment] is a case-insensitive prefix or suffix of a marked word. */
+    fun matchesMarkedFragment(fragment: String, marked: Collection<String>): Boolean =
+        markedFragmentMatches(fragment, marked).isNotEmpty()
+
+    /**
+     * Characters needed after the caret to complete the matching marked word plus one to
+     * prove the word boundary; zero when the suffix cannot belong to any marked word.
+     */
+    fun afterReadLimit(fragment: String, marked: Collection<String>): Int {
+        val matches = markedFragmentMatches(fragment, marked)
+        if (matches.isEmpty()) return 0
+        val missing = matches.maxOf { it.length - fragment.length }
+        // +1 confirms the character after the completed word is not part of it; a word
+        // within the scalar cap spans at most two UTF-16 units per scalar.
+        return minOf(missing + 1, MAX_WORD_SCALARS * 2 + 1)
+    }
+
+    /**
+     * Returns the full host word when [fragment] plus the bounded [after] text equals a
+     * marked word (case-insensitive) and ends at a word boundary; null otherwise.
+     */
+    fun matchFullWord(
+        fragment: String,
+        after: String?,
+        marked: Collection<String>,
+        rules: PackRules? = null,
+    ): String? {
+        if (after == null) return null
+        for (candidate in markedFragmentMatches(fragment, marked)) {
+            val missing = candidate.length - fragment.length
+            if (after.length < missing) continue
+            val full = fragment + after.substring(0, missing)
+            if (full.length != candidate.length || !full.equals(candidate, ignoreCase = true)) {
+                continue
+            }
+            if (Character.isLowSurrogate(full[0]) ||
+                Character.isHighSurrogate(full[full.length - 1])
+            ) {
+                continue
+            }
+            if (full.codePointCount(0, full.length) > MAX_WORD_SCALARS) continue
+            val boundaryOk = after.length == missing ||
+                !TextContextParser.isWordChar(after[missing], rules)
+            if (!boundaryOk) continue
+            return full
+        }
+        return null
+    }
+}
+
+/**
  * Pure sync check between the local composition and the host editor selection. Own
  * `setComposingText` callbacks keep the composition as the exact text before the cursor, so
  * they never reset; any other selection (or missing/mismatched text) drops the stale word.
@@ -825,6 +933,25 @@ class WordSession {
     /** Re-adopts a committed word plus the new letter after a composition reset. */
     fun readopt(prefix: String, letter: String): String = append(prefix + letter)
 
+    /**
+     * Adopts [text] as the active composition without appending (backspace over a marked
+     * committed word): any pending request/correction/menu state is dropped and the word
+     * starts over so the next request is computed from the remaining prefix.
+     */
+    fun adoptComposition(text: String, suppressAutocorrect: Boolean = true) {
+        composition = text
+        autocorrectSuppressed = suppressAutocorrect
+        unknownWord = null
+        cachedWord = null
+        cachedCorrection = null
+        cachedAuto = false
+        cachedPrev = ""
+        cachedPrev2 = ""
+        chips = emptyList()
+        currentRequest = SuggestionRequest.None
+        currentToken = ++nextToken
+    }
+
     private fun append(addition: String): String {
         // A new word starts with an empty composition; edits to older text no longer apply.
         if (composition.isEmpty()) autocorrectSuppressed = false
@@ -976,6 +1103,15 @@ class WordSession {
     /** Drops only the unknown-word mark and menu without touching the active word. */
     fun clearUnknownWord() {
         unknownWord = null
+    }
+
+    /** Marks an already committed word as unknown with its menu (tap on a confirmed red word). */
+    fun setConfirmedUnknownWord(word: String, menu: List<WordMenuItem>) {
+        unknownWord = if (suggestionsEnabled && word.isNotEmpty() && menu.isNotEmpty()) {
+            UnknownWordState(word, menu)
+        } else {
+            null
+        }
     }
 
     private fun clearWordState() {

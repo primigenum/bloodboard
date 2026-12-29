@@ -662,6 +662,104 @@ class SuggestionPolicyTest {
     }
 
     @Test
+    fun pureExtensionCorrectionsYieldToStrictlyLongerPrefixCompletions() {
+        val word = "flurbado"
+        assertEquals(8, word.length)
+        val completionPrefixes = prefixes("flurbadora", "flurbadores")
+        val completions = completionPrefixes.map { it.text }
+        val shadowed = listOf("flurbados", "flurbador")
+        for (candidate in shadowed) {
+            assertTrue(candidate, SuggestionPolicy.isPurePrefixExtension(word, candidate))
+            assertTrue(candidate, SuggestionPolicy.isShadowedExtension(word, candidate, completions))
+        }
+        assertTrue(SuggestionPolicy.isPurePrefixExtension("Flurbado", "flurbados"))
+        assertTrue(SuggestionPolicy.isShadowedExtension("Flurbado", "flurbados", completions))
+
+        val result = EngineResult(
+            prefixes = completionPrefixes,
+            corrections = corrections(
+                correction("flurbados", score = 90, auto = true),
+                correction("flurbador", score = 80, auto = true),
+            ),
+        )
+        assertNull(SuggestionPolicy.effectiveCorrection(word, result))
+        assertEquals(
+            listOf(
+                SuggestionChip("flurbadora", SuggestionKind.PREFIX),
+                SuggestionChip("flurbadores", SuggestionKind.PREFIX),
+                SuggestionChip(word, SuggestionKind.ADD_WORD),
+            ),
+            SuggestionPolicy.buildChips(SuggestionRequest.ForWord(word, true), result),
+        )
+
+        val menu = SuggestionPolicy.buildWordMenu(
+            SuggestionRequest.ForWord(word, true),
+            EngineResult(
+                prefixes = completionPrefixes,
+                corrections = corrections(
+                    correction("flurbados", score = 90, auto = true),
+                    correction("flurbador", score = 80, auto = true),
+                ),
+                complete = true,
+            ),
+        )
+        assertTrue(menu.none { it.kind == WordMenuItemKind.CORRECTION })
+        assertEquals(
+            listOf("flurbadora", "flurbadores"),
+            menu.filter { it.kind == WordMenuItemKind.PREFIX }.map { it.text },
+        )
+        assertEquals(WordMenuItemKind.ADD_WORD, menu[menu.size - 2].kind)
+        assertEquals(WordMenuItemKind.DISMISS, menu.last().kind)
+    }
+
+    @Test
+    fun extensionFilterLeavesInternalEditsAndEqualLengthCompletionsAlone() {
+        // Internal edit, not a pure extension: never shadowed even with longer completions.
+        assertFalse(SuggestionPolicy.isPurePrefixExtension("flurbado", "flurbdao"))
+        assertFalse(
+            SuggestionPolicy.isShadowedExtension(
+                "flurbado",
+                "flurbdao",
+                listOf("zumbadora", "zumbadores"),
+            ),
+        )
+        val internalEdit = EngineResult(
+            prefixes = prefixes("zumbadora", "zumbadores"),
+            corrections = corrections(correction("flurbdao", auto = true)),
+        )
+        assertEquals(
+            correction("flurbdao", auto = true),
+            SuggestionPolicy.effectiveCorrection("flurbado", internalEdit),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("flurbdao", SuggestionKind.CORRECTION, 0, true),
+                SuggestionChip("zumbadora", SuggestionKind.PREFIX),
+                SuggestionChip("zumbadores", SuggestionKind.PREFIX),
+            ),
+            SuggestionPolicy.buildChips(SuggestionRequest.ForWord("flurbado", true), internalEdit),
+        )
+        // Equal-length completion (transcripcione -> transcripciones): not strictly longer.
+        assertFalse(
+            SuggestionPolicy.isShadowedExtension(
+                "transcripcione",
+                "transcripciones",
+                listOf("transcripciones"),
+            ),
+        )
+
+        // Without a longer completion a pure extension stays the effective correction.
+        val result = EngineResult(
+            prefixes = prefixes("flurbados"),
+            corrections = corrections(correction("flurbados", auto = true)),
+        )
+        assertEquals(
+            correction("flurbados", auto = true),
+            SuggestionPolicy.effectiveCorrection("flurbado", result),
+        )
+    }
+
+    @Test
     fun buildChipsDropsExactWordPrefixAndKeepsSmartPredictions() {
         val cases = listOf(
             Triple("a", listOf("a", "al", "año", "ante"), listOf("al", "año", "ante")),
@@ -690,7 +788,7 @@ class SuggestionPolicyTest {
     }
 
     @Test
-    fun buildChipsNeverEmitsPrefixEqualToTypedWordWithOrWithoutEffectiveCorrection() {
+    fun buildChipsNeverEmitsPrefixEqualToTypedWordAndKeepsTopCompletionFirst() {
         val noCorrection = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("avión", true),
             EngineResult(prefixes = prefixes("avión", "aviones", "avioneta"), known = true),
@@ -698,7 +796,10 @@ class SuggestionPolicyTest {
         assertEquals(listOf("aviones", "avioneta"), noCorrection.map { it.text })
         assertTrue(noCorrection.all { it.kind == SuggestionKind.PREFIX })
 
-        val withCorrection = SuggestionPolicy.buildChips(
+        // "hola" is a pure extension shadowed by the longer completion "holanda" (D8), so it
+        // is offered as a prefix chip; the typed word echo is excluded and the top completion
+        // stays first.
+        val withExtensionCorrection = SuggestionPolicy.buildChips(
             SuggestionRequest.ForWord("hol", true),
             EngineResult(
                 prefixes = prefixes("hol", "hola", "holanda"),
@@ -708,11 +809,14 @@ class SuggestionPolicyTest {
         )
         assertEquals(
             listOf(
-                SuggestionChip("hola", SuggestionKind.CORRECTION),
+                SuggestionChip("hola", SuggestionKind.PREFIX),
                 SuggestionChip("holanda", SuggestionKind.PREFIX),
             ),
-            withCorrection,
+            withExtensionCorrection,
         )
+        assertTrue(withExtensionCorrection.none { it.text == "hol" })
+        assertEquals("hola", withExtensionCorrection.first().text)
+        assertTrue(withExtensionCorrection.all { it.kind == SuggestionKind.PREFIX })
     }
 
     @Test
@@ -2149,5 +2253,55 @@ class SuggestionPolicyTest {
             onlyTyped.map { it.kind },
         )
         assertEquals("Xkopr", onlyTyped.first().text)
+    }
+
+    @Test
+    fun confirmedWordTapSuffixBeforeBoundsWordAndLookbehind() {
+        assertNull(ConfirmedWordTap.suffixBefore(null))
+        assertNull(ConfirmedWordTap.suffixBefore("hola "))
+        assertNull(ConfirmedWordTap.suffixBefore(""))
+        assertEquals("Xko", ConfirmedWordTap.suffixBefore("XX Xko"))
+        assertEquals("Xkopr", ConfirmedWordTap.suffixBefore(" prefijo Xkopr"))
+        val maxWord = "a".repeat(32)
+        assertEquals(maxWord, ConfirmedWordTap.suffixBefore(maxWord))
+        assertNull(ConfirmedWordTap.suffixBefore("a".repeat(33)))
+        assertNull(ConfirmedWordTap.suffixBefore("a".repeat(64)))
+        assertEquals("b", ConfirmedWordTap.suffixBefore("a".repeat(63) + " b"))
+    }
+
+    @Test
+    fun confirmedWordTapMatchesMarkedFragmentCaseInsensitivePrefixOrSuffix() {
+        val marked = listOf("Xkopr")
+        assertTrue(ConfirmedWordTap.matchesMarkedFragment("xko", marked))
+        assertTrue(ConfirmedWordTap.matchesMarkedFragment("OPR", marked))
+        assertTrue(ConfirmedWordTap.matchesMarkedFragment("Xkopr", marked))
+        assertFalse(ConfirmedWordTap.matchesMarkedFragment("Xz", marked))
+        assertFalse(ConfirmedWordTap.matchesMarkedFragment("", marked))
+        assertFalse(ConfirmedWordTap.matchesMarkedFragment("rXkopr", marked))
+        assertFalse(ConfirmedWordTap.matchesMarkedFragment("Xkopr", emptyList()))
+    }
+
+    @Test
+    fun confirmedWordTapAfterReadLimitCompletesMarkedWordPlusBoundary() {
+        val marked = listOf("Xkopr")
+        assertEquals(0, ConfirmedWordTap.afterReadLimit("Xz", marked))
+        assertEquals(3, ConfirmedWordTap.afterReadLimit("Xko", marked))
+        assertEquals(1, ConfirmedWordTap.afterReadLimit("Xkopr", marked))
+        val longer = listOf("Xkopr", "XkoprLonger")
+        assertEquals(9, ConfirmedWordTap.afterReadLimit("Xko", longer))
+        assertEquals(7, ConfirmedWordTap.afterReadLimit("Xkopr", longer))
+        assertEquals(65, ConfirmedWordTap.afterReadLimit("a", listOf("a".repeat(100))))
+    }
+
+    @Test
+    fun confirmedWordTapMatchFullWordRequiresExactWordAndBoundary() {
+        val marked = listOf("Xkopr")
+        assertEquals("Xkopr", ConfirmedWordTap.matchFullWord("Xko", "pr ", marked))
+        assertNull(ConfirmedWordTap.matchFullWord("Xko", "prx ", marked))
+        assertNull(ConfirmedWordTap.matchFullWord("Xko", "p", marked))
+        assertNull(ConfirmedWordTap.matchFullWord("Xko", null, marked))
+        assertNull(ConfirmedWordTap.matchFullWord("Xz", "kopr ", marked))
+        assertEquals("aa", ConfirmedWordTap.matchFullWord("a", "a", listOf("aa")))
+        assertEquals("XKOPR", ConfirmedWordTap.matchFullWord("XKOPR", "", marked))
     }
 }

@@ -151,7 +151,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             }
         }
 
-        override fun commitText(text: String): Boolean {
+        override fun commitText(text: CharSequence): Boolean {
             val connection = currentInputConnection ?: return false
             return try {
                 connection.commitText(text, 1)
@@ -264,26 +264,28 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     }
 
     /**
-     * Host warning is best effort: only the unknown-word composition gets a standard
-     * UnderlineSpan plus a danger ForegroundColorSpan (the active theme's wordUnderline)
-     * and hosts may ignore either. Any span failure falls back to plain text so
+     * Host warning is best effort: only the unknown-word chars ([spanLength] leading
+     * chars of [text]) get a standard UnderlineSpan plus a danger ForegroundColorSpan
+     * (the active theme's wordUnderline); any trailing boundary text stays plain, and
+     * hosts may ignore the spans. Any span failure falls back to plain text so
      * composing never breaks.
      */
-    private fun styleComposingText(text: String, underline: Boolean): CharSequence {
-        if (!underline || text.isEmpty()) return text
+    private fun styleComposingText(text: String, underline: Boolean, spanLength: Int): CharSequence {
+        val end = spanLength.coerceIn(0, text.length)
+        if (!underline || text.isEmpty() || end == 0) return text
         return try {
             val danger = KeyboardPalettes.forTheme(settings.theme).wordUnderline
             val styled = SpannableStringBuilder(text)
             styled.setSpan(
                 UnderlineSpan(),
                 0,
-                text.length,
+                end,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
             )
             styled.setSpan(
                 ForegroundColorSpan(danger),
                 0,
-                text.length,
+                end,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
             )
             styled
@@ -1086,7 +1088,8 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             // for an explicit prepare when the host is still flagged unsafe.
             val safe = !session.hostCompositionUnsafe || session.prepareHostForDirectWrite()
             if (safe && connection != null) {
-                connection.commitText(pendingWord, 1)
+                connection.commitText(session.enterCommitText(pendingWord), 1)
+                session.confirmEnterCommit(pendingWord)
                 session.noteDirectHostWrite()
                 if (!hadSelection && previousWords != null) {
                     applyLearning(
@@ -1211,6 +1214,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         ) {
             recordDiag(DiagEvent.ADD_WORD_FAILED, value = 3)
         }
+        session.rewriteConfirmedWordPlain(word)
         session.cancelPending()
         renderSuggestions()
         bloodEngine.userAdd(word) {
@@ -1377,6 +1381,9 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         }
         shownChips = normalized.map { slot -> (slot as? SuggestionSlot.Chip)?.chip }
         keyboardView?.setSuggestionStrip(normalized, unknownWord)
+        if (session.consumeWordMenuOpenRequest()) {
+            keyboardView?.openWordMenu()
+        }
     }
 
     private fun renderSuggestions() {

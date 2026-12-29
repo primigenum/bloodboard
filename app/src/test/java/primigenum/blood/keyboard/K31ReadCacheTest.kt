@@ -149,29 +149,30 @@ private class CountEditor(initialText: String = "", initialCursor: Int = initial
         return true
     }
 
-    override fun commitText(text: String): Boolean {
+    override fun commitText(text: CharSequence): Boolean {
+        val plain = text.toString()
         commitCalls++
         if (!commitResult) return false
         if (composingStart >= 0 && composingEnd >= composingStart) {
             val start = composingStart
             val end = composingEnd
-            replaceRange(start, end, text)
+            replaceRange(start, end, plain)
             composingStart = -1
             composingEnd = -1
-            val cursor = start + text.length
+            val cursor = start + plain.length
             selStart = cursor
             selEnd = cursor
         } else if (selStart != selEnd) {
             val start = rangeStart()
             val end = rangeEnd()
-            replaceRange(start, end, text)
-            val cursor = start + text.length
+            replaceRange(start, end, plain)
+            val cursor = start + plain.length
             selStart = cursor
             selEnd = cursor
         } else {
             val cursor = selStart.coerceIn(0, this.text.length)
-            replaceRange(cursor, cursor, text)
-            val next = cursor + text.length
+            replaceRange(cursor, cursor, plain)
+            val next = cursor + plain.length
             selStart = next
             selEnd = next
         }

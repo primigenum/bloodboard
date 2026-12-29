@@ -1032,8 +1032,8 @@ class TraceRecorder(
         const val ROOT_DIR = "teclado_blood"
         const val TRACES_DIR = "traces"
         const val FILE_NAME = "traces.jsonl"
-        const val DEFAULT_MAX_EVENTS = 10_000
-        const val DEFAULT_MAX_BYTES = 4 * 1024 * 1024
+        const val DEFAULT_MAX_EVENTS = 20_000
+        const val DEFAULT_MAX_BYTES = 8 * 1024 * 1024
         private const val MERGE_ATTEMPTS = 16
         const val MAX_BEFORE_SCALARS = 256
         const val MAX_AFTER_SCALARS = 64

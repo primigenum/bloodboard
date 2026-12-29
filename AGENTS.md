@@ -55,7 +55,9 @@ verificada o perdida) y rechaza menus obsoletos, seleccion o mitad de palabra;
 añadir reutiliza el flujo de `ADD_WORD` (`UserLexiconStore`,
 `LearningPromotionStore.removeWord`, `userAdd` e `invalidateRequestCache`). Toda
 transicion (letra, borrado, frontera, seleccion, chip, campo, pack o ajustes) limpia
-la palabra desconocida y el menu. Subrayado best-effort en el texto del host
+la palabra desconocida y el menu; las marcas rojas de palabras ya confirmadas se
+rigen por la memoria de `markedUnknownWords` (ver abajo). Subrayado best-effort en el
+texto del host
 (`EditorSession.compositionStyler`/`composingText`/`syncUnderlinedComposition`,
 `TecladoBloodService.styleComposingText`): `Editor.setComposingText(CharSequence)`
 envia `SpannableStringBuilder` con `UnderlineSpan` estandar y `ForegroundColorSpan`
@@ -76,11 +78,51 @@ composicion viva se restaura plano sin enviar `setComposingText("")`, y un
 el siguiente resultado. Limitacion Android: el subrayado ondulado garantizado solo
 se dibuja en la franja del teclado; desde un IME no hay API para pintar ondulado rojo
 en el texto de otra app, el host puede ignorar los spans (o pintar su propio
-subrayado recto) y el color rojo del texto en el host es best-effort; las palabras ya
-confirmadas no se subrayan y no hay popup sobre el texto de otra app. Las trazas
+subrayado recto) y el color rojo del texto en el host es best-effort; el rojo
+persistente al confirmar y el menu al tocar son best-effort (ver abajo). Las trazas
 `bloodboard-traces-v2`: aplicar una fila del menu emite `CHIP` o
 `ADD_WORD` con `slot` omitido y el hueco de palabra desconocida cuenta como `null`
 en el estado.
+
+Rojo persistente al confirmar y menu al tocar (`EditorSession.commitBoundary`/
+`onEnter`/`enterCommitText`/`confirmEnterCommit`, `maybeHandleConfirmedWordTap`/
+`handleConfirmedResult`/`requestConfirmedWord`, `rewriteConfirmedWordPlain`,
+`ConfirmedWordTap`, `TecladoBloodService.showStrip`/`onWordMenuItemSelected`): al
+confirmar en frontera o con Enter una palabra desconocida accionable sin correccion,
+`commitBoundary` envia `composingText(committed, true, markedWord.length)` (spans
+solo sobre la palabra, frontera plana) y `onEnter`/`enterCommitText` la envian con
+los mismos spans; tras el commit correcto la palabra queda en la memoria de la
+sesion `markedUnknownWords` (`MARKED_UNKNOWN_WORD_LIMIT = 64`, FIFO; sin
+persistencia) y el host conserva el rojo si preserva spans en `commitText`. La
+memoria se limpia en `resetField`, `suggestionsEnabled = false`, cambio de campo,
+ajustes/privacidad y al cubrir la palabra con una seleccion
+(`forgetSelectedMarkedWord`); `resetComposition`/`cancelPending`/`clearChips`/
+`invalidateRequestCache` conservan la marca. Un backspace sobre la palabra marcada
+readopta el prefijo como composicion (`handleMarkedWordBackspace`, con fallback a
+borrado normal) y `forgetMarkedWordsTouchedByDelete` retira las marcas que el
+borrado cubre. Tocar una palabra marcada llega solo por `onUpdateSelection`
+(sin composicion, caret colapsado y `confirmedTapAllowed`: sugerencias activas y
+sin `noSuggestions`/`noPersonalizedLearning`/password/restringidos):
+`maybeHandleConfirmedWordTap` lee `ConfirmedWordTap.LOOKBEHIND_CHARS` antes y
+`afterReadLimit` despues (solo si el sufijo antes del caret coincide con una palabra
+marcada), si el toque cae dentro mueve el cursor al final con `setSelection` y pide
+`ForWord` con `wantCorrections` (`requestConfirmedWord`). `handleConfirmedResult`
+valida token, palabra, caret y frontera; un resultado desconocido con menu no vacio
+fija `confirmedWord`, `word.setConfirmedUnknownWord` y `menuOpenRequested` (flag de
+un solo uso que `showStrip` consume tras `setSuggestionStrip` para abrir el menu);
+un resultado conocido o menu vacio retira la marca sin abrir; un resultado stale se
+descarta con `RESULT stale`. `isCurrentMenuItem` acepta filas de la palabra
+confirmada marcada; `tapWordMenuItem` rechaza `ADD_WORD`/`DISMISS` en la sesion (el
+servicio atiende `Anadir` con `addWordToDictionary` + `rewriteConfirmedWordPlain`,
+que reescribe la palabra en plano, y `Desistir` solo cierra el menu); un candidato
+`C`/`S`/`P` reemplaza la palabra confirmada en texto plano (`applyChip` `Replace`
+verificado) y olvida la marca; `Desistir` conserva texto y rojo. Limitaciones: el
+host debe conservar spans en `commitText(CharSequence)` (si los descarta no hay
+rojo); el toque solo llega via `onUpdateSelection` con una seleccion nueva distinta
+de la actual (un host que no notifica toques o un toque en la posicion exacta del
+caret actual no abre el menu) y al tocar dentro de la palabra el cursor se mueve al
+final; los spans Android reales, el cableado del servicio y las notificaciones de
+toque reales no se cubren con tests JVM.
 
 Correccion contextual de palabras cortas: `suggest_ex_ctx` devuelve chips `C` para
 palabras desconocidas de 2-3 escalares a 1 edicion de una palabra del lexico
@@ -98,6 +140,17 @@ corta muestra chip pero nunca se autocorrige en frontera. `Hola que tsl` con el
 motor devuelve chips `tal` (centro) + `+ Añadir «tsl»` (derecha) si el motor no
 conoce `tsl` y queda hueco; tocar `tal` deja `Hola que tal ` con el cursor al
 final.
+
+`C` de extension pura (`SuggestionPolicy.isPurePrefixExtension`: `candidate.length >
+word.length && candidate.startsWith(word, ignoreCase = true)`, sin edicion interna)
+queda desplazada si existe al menos un `P` estrictamente mas largo que esa
+correccion (`isShadowedExtension`: `p.length > candidate.length &&
+p.startsWith(word, ignoreCase = true)`): `isAllowedCorrection` la excluye, asi que no
+se ofrece como chip `C` ni en la franja ni en el menu modal y `effectiveCorrection`
+no la cachea como autocorreccion de frontera; los `P` largos ocupan los huecos. Sin
+un `P` mas largo se mantiene el comportamiento (`transcripcione` ->
+`transcripciones`); las correcciones con edicion interna (`perrro` -> `perro`)
+siguen mostrandose y autocorrigiendose.
 
 `S` incluye los splits exactos y el fallback tolerante a 1 errata del core, que
 solo corre si la pasada exacta no da split: 2 piezas, 1 edicion total (insercion,
@@ -471,7 +524,7 @@ snapshot de texto (`RESULT` pasa `word`/`composition`/`chips` ya calculados, `HO
 claves de texto vacias y `STOP` solo `t`/`action`/`reason`); `STOP` nunca se emite en
 campo privado. Estado en acciones de texto: `textBefore` 256 escalares, `textAfter`
 64, campos 64, max 8 chips, `char` 8, truncado por code points sin partir surrogados;
-topes 10 000 eventos y 4 MiB. Carga compatible: acepta cabecera
+topes 20 000 eventos y 8 MiB. Carga compatible: acepta cabecera
 `bloodboard-traces-v1` y `bloodboard-traces-v2` (otros formatos ignoran el fichero),
 tolera lineas corruptas o truncadas y normaliza `STOP` sin `reason` a `disabled`; un
 fichero v1 se reescribe como v2 en el siguiente flush. Coste contenido: `record`
@@ -516,8 +569,8 @@ Exportar trazas (confirmacion; si no hay eventos avisa y no crea fichero; SAF 41
 emite `ACTION_DIAGNOSTIC_CLEARED`, sin tocar diccionarios, aprendizaje ni ajustes).
 
 Identidad: `primigenum.blood.keyboard`, servicio
-`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.30-blood`,
-`versionCode 31`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
+`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.31-blood`,
+`versionCode 32`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
 
 ## Estructura
 
@@ -559,18 +612,18 @@ Identidad: `primigenum.blood.keyboard`, servicio
 - `app/src/main/assets/`: `catalog.json` (packs ES 0.2.3, EN 0.1.0, RU 0.1.0) y
   `licenses/`.
 - `app/src/debug/`: `DebugActivity` y stub x86_64 del motor (solo debug).
-- `app/src/test/`: tests JVM (JUnit 4); 38 suites, 818 tests por variante
-  (`EditorSessionTest` (138), `SentenceTypingTest` (8), `UserDataManagerTest` (23),
+- `app/src/test/`: tests JVM (JUnit 4); 38 suites, 855 tests por variante
+  (`EditorSessionTest` (163), `SentenceTypingTest` (8), `UserDataManagerTest` (23),
   `UserDataTransferTest` (21), `LearningBlocklistStoreTest` (8),
   `LearningPromotionStoreTest` (21), `LearningStoreTest` (37),
   `LearningPolicyTest` (10), `LearningUndoTest` (4), `DiagnosticLogTest` (18),
-  `TypingTraceTest` (44), `TracePrivacyTest` (6), `BloodEngineTest` (59),
-  `PromotionQueueTest` (4), `SuggestionPolicyTest` (54), `WordSessionTest` (42),
+  `TypingTraceTest` (45), `TracePrivacyTest` (6), `BloodEngineTest` (59),
+  `PromotionQueueTest` (4), `SuggestionPolicyTest` (60), `WordSessionTest` (46),
   `K31ReadCacheTest` (21), `K31ExtractSelectionTest` (3),
   `K31LearningPersistenceTest` (18), `ColorWheelMathTest` (18),
   `BorderColorUiTest` (19), `DialogLayoutTest` (6)
   incluidas; ampliados `KeyboardSettingsTest` (23), `BloodThemeTest` (25) y
-  `WordMenuUiStateTest` (16)).
+  `WordMenuUiStateTest` (17)).
 - `jni/`: `blood_jni.c`, `teclado_blood.h` (header con
   `teclado_blood_suggest_ex_ctx` y las 6 funciones K14 `is_known`, `user_add`,
   `user_clear`, `learn`, `learn_clear`, `set_personalization`; 3444 B, sha256
@@ -594,7 +647,7 @@ Desde la raiz del repo (el wrapper de Gradle 8.9 esta incluido):
 ```
 
 El rebuild limpio en una copia sin `build/`, `app/build/`, `.gradle/` ni `.kotlin/` debe dar
-APKs y `mapping.txt` byte-identicos (0.1.30-blood verificado).
+APKs y `mapping.txt` byte-identicos (0.1.30-blood verificado; 0.1.31-blood verificado).
 
 - La primera build necesita red para bajar AGP 8.7.3, Kotlin 2.4.0 y JUnit; despues
   `--offline` funciona.
@@ -605,33 +658,34 @@ APKs y `mapping.txt` byte-identicos (0.1.30-blood verificado).
 - SDK Android: `ANDROID_HOME`/`ANDROID_SDK_ROOT` o `local.properties` (ignorado por
   git). El CI usa JDK 17, `platforms;android-35` y `build-tools;35.0.0`.
 - Emulador/debug: instala
-  `app/build/outputs/apk/debug/bloodboard-0.1.30-blood-debug.apk`, activa
+  `app/build/outputs/apk/debug/bloodboard-0.1.31-blood-debug.apk`, activa
   `primigenum.blood.keyboard/.TecladoBloodService` con `ime enable`/`ime set` y abre
   `DebugActivity` (`am start -n primigenum.blood.keyboard/.DebugActivity`). El
   stub x86_64 no ejecuta prediccion real.
 - `libblood_jni.so` arm64: sigue la receta comentada en `jni/Android.mk` (NDK r28c;
   `NDK_LIBS_OUT` en un directorio temporal y copiar solo `libblood_jni.so` a
   `app/src/main/jniLibs/arm64-v8a/`, conservando el prebuilt `libteclado_blood.so`).
-- Verificacion de APK (`bloodboard-0.1.30-blood.apk`, 1314541 B, sha256
-  `902f992dde2a4d51bbe3aafc074f2e350e409db4e557f6a7cbec8b15b333597d`): `aapt2
+- Verificacion de APK (`bloodboard-0.1.31-blood.apk`, 1314545 B, sha256
+  `0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb`): `aapt2
   dump permissions` (solo `package: primigenum.blood.keyboard`, 0 permisos),
-  `aapt2 dump badging` (`versionCode='31' versionName='0.1.30-blood'`, minSdk 28,
+  `aapt2 dump badging` (`versionCode='32' versionName='0.1.31-blood'`, minSdk 28,
   `targetSdk 35`, `ime`, `arm64-v8a`), `apksigner verify --min-sdk-version 26
   --verbose --print-certs` (v2/v3, certificado release `10dd1213…256f`, huella
   completa `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
   `zipalign -c -P 16 4` (release y debug OK), `unzip -l` (42 ficheros, 1 dex
-  `classes.dex` 367856 B sha256 `89042b9b…`, sin packs ni `DebugActivity`; debug
-  `bloodboard-0.1.30-blood-debug.apk` 4704260 B sha256
-  `99302c4478c0a812af63dda79b4b5a04e5cc713c07ed46c40d82e5f4ddd25676` con 45
-  ficheros, 3 dex `2626000`/`9180`/`937380` B y stub x86_64) y libs/catalog con
+  `classes.dex` 373816 B sha256
+  `a2144dbea54e27c07148d731a267a526c8487fcf73bcf9058c2601f62f6b964d`, sin packs
+  ni `DebugActivity`; debug `bloodboard-0.1.31-blood-debug.apk` 4720644 B sha256
+  `5eaf2c448e8ebca36045be94bb89d678ec956968bc7dd24ce2e65ba9cb349b0f` con 45
+  ficheros, 3 dex `2626000`/`9180`/`953140` B y stub x86_64) y libs/catalog con
   hashes exactos (`libteclado_blood.so` `bd99dacc…` 526944 B, `libblood_jni.so`
   `5c163372…` 13568 B, stub `19f7f14a…`/`0ff4d5a1…`, `catalog.json` `240d2af2…`
-  1848 B); `mapping.txt` 2786797 B sha256
-  `ff7af25267b0d90f8710d5803534e16a2b7f2abc8b2288b909b9c45652e28fa2`. Rebuild
+  1848 B); `mapping.txt` 2853008 B sha256
+  `728b4de70654dfa4c0a5edd64471a21968a6b60802bf0dd36789fe0a3684841a`. Rebuild
   limpio byte-identico (APKs release/debug y mapping) verificado en
-  `tb-chip30/f2/clean` (F2); evidencia en `tb-chip30/f2/` (y copia firmada en
-  `artifacts/bloodboard-0.1.30-blood.apk`); libs/catalog sin cambios respecto a
-  0.1.29.
+  `tb-rojo/r5/clean-rebuild` (R5); evidencia en `tb-rojo/r5/` (y copia firmada en
+  `artifacts/bloodboard-0.1.31-blood.apk`); libs/catalog sin cambios respecto a
+  0.1.30.
 - El repo core se valida con Bun: `bun scripts/validate_packs.ts` (manifiestos,
   hashes de payloads y zips publicados).
 
@@ -644,7 +698,7 @@ APKs y `mapping.txt` byte-identicos (0.1.30-blood verificado).
   `filesDir/teclado_blood/diag/events.tsv`). Las trazas de escritura son opt-in
   (apagadas por defecto, `diag_traces_enabled`), guardan texto y predicciones en
   texto plano sin cifrar (`bloodboard-traces-v2`, carga v1 y la reescribe, `RESULT`/
-  `HOST`/`STOP`, 10 000 eventos / 4 MiB en `filesDir/teclado_blood/traces/traces.jsonl`),
+  `HOST`/`STOP`, 20 000 eventos / 8 MiB en `filesDir/teclado_blood/traces/traces.jsonl`),
   solo en `filesDir` privado,
   exportables a mano por SAF con aviso de texto plano y borrables desde Ajustes;
   nunca se graban en campos de contraseña ni con `IME_FLAG_NO_PERSONALIZED_LEARNING`.
