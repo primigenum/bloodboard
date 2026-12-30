@@ -10,7 +10,12 @@ descargan con el navegador y se importan por SAF con verificacion de tamano y
 SHA-256 contra el catalogo embebido. El motor expone `suggest_ex` (correcciones,
 splits y prefijos) y `suggest_ex_ctx` (fusion contextual con las dos palabras
 previas, `prev1`/`prev2`); la app usa `suggest_ex_ctx` y envia `prev1`/`prev2` en
-`SuggestionPolicy.ForWord` y en la clave de cache de `BloodEngine`. Por defecto
+`SuggestionPolicy.ForWord` y en la clave de cache de `BloodEngine`. El wire lleva
+origen del chip: `suggest_ex`/`suggest_ex_ctx` emiten
+`kind\ttext\tscore\tauto\torigin` y `next_words` `text\torigin` (`p` pack, `u`
+usuario, `l` aprendido; `suggest_ex` nunca `l`); la app acepta el core viejo
+(`suggest_ex` de 4 campos y `next_words` de 1) y cualquier codigo desconocido como
+`ChipOrigin.UNKNOWN`. Por defecto
 `Sugerencias` esta activo y la
 autocorreccion automatica desactivada: los chips de correccion se muestran sin
 cambiar el texto, espacio/signo/Enter dejan la palabra cruda y solo tocar un chip
@@ -291,7 +296,9 @@ muerto y se muestra el aviso `NO_DICTIONARY`); con pack activo y motor no `READY
 tampoco hay chips ni aviso (franja vacia). Tocarlo solo anade la
 palabra al diccionario de usuario (no muta texto, cursor ni composicion), que pasa a
 ser conocida por el motor (`is_known` case/acento plegado, sin `C`/`S`/autocorreccion,
-ofrecida como prefijo `P`, sin fallback en `next_words`). El aprendizaje registra
+ofrecida como prefijo `P`, en el pool de `next_words` y directa en
+`predict_folded_ctx`; el core le asigna peso creciente por orden de insercion en
+`user_add` y la exime de `exact_priority`). El aprendizaje registra
 pares/trigramas de palabras confirmadas (delta 1) y refuerza predicciones tocadas
 (delta 4) con `prev1`/`prev2`; solo aprende palabras de letras Unicode de 1 a 32
 escalares (`LearningStore.isLearnableWord`), refuerza `next_words`,
@@ -508,7 +515,13 @@ tope 500 eventos y 64 KiB (poda los mas antiguos), escritura atomica
 `.tmp`+`fsync`+rename y lectura que tolera lineas corruptas o truncadas;
 `recordDiag` agrupa escrituras con flush diferido de 750 ms y `onDestroy` hace
 flush en un ejecutor de fondo ordenado (`blood-diag`, un hilo; no bloquea el hilo
-principal y el shutdown deja terminar las tareas encoladas). Las trazas de escritura son opt-in (`KeyboardPreferences.KEY_TRACES_ENABLED`
+principal y el shutdown deja terminar las tareas encoladas). La cabecera exportada
+(`DiagnosticHeader`/`render`) anade cinco lineas solo digitos con contadores
+agregados del diccionario de usuario del pack activo: `user_lexicon_words`,
+`user_lexicon_len1to4`, `user_lexicon_len5to6`, `user_lexicon_len7to8` y
+`user_lexicon_len9plus` (`UserLexiconStore.countWords`/`countsFor` por
+`codePointCount` con buckets 1-4/5-6/7-8/>=9, suma == total, default 0; nunca
+palabras; `BloodSettingsActivity.diagnosticHeader()` los calcula). Las trazas de escritura son opt-in (`KeyboardPreferences.KEY_TRACES_ENABLED`
 = `"diag_traces_enabled"`, default `false`): `TraceRecorder` (logica pura) escribe JSONL
 `bloodboard-traces-v2` en `filesDir/teclado_blood/traces/traces.jsonl`; la cabecera
 lleva `format`, `app`, `app_code`, `android_api` y `abi`, y `t` es relativo en ms
@@ -527,7 +540,12 @@ y `delete_count`) y `STOP` con `reason` `field_end` (al cerrar campo, `endField`
 `RESULT`/`HOST`/`STOP` no leen el editor ni llevan snapshot de texto (`RESULT` pasa
 `word`/`composition`/`chips` ya calculados, `HOST` claves de texto vacias y `STOP`
 solo `t`/`action`/`reason`); `STOP` nunca se emite en
-campo privado. Estado en acciones de texto: `textBefore` 256 escalares, `textAfter`
+campo privado. Cada chip de estado se graba como `{"kind","slot","label","origin"}`
+(`TraceChip(kind, slot, label, origin = "unknown")`), con `origin`
+`pack`/`user`/`learned`/`unknown`: los chips `c`/`s`/`p` y `NEXT_WORD` conservan el
+origen del motor, `ADD_WORD` y los chips de trazas viejas sin el campo son
+`unknown`, y un `origin` no-string invalida el chip al cargar; trazas sin `origin`
+cargan con `unknown`. Estado en acciones de texto: `textBefore` 256 escalares, `textAfter`
 64, campos 64, max 8 chips, `char` 8, truncado por code points sin partir surrogados;
 topes 20 000 eventos y 8 MiB. Carga compatible: acepta cabecera
 `bloodboard-traces-v1` y `bloodboard-traces-v2` (otros formatos ignoran el fichero),
@@ -545,9 +563,10 @@ con debounce de 750 ms, primera escritura/compactacion atomica
 (temp+`fsync`+rename) y siguientes flush incrementales con append+`fsync`; `loadAsync`
 lee el fichero fuera del hilo principal y fusiona los eventos previos; `clear()` y los
 cambios de epoca invalidan cargas y flushes pendientes; `onDestroy` hace flush y apaga
-el ejecutor (sin bloquear el hilo principal). Formato v2, acciones, topes, privacidad
-y compatibilidad v1 no cambian; el unico cambio es el nuevo valor `destroy` de
-`STOP` `reason` (compatible). El sink `EditorSession.traceSink`
+el ejecutor (sin bloquear el hilo principal). Cambios compatibles de v2: `origin`
+opcional en chips, `word` en `BOUNDARY`/`COMMIT` y `STOP` `reason` `destroy`;
+acciones, topes, privacidad y carga de trazas v1 no cambian. El sink
+`EditorSession.traceSink`
 (`EditorTraceEvent`) solo se conecta con trazas activas y campo no privado;
 `TraceStateBuilder` arma el estado (texto, palabra, composicion, `prev1`/`prev2`,
 peticion, chips, pack, motor, autocorreccion/sugerencias). El servicio emite un unico
@@ -556,7 +575,12 @@ activa; al entrar en campo privado cierra antes el segmento con `STOP` `field_en
 `STOP` con `reason` al cerrar campo (`field_end`), desactivar (`disabled`) o destruir
 (`destroy`, tras el `SERVICE_DESTROY`); `BOUNDARY enter` se emite tras el commit
 con el snapshot posterior y `ADD_WORD` con el `text_before` de la accion; la franja y
-la traza comparten `visibleStripSlots`. `TracePrivacy.isPasswordField`
+la traza comparten `visibleStripSlots`. `BOUNDARY` y `COMMIT` llevan `word` explicito
+capturado antes de limpiar la composicion: `commitBoundary` la composicion anterior,
+Enter la composicion previa a `onEnter`, chip `Replace`/`Insert` el texto
+comprometido sin el espacio final y la escritura directa el ultimo token;
+`TecladoBloodService.traceState` sobrescribe `state.copy(word = event.word)` si
+`event.word != null` (el snapshot posterior ya no la tendria). `TracePrivacy.isPasswordField`
 (logica pura) considera privados los campos con `IME_FLAG_NO_PERSONALIZED_LEARNING`
 y las variaciones password de texto (`password`/`visible_password`/`web_password`) y
 numero (`number_password`): en ellos se suprime toda traza (se quita el sink, se
@@ -599,7 +623,11 @@ fuerzan replay completo; cache: `clearCacheInternal()` se invoca en `start`, `cl
 `EditorSession` no reenvia `setComposingText` cuando texto y spans ya son la
 presentacion actual, ni envia `setComposingText("")` con composicion vacia. El
 analizador core (`scripts/analyze_traces_lib.ts`) separa epochs por retroceso de
-`t`/`request_id` y reporta metricas por epoch.
+`t`/`request_id` y reporta metricas por epoch, incluidos `result_chips` (chips de
+todo `RESULT` con `by_origin`/`by_kind`; `origin` ausente o desconocido cuenta
+`unknown`) y `add_word` (eventos, palabras distintas plegadas y `later_in_chips`
+por epoch, sin cruzar epochs). El replay `scripts/replay_traces.ts --recorded` en
+v2 usa solo chips de `RESULT` con `outcome=ok` (v1 conserva los de `LETTER`).
 
 Identidad: `primigenum.blood.keyboard`, servicio
 `primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.32-blood`,
@@ -614,8 +642,9 @@ Identidad: `primigenum.blood.keyboard`, servicio
   `PackCatalog`/`PackImporter`/`PackStore`, `BloodEngine`/JNI, `PromotionQueue`
   (hilo de promocion asincrona), `PersonalizationSync` (sin replay redundante), `SuggestionPolicy`
   (incluye `SuggestionKind.ADD_WORD`, `allowAddWord`, `placeInSlots`,
-  `buildWordMenu`, `MIN_CORRECTION_SCALARS`, `MIN_AUTOCORRECT_LENGTH` y
-  `CompositionSync`/`SelectionReconcile`),
+  `buildWordMenu`, `MIN_CORRECTION_SCALARS`, `MIN_AUTOCORRECT_LENGTH`,
+  `ChipOrigin`, `NextWord`, `WireDecoder.parseSuggestEx` (4/5 campos) y
+  `parseNextWords` (1/2 campos) y `CompositionSync`/`SelectionReconcile`),
   `WordMenuUiState` (`WordMenuInteraction`, `WordUnderline`, `WordTextFit`),
   `EditorSession`
   (edicion/cursor/seleccion puros sobre `Editor`/`SuggestionEngine`, con
@@ -634,8 +663,10 @@ Identidad: `primigenum.blood.keyboard`, servicio
   `libteclado_blood.so` (motor Blood 0.0.27: `next_words` con ranking
   suavizado/interpolado trigrama+bigrama+unigram y fallback unigrama determinista,
   calibracion de personalizacion, correccion contextual de palabras cortas,
-  split de 1 errata y prefijos de usuario antes que el pack; 459312 B, sha256
-  `0f2a27a46e54e7e62f712e711081e882a2366ad365200a688cd20ed72bd7d5ba`) y
+  split de 1 errata, prefijos de usuario antes que el pack, peso por recencia de
+  palabras de usuario exentas de `exact_priority`, palabras de usuario en
+  `next_words` y en `predict_folded_ctx`, y origen del chip en el wire; 465264 B,
+  sha256 `5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096`) y
   `libblood_jni.so` (14 funciones JNI, 13568 B, sha256
   `5c1633721edecb384d7914e82bbfe37c6bd1b667e58288d5d808bddba165fb75`); el stub
   `x86_64` de debug vive en `app/src/debug/jniLibs/` (`libteclado_blood.so` 5160 B,
@@ -645,7 +676,7 @@ Identidad: `primigenum.blood.keyboard`, servicio
 - `app/src/main/assets/`: `catalog.json` (packs ES 0.2.3, EN 0.1.0, RU 0.1.0) y
   `licenses/`.
 - `app/src/debug/`: `DebugActivity` y stub x86_64 del motor (solo debug).
-- `app/src/test/`: tests JVM (JUnit 4); 41 suites, 931 tests por variante
+- `app/src/test/`: tests JVM (JUnit 4); 41 suites, 951 tests por variante
   (ultima ejecucion de gates; detalle por suite en los XML de
   `app/build/test-results/`).
 - `jni/`: `blood_jni.c`, `teclado_blood.h` (header con
@@ -702,9 +733,10 @@ APKs y `mapping.txt` byte-identicos (0.1.30-blood, 0.1.31-blood y 0.1.32-blood v
   ni `DebugActivity`; debug `bloodboard-0.1.32-blood-debug.apk` 4705296 B sha256
   `ed8df74afbd9d2bd3e6a1bf791cf7e18f4d8fb8df216a55b521cbbc9a2b691a8` con 45
   ficheros, 3 dex `2626000`/`9476`/`1006680` B y stub x86_64) y libs/catalog con
-  hashes exactos (`libteclado_blood.so` `0f2a27a4…` 459312 B, `libblood_jni.so`
-  `5c163372…` 13568 B, stub `19f7f14a…`/`0ff4d5a1…`, `catalog.json` `240d2af2…`
-  1848 B); `mapping.txt` 2989308 B sha256
+  hashes exactos (`libteclado_blood.so` `0f2a27a4…` 459312 B, el del APK publicado
+  anterior al wire con origen; la lib actual del repo usa 465264 B `5de21481…`,
+  `libblood_jni.so` `5c163372…` 13568 B, stub `19f7f14a…`/`0ff4d5a1…`,
+  `catalog.json` `240d2af2…` 1848 B); `mapping.txt` 2989308 B sha256
   `0331a88377ad5f2a1972e0482fcd07ac65bf0092be97a4cfcd64b5bdf69af590`. Rebuild
   limpio byte-identico (APKs release/debug y mapping) verificado en copia limpia
   (evidencia en `~/.cache/tmp/opencode/release-0132/clean`); copia firmada en

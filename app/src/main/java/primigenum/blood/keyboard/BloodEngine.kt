@@ -13,7 +13,7 @@ interface BloodBackend {
     fun load(): Boolean
     fun init(packDir: String): Long
     fun predict(handle: Long, prefix: String): List<String>
-    fun nextWords(handle: Long, prev: String, current: String): List<String>
+    fun nextWords(handle: Long, prev: String, current: String): List<NextWord>
     fun autocorrect(handle: Long, word: String, maxEdits: Int): String?
     fun suggestEx(
         handle: Long,
@@ -97,8 +97,8 @@ class JniBloodBackend : BloodBackend {
     override fun predict(handle: Long, prefix: String): List<String> =
         WireDecoder.parseLines(BloodNative.predict(handle, prefix.toByteArray(Charsets.UTF_8)))
 
-    override fun nextWords(handle: Long, prev: String, current: String): List<String> =
-        WireDecoder.parseLines(
+    override fun nextWords(handle: Long, prev: String, current: String): List<NextWord> =
+        WireDecoder.parseNextWords(
             BloodNative.nextWords(
                 handle,
                 prev.toByteArray(Charsets.UTF_8),
@@ -664,7 +664,7 @@ class BloodEngine(
         for (item in result.corrections) total += item.text.toByteArray(Charsets.UTF_8).size.toLong()
         for (item in result.splits) total += item.text.toByteArray(Charsets.UTF_8).size.toLong()
         for (item in result.prefixes) total += item.text.toByteArray(Charsets.UTF_8).size.toLong()
-        for (item in result.nextWords) total += item.toByteArray(Charsets.UTF_8).size.toLong()
+        for (item in result.nextWords) total += item.text.toByteArray(Charsets.UTF_8).size.toLong()
         return total
     }
 

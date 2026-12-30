@@ -250,7 +250,7 @@ class SuggestionPolicyTest {
 
         val next = SuggestionPolicy.buildChips(
             SuggestionRequest.ForNextWord("son", "recomendaciones"),
-            EngineResult(nextWords = listOf("muy", "los", "las", "muchas")),
+            EngineResult(nextWords = listOf(NextWord("muy"), NextWord("los"), NextWord("las"), NextWord("muchas"))),
         )
         assertEquals(listOf("muy", "los", "las"), next.map { it.text })
         assertTrue(next.all { it.kind == SuggestionKind.NEXT_WORD })
@@ -481,6 +481,149 @@ class SuggestionPolicyTest {
             WireDecoder.parseSuggestEx(
                 "C\tavion\t10\t0\n".toByteArray(StandardCharsets.UTF_8) + byteArrayOf(0xC0.toByte()),
             ),
+        )
+    }
+
+    @Test
+    fun wireDecoderParsesSuggestExOriginColumnAndKeepsOldFourFieldLines() {
+        val wire = listOf(
+            "P\thola\t700\t0\tp",
+            "P\tholaa\t600\t0\tu",
+            "P\tholaaa\t500\t0\tl",
+            "C\totro\t400\t0\tx",
+            "S\thola mundo\t300\t0\t",
+        ).joinToString("\n") + "\n"
+        assertEquals(
+            listOf(
+                SuggestExItem(SuggestionKind.PREFIX, "hola", 700, false, ChipOrigin.PACK),
+                SuggestExItem(SuggestionKind.PREFIX, "holaa", 600, false, ChipOrigin.USER),
+                SuggestExItem(SuggestionKind.PREFIX, "holaaa", 500, false, ChipOrigin.LEARNED),
+                SuggestExItem(SuggestionKind.CORRECTION, "otro", 400, false, ChipOrigin.UNKNOWN),
+                SuggestExItem(SuggestionKind.SPLIT, "hola mundo", 300, false, ChipOrigin.UNKNOWN),
+            ),
+            WireDecoder.parseSuggestEx(wire.toByteArray(StandardCharsets.UTF_8)),
+        )
+        // Old core: four fields, unknown origin.
+        assertEquals(
+            listOf(SuggestExItem(SuggestionKind.PREFIX, "hola", 700, false, ChipOrigin.UNKNOWN)),
+            WireDecoder.parseSuggestEx("P\thola\t700\t0\n".toByteArray(StandardCharsets.UTF_8)),
+        )
+        // A longer origin code degrades to unknown; three or six fields drop the line.
+        val badCounts = "P\thola\t700\t0\tpp\nC\ttres\t90\nP\tholanda\t650\t0\tu\textra\n" +
+            "P\tholau\t550\t0\tl\n"
+        assertEquals(
+            listOf(
+                SuggestExItem(SuggestionKind.PREFIX, "hola", 700, false, ChipOrigin.UNKNOWN),
+                SuggestExItem(SuggestionKind.PREFIX, "holau", 550, false, ChipOrigin.LEARNED),
+            ),
+            WireDecoder.parseSuggestEx(badCounts.toByteArray(StandardCharsets.UTF_8)),
+        )
+    }
+
+    @Test
+    fun wireDecoderParsesNextWordsWithOriginAndOldOneFieldLines() {
+        val wire = "muy\tu\nlos\tl\nlas\tp\nraro\tx\nsolo\n\nmuy\tp\n\tu\n"
+        assertEquals(
+            listOf(
+                NextWord("muy", ChipOrigin.USER),
+                NextWord("los", ChipOrigin.LEARNED),
+                NextWord("las", ChipOrigin.PACK),
+                NextWord("raro", ChipOrigin.UNKNOWN),
+                NextWord("solo", ChipOrigin.UNKNOWN),
+            ),
+            WireDecoder.parseNextWords(wire.toByteArray(StandardCharsets.UTF_8)),
+        )
+        assertEquals(
+            listOf(NextWord("qué"), NextWord("que"), NextWord("cómo")),
+            WireDecoder.parseNextWords("qué\nque\ncómo\n".toByteArray(StandardCharsets.UTF_8)),
+        )
+        assertEquals(emptyList<NextWord>(), WireDecoder.parseNextWords(null))
+        assertEquals(emptyList<NextWord>(), WireDecoder.parseNextWords(ByteArray(0)))
+        assertEquals(emptyList<NextWord>(), WireDecoder.parseNextWords("\n".toByteArray(StandardCharsets.UTF_8)))
+        assertEquals(emptyList<NextWord>(), WireDecoder.parseNextWords(byteArrayOf(0xFF.toByte())))
+    }
+
+    @Test
+    fun chipOriginMapsWireAndTraceNames() {
+        assertEquals(ChipOrigin.PACK, ChipOrigin.fromWire("p"))
+        assertEquals(ChipOrigin.USER, ChipOrigin.fromWire("u"))
+        assertEquals(ChipOrigin.LEARNED, ChipOrigin.fromWire("l"))
+        assertEquals(ChipOrigin.UNKNOWN, ChipOrigin.fromWire("x"))
+        assertEquals(ChipOrigin.UNKNOWN, ChipOrigin.fromWire(""))
+        assertEquals(ChipOrigin.UNKNOWN, ChipOrigin.fromWire(null))
+        assertEquals(
+            listOf("pack", "user", "learned", "unknown"),
+            ChipOrigin.entries.map { it.traceName },
+        )
+        assertEquals(ChipOrigin.LEARNED, ChipOrigin.fromTraceName("learned"))
+        assertEquals(ChipOrigin.UNKNOWN, ChipOrigin.fromTraceName("bogus"))
+        assertEquals(ChipOrigin.UNKNOWN, ChipOrigin.fromTraceName(null))
+    }
+
+    @Test
+    fun chipAndMenuOriginsFollowEngineItems() {
+        val result = EngineResult(
+            corrections = listOf(
+                SuggestExItem(SuggestionKind.CORRECTION, "perro", 90, true, ChipOrigin.USER),
+            ),
+            splits = listOf(SuggestExItem(SuggestionKind.SPLIT, "hola que", 80, false, ChipOrigin.PACK)),
+            prefixes = listOf(SuggestExItem(SuggestionKind.PREFIX, "holanda", 70, false, ChipOrigin.LEARNED)),
+            known = false,
+        )
+        val chips = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("perrro", true),
+            result,
+            allowAddWord = false,
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("perro", SuggestionKind.CORRECTION, 90, true, ChipOrigin.USER),
+                SuggestionChip("hola que", SuggestionKind.SPLIT, 80, false, ChipOrigin.PACK),
+                SuggestionChip("holanda", SuggestionKind.PREFIX, 70, false, ChipOrigin.LEARNED),
+            ),
+            chips,
+        )
+        val add = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("zzz", true),
+            EngineResult(known = false),
+        )
+        assertEquals(listOf(SuggestionChip("zzz", SuggestionKind.ADD_WORD)), add)
+        assertEquals(ChipOrigin.UNKNOWN, add.single().origin)
+
+        val next = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForNextWord("son", "recomendaciones"),
+            EngineResult(
+                nextWords = listOf(
+                    NextWord("muy", ChipOrigin.USER),
+                    NextWord("muy", ChipOrigin.PACK),
+                    NextWord("los", ChipOrigin.LEARNED),
+                    NextWord("las", ChipOrigin.UNKNOWN),
+                ),
+            ),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("muy", SuggestionKind.NEXT_WORD, origin = ChipOrigin.USER),
+                SuggestionChip("los", SuggestionKind.NEXT_WORD, origin = ChipOrigin.LEARNED),
+                SuggestionChip("las", SuggestionKind.NEXT_WORD, origin = ChipOrigin.UNKNOWN),
+            ),
+            next,
+        )
+
+        val menu = SuggestionPolicy.buildWordMenu(
+            SuggestionRequest.ForWord("perrro", true),
+            result,
+            allowAddWord = true,
+        )
+        assertEquals(
+            listOf(
+                WordMenuItemKind.CORRECTION to ChipOrigin.USER,
+                WordMenuItemKind.SPLIT to ChipOrigin.PACK,
+                WordMenuItemKind.PREFIX to ChipOrigin.LEARNED,
+                WordMenuItemKind.ADD_WORD to ChipOrigin.UNKNOWN,
+                WordMenuItemKind.DISMISS to ChipOrigin.UNKNOWN,
+            ),
+            menu.map { it.kind to it.origin },
         )
     }
 
@@ -1554,7 +1697,7 @@ class SuggestionPolicyTest {
             listOf(SuggestionChip("muy", SuggestionKind.NEXT_WORD)),
             SuggestionPolicy.buildChips(
                 SuggestionRequest.ForNextWord("xkopr", "hola"),
-                EngineResult(nextWords = listOf("muy")),
+                EngineResult(nextWords = listOf(NextWord("muy"))),
             ),
         )
         assertTrue(SuggestionPolicy.buildChips(SuggestionRequest.None, EngineResult()).isEmpty())
@@ -2230,7 +2373,7 @@ class SuggestionPolicyTest {
         assertTrue(
             SuggestionPolicy.buildWordMenu(
                 SuggestionRequest.ForNextWord("hola", "tsl"),
-                EngineResult(nextWords = listOf("muy")),
+                EngineResult(nextWords = listOf(NextWord("muy"))),
             ).isEmpty(),
         )
         assertTrue(SuggestionPolicy.buildWordMenu(SuggestionRequest.None, EngineResult()).isEmpty())

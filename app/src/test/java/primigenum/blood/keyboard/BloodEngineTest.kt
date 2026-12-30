@@ -40,7 +40,7 @@ class BloodEngineTest {
             SuggestExItem(SuggestionKind.CORRECTION, "perro"),
         )
         var suggestHandler: ((String, String, String, Int, Boolean) -> List<SuggestExItem>)? = null
-        var nextResult = listOf("muy", "los", "las")
+        var nextResult: List<NextWord> = listOf(NextWord("muy"), NextWord("los"), NextWord("las"))
         var onSuggest: () -> Unit = {}
         var onClose: () -> Unit = {}
         var knownResult: Boolean = false
@@ -71,7 +71,7 @@ class BloodEngineTest {
             return listOf("predict")
         }
 
-        override fun nextWords(handle: Long, prev: String, current: String): List<String> {
+        override fun nextWords(handle: Long, prev: String, current: String): List<NextWord> {
             calls.add("next:$handle:$prev:$current")
             return nextResult
         }
@@ -357,14 +357,14 @@ class BloodEngineTest {
     fun nextWordRequestDoesNotCallPredictOrAutocorrect() {
         val backend = FakeBackend()
         val engine = directEngine(backend)
-        val results = CopyOnWriteArrayList<List<String>>()
+        val results = CopyOnWriteArrayList<List<NextWord>>()
         engine.start { "/pack" }
         awaitUntil { engine.status == BloodEngine.Status.READY }
         engine.request(SuggestionRequest.ForNextWord("son", "recomendaciones")) { _, result ->
             results.add(result.nextWords)
         }
         awaitUntil { results.size == 1 }
-        assertEquals(listOf("muy", "los", "las"), results[0])
+        assertEquals(listOf(NextWord("muy"), NextWord("los"), NextWord("las")), results[0])
         assertTrue(backend.calls.contains("next:42:son:recomendaciones"))
         assertFalse(backend.calls.any { it.startsWith("predict:") })
         assertFalse(backend.calls.any { it.startsWith("autocorrect:") })
@@ -927,7 +927,7 @@ class BloodEngineTest {
         backend.calls.clear()
         val first = requestNext(engine, "son", "recomendaciones")
         val second = requestNext(engine, "son", "recomendaciones")
-        assertEquals(listOf("muy", "los", "las"), first.nextWords)
+        assertEquals(listOf(NextWord("muy"), NextWord("los"), NextWord("las")), first.nextWords)
         assertEquals(first.nextWords, second.nextWords)
         assertEquals(1, backend.calls.count { it.startsWith("next:") })
         assertEquals(BloodEngine.CacheStats(hits = 1, misses = 1), engine.cacheStats())
@@ -1018,8 +1018,28 @@ class BloodEngineTest {
         val engine = startReady(backend)
         backend.calls.clear()
         val result = requestNext(engine, "son", "recomendaciones")
-        assertEquals(listOf("muy", "los", "las"), result.nextWords)
+        assertEquals(listOf(NextWord("muy"), NextWord("los"), NextWord("las")), result.nextWords)
         assertFalse(backend.calls.any { it.startsWith("isKnown:") })
+        engine.close()
+    }
+
+    @Test
+    fun nextWordOriginSurvivesCacheCopies() {
+        val backend = FakeBackend()
+        backend.nextResult = listOf(
+            NextWord("hola", ChipOrigin.USER),
+            NextWord("bola", ChipOrigin.LEARNED),
+        )
+        val engine = startReady(backend)
+        backend.calls.clear()
+        val first = requestNext(engine, "son", "recomendaciones")
+        val second = requestNext(engine, "son", "recomendaciones")
+        assertEquals(
+            listOf(NextWord("hola", ChipOrigin.USER), NextWord("bola", ChipOrigin.LEARNED)),
+            first.nextWords,
+        )
+        assertEquals(first.nextWords, second.nextWords)
+        assertEquals(1, backend.calls.count { it.startsWith("next:") })
         engine.close()
     }
 

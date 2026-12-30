@@ -515,7 +515,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
                 snapshot = TraceTextSnapshot("", ""),
             )
         }
-        return TraceStateBuilder.build(
+        val state = TraceStateBuilder.build(
             editor = editor,
             session = session,
             pack = activePack,
@@ -525,6 +525,9 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             rules = packRules,
             snapshot = event.textSnapshot,
         )
+        // BOUNDARY/COMMIT capture the word before the session clears its composition;
+        // the post-action snapshot would already parse an empty current word.
+        return if (event.word != null) state.copy(word = event.word) else state
     }
 
     private fun recordTrace(event: EditorTraceEvent) {
@@ -989,7 +992,14 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             if (session.prepareHostForDirectWrite()) {
                 connection.commitText(text, 1)
                 session.noteDirectHostWrite()
-                recordTrace(EditorTraceEvent(TraceAction.COMMIT, char = text, kind = "direct"))
+                recordTrace(
+                    EditorTraceEvent(
+                        TraceAction.COMMIT,
+                        char = text,
+                        kind = "direct",
+                        word = committedTraceWord(text, packRules),
+                    ),
+                )
             }
             if (!settings.suggestions) {
                 session.cancelPending()

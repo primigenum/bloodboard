@@ -173,7 +173,7 @@ class TypingTraceTest {
                 "\"before\":\"Hola \",\"after\":\"\",\"word\":\"Hola\",\"composition\":\"\"," +
                 "\"prev1\":\"Hola\",\"prev2\":\"\",\"request\":\"ForNextWord\",\"pack\":\"es 0.2.3\"," +
                 "\"engine\":\"READY\",\"autocorrect\":false,\"suggestions\":true," +
-                "\"chips\":[{\"kind\":\"NEXT_WORD\",\"slot\":1,\"label\":\"que\"}]}\n",
+                "\"chips\":[{\"kind\":\"NEXT_WORD\",\"slot\":1,\"label\":\"que\",\"origin\":\"unknown\"}]}\n",
             recorder.exportText(header()),
         )
     }
@@ -198,7 +198,11 @@ class TypingTraceTest {
         assertTrue(eventFields.contains("\"label\":\"cor1\""))
         assertFalse(eventFields.contains("\"slot\""))
         // The state chip list keeps its positional slot fields untouched.
-        assertTrue(line.contains("\"chips\":[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"cor1\"}]"))
+        assertTrue(
+            line.contains(
+                "\"chips\":[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"cor1\",\"origin\":\"unknown\"}]",
+            ),
+        )
         val exported = recorder.exportText(header())
         recorder.flush()
         val reloaded = TraceRecorder(temp.root, { 700L }, header = header()).also { it.load() }
@@ -577,7 +581,7 @@ class TypingTraceTest {
             keysIn(lines[0]),
         )
         val chipKeys = setOf(
-            "t", "action", "kind", "slot", "label", "before", "after", "word",
+            "t", "action", "kind", "slot", "label", "origin", "before", "after", "word",
             "composition", "prev1", "prev2", "request", "pack", "engine",
             "autocorrect", "suggestions", "chips",
         )
@@ -1158,7 +1162,8 @@ class TypingTraceTest {
         assertEquals(
             "{\"t\":10,\"action\":\"RESULT\",\"request\":\"ForWord\",\"request_id\":7," +
                 "\"latency_ms\":42,\"outcome\":\"ok\",\"word\":\"hola\",\"composition\":\"\"," +
-                "\"chips\":[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"hola2\"}]," +
+                "\"chips\":[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"hola2\"," +
+                "\"origin\":\"unknown\"}]," +
                 "\"before\":\"\",\"after\":\"\",\"prev1\":\"\",\"prev2\":\"\"," +
                 "\"pack\":\"es 0.2.3\",\"engine\":\"READY\",\"autocorrect\":false," +
                 "\"suggestions\":true}",
@@ -1375,6 +1380,79 @@ class TypingTraceTest {
         )
         val unknown = TraceRecorder(unknownRoot, { 0L }, header = header()).also { it.load() }
         assertEquals(0, unknown.eventCount())
+    }
+
+    @Test
+    fun chipOriginIsSerializedAfterLabelAndUnknownCollapses() {
+        val recorder = TraceRecorder(temp.root, { 10L }, header = header())
+        recorder.enabled = true
+        recorder.record(
+            TraceAction.RESULT,
+            state(
+                request = "ForWord",
+                word = "hola",
+                chips = listOf(
+                    TraceChip("CORRECTION", 1, "hola", "pack"),
+                    TraceChip("PREFIX", 0, "holanda", "user"),
+                    TraceChip("PREFIX", 2, "holaaa", "learned"),
+                    TraceChip("PREFIX", 2, "raro", "bogus"),
+                ),
+            ),
+            requestId = 1L,
+            latencyMs = 3L,
+            outcome = "ok",
+        )
+        val line = eventLines(recorder.exportText(header())).single()
+        assertTrue(
+            line.contains(
+                "\"chips\":[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"hola\",\"origin\":\"pack\"}," +
+                    "{\"kind\":\"PREFIX\",\"slot\":0,\"label\":\"holanda\",\"origin\":\"user\"}," +
+                    "{\"kind\":\"PREFIX\",\"slot\":2,\"label\":\"holaaa\",\"origin\":\"learned\"}," +
+                    "{\"kind\":\"PREFIX\",\"slot\":2,\"label\":\"raro\",\"origin\":\"unknown\"}]",
+            ),
+        )
+        recorder.flush()
+        val reloaded = TraceRecorder(temp.root, { 10L }, header = header()).also { it.load() }
+        assertEquals(recorder.exportText(header()), reloaded.exportText(header()))
+    }
+
+    @Test
+    fun oldTracesWithoutChipOriginLoadAsUnknownAndMerge() {
+        val root = temp.newFolder("legacy-chip-origin")
+        val file = tracesFile(root)
+        file.parentFile?.mkdirs()
+        val oldLine = "{\"t\":1,\"action\":\"CHIP\",\"kind\":\"CORRECTION\",\"slot\":1," +
+            "\"label\":\"hola\",\"before\":\"\",\"after\":\"\",\"word\":\"hola\"," +
+            "\"composition\":\"\",\"prev1\":\"\",\"prev2\":\"\",\"request\":\"ForWord\"," +
+            "\"pack\":\"es 1\",\"engine\":\"READY\",\"autocorrect\":false," +
+            "\"suggestions\":true,\"chips\":[{\"kind\":\"CORRECTION\",\"slot\":1," +
+            "\"label\":\"hola\"},{\"kind\":\"PREFIX\",\"slot\":0,\"label\":\"x\"," +
+            "\"origin\":\"bogus\"}]}"
+        file.writeText(HEADER_LINE + "\n" + oldLine + "\n")
+
+        val recorder = TraceRecorder(root, { 100L }, header = header()).also { it.load() }
+        assertEquals(1, recorder.eventCount())
+        val loaded = eventLines(recorder.exportText(header())).single()
+        assertTrue(
+            loaded.contains(
+                "\"chips\":[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"hola\"," +
+                    "\"origin\":\"unknown\"},{\"kind\":\"PREFIX\",\"slot\":0,\"label\":\"x\"," +
+                    "\"origin\":\"unknown\"}]",
+            ),
+        )
+
+        recorder.enabled = true
+        recorder.record(
+            TraceAction.CHIP,
+            state(chips = listOf(TraceChip("NEXT_WORD", 1, "que", "user"))),
+            kind = "NEXT_WORD",
+            slot = 1,
+            label = "que",
+        )
+        val merged = eventLines(recorder.exportText(header()))
+        assertEquals(2, merged.size)
+        assertTrue(merged.any { it.contains("\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"hola\",\"origin\":\"unknown\"") })
+        assertTrue(merged.any { it.contains("\"kind\":\"NEXT_WORD\",\"slot\":1,\"label\":\"que\",\"origin\":\"user\"") })
     }
 
     @Test

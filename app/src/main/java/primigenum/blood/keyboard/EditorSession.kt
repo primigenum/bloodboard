@@ -47,7 +47,8 @@ data class EditorTraceEvent(
     val decision: String? = null,
     val deleteCount: Long? = null,
     val stopReason: String? = null,
-    // Explicit state for read-free v2 events (RESULT/HOST); null keeps the snapshot path.
+    // Explicit word for read-free v2 events (RESULT/HOST) and the committed-word override
+    // on BOUNDARY/COMMIT; null keeps the snapshot-derived word.
     val word: String? = null,
     val composition: String? = null,
     val prev1: String? = null,
@@ -61,6 +62,22 @@ private fun boundaryKind(text: String): String = when (text) {
     "\n" -> "enter"
     else -> "punct"
 }
+
+/**
+ * Word recorded on a direct COMMIT event: the trailing token of the committed text
+ * without its boundary separator, so "hola " records "hola" and a separator records "".
+ */
+internal fun committedTraceWord(text: String, rules: PackRules? = null): String {
+    var end = text.length
+    while (end > 0 && !TextContextParser.isTokenCharAt(text, end - 1, rules)) end--
+    var start = end
+    while (start > 0 && TextContextParser.isTokenCharAt(text, start - 1, rules)) start--
+    return text.substring(start, end)
+}
+
+// Chip commits append at most one trailing space; the trace word drops it and keeps the
+// chip text as committed, including non-letter synthetic tokens and multi-word splits.
+private fun chipTraceWord(committedText: String): String = committedText.removeSuffix(" ")
 
 /** Result of verifying a chip deletion against the authoritative host text/caret. */
 private enum class ChipDeleteOutcome {
@@ -184,6 +201,8 @@ class EditorSession(
     // Set by onEnter when an Enter will reach the host; the service calls traceEnter after
     // committing it so the BOUNDARY snapshot already carries the post-commit text.
     private var enterTracePending: Boolean = false
+    // Composition captured before onEnter clears it, emitted as the Enter BOUNDARY word.
+    private var enterTraceWord: String = ""
     // Tap on a marked committed word: the pending ForWord request (token, host word and
     // caret when issued), the confirmed word whose unknown-word menu is open and the
     // one-shot open request the service turns into the view's modal menu.
@@ -315,6 +334,7 @@ class EditorSession(
         markedUnknownWords.clear()
         enterMarkedWord = null
         enterTracePending = false
+        enterTraceWord = ""
         pendingConfirmed = null
         confirmedWord = null
         menuOpenRequested = false
@@ -1018,11 +1038,22 @@ class EditorSession(
         slot: Int? = null,
         label: String? = null,
         snapshot: TraceTextSnapshot? = null,
+        word: String? = null,
     ) {
         val sink = traceSink ?: return
         try {
             val text = snapshot ?: captureTraceSnapshot()
-            sink(EditorTraceEvent(action, char, kind, slot, label, text))
+            sink(
+                EditorTraceEvent(
+                    action = action,
+                    char = char,
+                    kind = kind,
+                    slot = slot,
+                    label = label,
+                    textSnapshot = text,
+                    word = word,
+                ),
+            )
         } catch (_: Throwable) {
             // Tracing is best effort and must never throw into the IME.
         }
@@ -1049,7 +1080,12 @@ class EditorSession(
         visibleStripSlots(word.chips, word.unknownWord, word.suggestionsEnabled)
             .mapIndexedNotNull { slot, cell ->
                 when (cell) {
-                    is SuggestionSlot.Chip -> TraceChip(cell.chip.kind.name, slot, cell.chip.text)
+                    is SuggestionSlot.Chip -> TraceChip(
+                        cell.chip.kind.name,
+                        slot,
+                        cell.chip.text,
+                        cell.chip.origin.traceName,
+                    )
                     else -> null
                 }
             }
@@ -1892,7 +1928,12 @@ class EditorSession(
         }
         val wordForLearning = if (hadSelection) "" else committed.removeSuffix(text)
         requestSuggestions()
-        emitTrace(TraceAction.BOUNDARY, char = text, kind = boundaryKind(text))
+        emitTrace(
+            TraceAction.BOUNDARY,
+            char = text,
+            kind = boundaryKind(text),
+            word = oldComposition,
+        )
         return BoundaryOutcome(committed, wordForLearning, hadSelection)
     }
 
@@ -2214,6 +2255,7 @@ class EditorSession(
 
     fun onEnter(): String? {
         enterTracePending = false
+        enterTraceWord = ""
         if (applyingChip) return null
         enterMarkedWord = null
         clearConfirmedWord()
@@ -2248,6 +2290,7 @@ class EditorSession(
             return null
         }
         val unknownBefore = word.unknownWord?.word?.takeIf { shouldUnderlineComposition(it) }
+        enterTraceWord = word.composition
         val pending = word.onEnter()
         enterMarkedWord = unknownBefore?.takeIf { it == pending }
         clearPresentedComposition()
@@ -2266,7 +2309,8 @@ class EditorSession(
     fun traceEnter() {
         if (!enterTracePending) return
         enterTracePending = false
-        emitTrace(TraceAction.BOUNDARY, char = "\n", kind = "enter")
+        emitTrace(TraceAction.BOUNDARY, char = "\n", kind = "enter", word = enterTraceWord)
+        enterTraceWord = ""
     }
 
     /**
@@ -2347,6 +2391,7 @@ class EditorSession(
             },
             score = item.score,
             auto = item.auto,
+            origin = item.origin,
         )
         return applyChip(chip, null, onApplied)
     }
@@ -2856,6 +2901,7 @@ class EditorSession(
                         kind = "replace",
                         label = chip.text,
                         snapshot = postTraceSnapshot,
+                        word = chipTraceWord(decision.text),
                     )
                     return ChipApplyOutcome.Replaced(decision.text)
                 }
@@ -2981,6 +3027,7 @@ class EditorSession(
                         kind = "insert",
                         label = chip.text,
                         snapshot = postTraceSnapshot,
+                        word = chipTraceWord(insertText),
                     )
                     return ChipApplyOutcome.Inserted(insertText)
                 }
@@ -3044,7 +3091,12 @@ object TraceStateBuilder {
         val chips = visibleStripSlots(session.chips, session.unknownWord, suggestions)
             .mapIndexedNotNull { slot, cell ->
                 when (cell) {
-                    is SuggestionSlot.Chip -> TraceChip(cell.chip.kind.name, slot, cell.chip.text)
+                    is SuggestionSlot.Chip -> TraceChip(
+                        cell.chip.kind.name,
+                        slot,
+                        cell.chip.text,
+                        cell.chip.origin.traceName,
+                    )
                     else -> null
                 }
             }

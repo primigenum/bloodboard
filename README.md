@@ -290,7 +290,9 @@ en un dispositivo limpio.
   `P` ya no suprime `+ Añadir` y no se duplica el texto tecleado. Tocarlo solo
   añade la palabra al diccionario de usuario del pack activo,
   sin cambiar el texto ni el cursor: a partir de ahi el motor la trata como conocida
-  (sin autocorreccion ni chips de correccion) y la ofrece como prefijo. Si
+  (sin autocorreccion ni chips de correccion), la ofrece como prefijo y tambien en
+  `next_words` y en el contexto (`suggest_ex_ctx`), con peso creciente por orden de
+  insercion en el motor. Si
   **Sugerencias** esta desactivado, el sistema pide
   `noSuggestions`/`noPersonalizedLearning` o no hay motor `READY`, el chip no
   aparece; sin pack activo no hay chips y se muestra el aviso `NO_DICTIONARY`,
@@ -440,8 +442,10 @@ en un dispositivo limpio.
   diagnóstico) con el proveedor propio `ShareExportProvider` (authority
   `primigenum.blood.keyboard.share`, `exported=false`, `grantUriPermissions=true`,
   `type=text/plain`, solo lectura de esos dos nombres). **Exportar diagnóstico** pide
-  aceptar el aviso de texto plano sin cifrar (solo códigos e importes técnicos, sin
-  tu texto) y abre el selector SAF (`bloodboard-diagnostico.txt`, cabecera
+  aceptar el aviso de texto plano sin cifrar (solo códigos, importes técnicos y
+  contadores agregados del diccionario `user_lexicon_words`/`len1to4`/`len5to6`/
+  `len7to8`/`len9plus`, siempre solo dígitos y nunca palabras) y abre el selector SAF
+  (`bloodboard-diagnostico.txt`, cabecera
   `bloodboard-diag-v1`). **Exportar trazas** pide el mismo aviso (cualquiera podrá
   leer lo escrito) y, si no hay eventos, avisa sin crear fichero; si hay, abre SAF
   (`bloodboard-trazas.jsonl`, JSONL `bloodboard-traces-v2`). **Borrar** pide
@@ -462,7 +466,10 @@ en un dispositivo limpio.
   motor con `request`, `request_id`, `latency_ms`, `outcome`
   `ok`/`stale`/`error`/`cancelled`, palabra, composición y chips mostrados) y
   `HOST` (resultado de operaciones al host: `chip_apply`, `sync_composition` o
-  `reset_composition`, con `ok`, fallo e importe). `RESULT`,
+  `reset_composition`, con `ok`, fallo e importe). Cada chip de las trazas lleva
+  `origin` (`pack`, `user`, `learned` o `unknown`; ausente en trazas viejas o un
+  `ADD_WORD` = `unknown`), y `BOUNDARY`/`COMMIT` llevan `word` con la palabra
+  comprometida (antes de limpiar la composición). `RESULT`,
   `HOST` y `STOP` no releen el campo ni guardan texto nuevo. Un fichero
   `bloodboard-traces-v1` se sigue leyendo y se reescribe como v2 en el siguiente
   volcado; el volcado es diferido (750 ms) y en segundo plano, con escritura
@@ -732,8 +739,9 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
     interruptor **Grabar trazas de escritura (incluye lo que escribes)** desactivado.
 45. Pulsa **Exportar diagnóstico**, acepta el aviso de texto plano y elige Descargas
     en el selector SAF: debe guardarse `bloodboard-diagnostico.txt` con cabecera
-    `bloodboard-diag-v1` (líneas de versión/API/ABI/pack/motor y eventos TSV con
-    código enum e importes), sin ningún texto tecleado, y verse `Diagnóstico
+    `bloodboard-diag-v1` (líneas de versión/API/ABI/pack/motor, contadores
+    `user_lexicon_*` solo dígitos y eventos TSV con código enum e importes), sin
+    ningún texto tecleado, y verse `Diagnóstico
     exportado: N eventos`. Cancela el aviso y comprueba que no se crea fichero.
 46. Con las trazas desactivadas, escribe algo y pulsa **Exportar trazas**: debe
     avisar de que no hay trazas que exportar sin abrir el selector. Activa
@@ -744,7 +752,8 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
 47. Pulsa **Exportar trazas**, acepta el aviso y guarda
     `bloodboard-trazas.jsonl`: debe ser JSONL con primera línea `format`
     `bloodboard-traces-v2` y eventos con `START`, `LETTER`, `CHIP`, `COMMIT`,
-    `RESULT` (latencia y resultado de cada petición, con chips mostrados) y `HOST`
+    `BOUNDARY` y `RESULT` (latencia y resultado de cada petición, con chips
+    mostrados y su `origin`) y `HOST`
     (resultado de aplicar chips o sincronizar composición); al salir del campo debe
     aparecer `STOP` con `reason` `field_end`, al desactivar el interruptor `STOP`
     con `reason` `disabled` y al destruir el servicio (`onDestroy`, tras
@@ -959,7 +968,7 @@ export ANDROID_HOME=/opt/android-sdk   # o crea local.properties con sdk.dir=...
 
 La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 4.13.2; despues puedes anadir `--offline`. Resultado esperado: `BUILD SUCCESSFUL`,
-41 suites y 931 tests por variante (los mismos en Debug y Release), y
+41 suites y 951 tests por variante (los mismos en Debug y Release), y
 `app/build/outputs/apk/debug/bloodboard-0.1.32-blood-debug.apk` (incluye
 `arm64-v8a` y un stub x86_64 para emulador).
 
@@ -1022,7 +1031,7 @@ app/src/main/assets/catalog.json                catalogo de packs embebido
 app/src/main/assets/licenses/                   textos OFL y CC BY 2.0 FR
 app/src/main/jniLibs/arm64-v8a/                 libteclado_blood.so (motor) y libblood_jni.so
 app/src/debug/                                  DebugActivity y stub x86_64 para emulador
-app/src/test/                                   tests JVM (JUnit 4), 41 suites / 931 tests
+app/src/test/                                   tests JVM (JUnit 4), 41 suites / 951 tests
                                                 (incluye EditorSessionTest.kt,
                                                 SentenceTypingTest.kt,
                                                 SuggestionPolicyTest.kt,
@@ -1143,7 +1152,14 @@ escalares a 1 edicion con `auto=false`, p. ej. `Hola que tsl` -> `tal`, `qe`
 tras `por` -> `que`, `mu` tras `es` -> `muy`, `boy` tras `me` -> `voy`; tras `yo`,
 `boy` devuelve `soy`/`voy` por pesos del corpus) y prediccion de siguiente
 palabra: por ejemplo `hola` + `q` -> chip `qué`, `hola que` + `t` -> `tal`,
-next-word `hola` -> `qué` y `hola que` -> `tal`. La app pide correcciones desde 2
+next-word `hola` -> `qué` y `hola que` -> `tal`. El wire del motor añade al final el
+origen del chip (`suggest_ex`/`suggest_ex_ctx`: `kind`, `text`, `score`, `auto`,
+`origin`; `next_words`: `text`, `origin`; codigos `p` pack, `u` usuario, `l`
+aprendido), que la app modela con `ChipOrigin`/`NextWord` y conserva en chips, menu
+y trazas (`pack`/`user`/`learned`/`unknown`); una linea de 4 campos de un core viejo
+o un `next_words` de 1 campo se acepta con `unknown`, y un codigo desconocido degrada
+a `unknown`. Las palabras del usuario ademas pesan por recencia en el motor, se
+eximen de `exact_priority` y entran en `next_words` y en `predict_folded_ctx`. La app pide correcciones desde 2
 escalares (`MIN_CORRECTION_SCALARS`) y mantiene `MIN_AUTOCORRECT_LENGTH = 4`
 para aplicar autocorreccion en frontera. El cursor, la seleccion, la composicion
 y los taps de chip se resuelven en `EditorSession` (logica pura con interfaces
@@ -1201,8 +1217,10 @@ promocion automatica a los 3 usos confirmados corre en un hilo de fondo FIFO
 (`PromotionQueue`) para no bloquear el tecleo con `is_known` ni con disco; el motor
 los consume mediante `is_known`/`user_add`/`user_clear`/`learn`/`learn_clear`/
 `set_personalization` (ver `PACK_FORMAT.md`). Las trazas opt-in
-(`bloodboard-traces-v2`, con `RESULT`/`HOST`/`STOP reason` y lectura compatible de
-v1) y el diagnostico tecnico se exportan por SAF y se comparten con
+(`bloodboard-traces-v2`, con `RESULT`/`HOST`/`STOP reason`, chips con `origin`
+`pack`/`user`/`learned`/`unknown`, `word` en `BOUNDARY`/`COMMIT` y lectura
+compatible de v1 y de trazas sin `origin`) y el diagnostico tecnico (cabecera con
+contadores `user_lexicon_*` solo digitos) se exportan por SAF y se comparten con
 `ShareExport`/`ShareExportProvider` (selector del sistema desde `cacheDir/share/`)
 desde DIAGNOSTICO. Los packs se
 descargan fuera de la
@@ -1249,12 +1267,14 @@ propias de carga de packs, evaluacion y latencia host.
   `05a3aacb4273b4e49ff7dde131527ad18de53b42651c64a468f44791ee86ef2c` (publicado en
   el release `v0.1.0`; copia en `artifacts/bloodboard-0.1.32-blood.apk`). `mapping.txt`: 2989308 bytes, SHA-256
   `0331a88377ad5f2a1972e0482fcd07ac65bf0092be97a4cfcd64b5bdf69af590`.
-- `libteclado_blood.so` arm64: **459312 bytes**
-  (`0f2a27a46e54e7e62f712e711081e882a2366ad365200a688cd20ed72bd7d5ba`, motor Blood
+- `libteclado_blood.so` arm64: **465264 bytes**
+  (`5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096`, motor Blood
   0.0.27: `next_words` con ranking suavizado/interpolado trigrama+bigrama+unigram y
   fallback unigrama determinista, calibracion de personalizacion, correccion
-  contextual de palabras cortas, split de 1 errata y prefijos de usuario antes que
-  el pack; header `teclado_blood.h` 3444 B `6ac566d1…` y 19 simbolos ABI sin
+  contextual de palabras cortas, split de 1 errata, prefijos de usuario antes que
+  el pack, peso por recencia de palabras de usuario exentas de `exact_priority`,
+  palabras de usuario en `next_words`/`predict_folded_ctx` y origen del chip en el
+  wire; header `teclado_blood.h` 3444 B `6ac566d1…` y 19 simbolos ABI sin
   cambios); `libblood_jni.so` arm64: **13568 bytes**
   (`5c1633721edecb384d7914e82bbfe37c6bd1b667e58288d5d808bddba165fb75`, 14 funciones
   JNI); stub debug x86_64: `libteclado_blood.so` 5160 bytes
@@ -1266,9 +1286,9 @@ propias de carga de packs, evaluacion y latencia host.
   **273436 bytes**, RU 0.1.0 **307024 bytes**; lexicos de 25509, 26207 y 26152
   palabras; 135081, 30049 y 30043 n-gramas (ES: 81 curados + 135000 minados;
   `ngrams.txt` 2096687 bytes).
-- Tests JVM: **41 suites, 931 tests por variante** (Debug y Release, 0 fallos,
+- Tests JVM: **41 suites, 951 tests por variante** (Debug y Release, 0 fallos,
   0 omitidos; desglose por suite en los XML de `app/build/test-results/`). Tests
-  del core Blood: **77/77** (49 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d + 1 allocation budget + 7 properties), lint 0.
+  del core Blood: **87/87** (0 fallos; detalle en el repo del core), lint 0.
 - Evaluacion del motor: **285/285** casos (ES **182/182** con `prefix` 20/20,
   `next_words` 18/18, `autocorrect` 24/24, `segment` 5/5, `suggest_ex` 71/71,
   `suggest_ex_ctx` 28/28 y `phrases` 16/16; EN 55, RU 48); 13 casos K21a del split
@@ -1282,11 +1302,12 @@ propias de carga de packs, evaluacion y latencia host.
   513.755 us y `suggest_ex porejemplo` 462.418 us; mediciones historicas
   2026-12-26 RU 2.323 ms y EN 1.563 ms no re-medidas; no medida en dispositivo
   arm64.
-- APK debug (desarrollo/emulador): 4705296 bytes, SHA-256
-  `ed8df74afbd9d2bd3e6a1bf791cf7e18f4d8fb8df216a55b521cbbc9a2b691a8` (45 entradas,
-  3 dex: `classes.dex` 2626000 bytes `82fb36ab…`, `classes2.dex` 9476 bytes
-  `eeccb6dd…`, `classes3.dex` 1006680 bytes `861ae9fc…`; incluye `arm64-v8a` y
-  stub x86_64).
+- APK debug (desarrollo/emulador, build de este worktree con el wire `origin`):
+  4721680 bytes, SHA-256
+  `91c755e60768504a57766a0fad829f109e816e741159d85fdbebca3823529b4e` (45 entradas,
+  3 dex: `classes.dex` 2626000 bytes, `classes2.dex` 9476 bytes, `classes3.dex`
+  1019040 bytes; incluye `arm64-v8a` con `libteclado_blood.so` 465264 bytes y stub
+  x86_64).
 - Limites: CJK y RTL fuera de alcance; sin medicion de latencia en movil arm64; el
   emulador x86_64 no ejecuta prediccion real (stub); el subrayado ondulado rojo
   solo esta garantizado en la franja del teclado (en el texto del host el subrayado
