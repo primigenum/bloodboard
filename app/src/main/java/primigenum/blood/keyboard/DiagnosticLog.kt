@@ -56,7 +56,9 @@ object ServiceDestroyReason {
 }
 
 // Display-only metadata for the export header; render() sanitizes each string
-// to a single line of at most MAX_HEADER_SCALARS code points.
+// to a single line of at most MAX_HEADER_SCALARS code points. The user-lexicon
+// fields are aggregate counters only (never words) and must stay non-negative
+// so every rendered counter line is pure digits.
 data class DiagnosticHeader(
     val versionName: String,
     val versionCode: Int,
@@ -64,6 +66,11 @@ data class DiagnosticHeader(
     val abi: String,
     val pack: String,
     val engineStatus: String,
+    val userLexiconWords: Int = 0,
+    val userLexiconLen1to4: Int = 0,
+    val userLexiconLen5to6: Int = 0,
+    val userLexiconLen7to8: Int = 0,
+    val userLexiconLen9plus: Int = 0,
 )
 
 class DiagnosticLog(
@@ -202,6 +209,11 @@ class DiagnosticLog(
         out.append("abi=").append(sanitizeHeader(header.abi)).append('\n')
         out.append("pack=").append(sanitizeHeader(header.pack)).append('\n')
         out.append("engine=").append(sanitizeHeader(header.engineStatus)).append('\n')
+        out.append("user_lexicon_words=").append(counter(header.userLexiconWords)).append('\n')
+        out.append("user_lexicon_len1to4=").append(counter(header.userLexiconLen1to4)).append('\n')
+        out.append("user_lexicon_len5to6=").append(counter(header.userLexiconLen5to6)).append('\n')
+        out.append("user_lexicon_len7to8=").append(counter(header.userLexiconLen7to8)).append('\n')
+        out.append("user_lexicon_len9plus=").append(counter(header.userLexiconLen9plus)).append('\n')
         for (entry in entries) out.append(entryLine(entry)).append('\n')
         return out.toString()
     }
@@ -307,5 +319,8 @@ class DiagnosticLog(
         }
 
         private fun utf8Size(text: String): Int = text.toByteArray(Charsets.UTF_8).size
+
+        // Digits only: a negative counter would leak a sign into the key=value line.
+        private fun counter(value: Int): String = sanitizeHeader(value.coerceAtLeast(0).toString())
     }
 }

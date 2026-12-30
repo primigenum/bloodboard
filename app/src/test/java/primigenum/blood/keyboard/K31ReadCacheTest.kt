@@ -227,7 +227,7 @@ private fun defaultCountResult(request: SuggestionRequest): EngineResult = when 
     is SuggestionRequest.ForWord -> EngineResult(
         corrections = listOf(SuggestExItem(SuggestionKind.CORRECTION, request.word + "2", 900)),
     )
-    is SuggestionRequest.ForNextWord -> EngineResult(nextWords = listOf("sig"))
+    is SuggestionRequest.ForNextWord -> EngineResult(nextWords = listOf(NextWord("sig")))
     SuggestionRequest.None -> EngineResult()
 }
 

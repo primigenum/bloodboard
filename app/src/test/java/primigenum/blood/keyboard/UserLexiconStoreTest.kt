@@ -235,6 +235,49 @@ class UserLexiconStoreTest {
     }
 
     @Test
+    fun countWordsBucketsCodePointLengthsAndSumsToTotal() {
+        val emoji = "\uD83D\uDE00"
+        val words = listOf(
+            "a", // 1 -> len1to4
+            "abcd", // 4 -> len1to4
+            "abcde", // 5 -> len5to6
+            "abcdef", // 6 -> len5to6
+            "abcdefg", // 7 -> len7to8
+            "abcdefgh", // 8 -> len7to8
+            "abcdefghi", // 9 -> len9plus
+            "a".repeat(UserLexiconStore.MAX_WORD_SCALARS), // 32 -> len9plus
+            emoji, // 1 code point (2 UTF-16 chars) -> len1to4
+            emoji.repeat(5), // 5 code points -> len5to6
+        )
+        val counts = UserLexiconStore.countWords(words)
+        assertEquals(UserLexiconCounts(10, 3, 3, 2, 2), counts)
+        assertEquals(
+            counts.total,
+            counts.len1to4 + counts.len5to6 + counts.len7to8 + counts.len9plus,
+        )
+    }
+
+    @Test
+    fun countWordsEmptyInputIsAllZeroAndBucketsSum() {
+        assertEquals(UserLexiconCounts(0, 0, 0, 0, 0), UserLexiconStore.countWords(emptyList()))
+        assertEquals(UserLexiconCounts.EMPTY, UserLexiconStore.countWords(emptyList()))
+        assertEquals(UserLexiconCounts(0, 0, 0, 0, 0), UserLexiconStore.countWords(listOf("", "")))
+    }
+
+    @Test
+    fun countsForReadsActivePackLexiconAndReturnsZerosOtherwise() {
+        val words = listOf("a", "abcde", "abcdefg", "abcdefghi")
+        assertTrue(UserLexiconStore.save(temp.root, "es", words))
+        val counts = UserLexiconStore.countsFor(temp.root, "es")
+        assertEquals(UserLexiconCounts(4, 1, 1, 1, 1), counts)
+        assertEquals(UserLexiconStore.countWords(UserLexiconStore.load(temp.root, "es")), counts)
+        assertEquals(UserLexiconCounts.EMPTY, UserLexiconStore.countsFor(temp.root, "en"))
+        assertEquals(UserLexiconCounts.EMPTY, UserLexiconStore.countsFor(temp.root, null))
+        assertEquals(UserLexiconCounts.EMPTY, UserLexiconStore.countsFor(temp.root, "../es"))
+        assertEquals(UserLexiconCounts.EMPTY, UserLexiconStore.countsFor(temp.newFolder("no-lexicon"), "es"))
+    }
+
+    @Test
     fun invalidPackIdsAreRejectedWithoutTouchingDisk() {
         for (packId in listOf("../es", "ES", "", "es/x", "e", "es2", "es-ES")) {
             assertNull("packId=$packId", UserLexiconStore.fileFor(temp.root, packId))

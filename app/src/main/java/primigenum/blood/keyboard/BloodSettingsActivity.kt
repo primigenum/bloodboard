@@ -1184,6 +1184,9 @@ class BloodSettingsActivity : Activity() {
     // of guessing an engine state.
     private fun diagnosticHeader(): DiagnosticHeader {
         val installed = catalog?.let { PackStore.findInstalled(filesDir, it, settings.activePack) }
+        // Aggregate counters of the active pack's user dictionary; zero when no
+        // pack is installed or the lexicon is missing/corrupt.
+        val counts = UserLexiconStore.countsFor(filesDir, installed?.id)
         return DiagnosticHeader(
             versionName = appVersion(),
             versionCode = appVersionCode(),
@@ -1191,6 +1194,11 @@ class BloodSettingsActivity : Activity() {
             abi = deviceAbi(),
             pack = if (installed != null) "${installed.id} ${installed.version}" else "",
             engineStatus = ENGINE_STATUS_UNKNOWN,
+            userLexiconWords = counts.total,
+            userLexiconLen1to4 = counts.len1to4,
+            userLexiconLen5to6 = counts.len5to6,
+            userLexiconLen7to8 = counts.len7to8,
+            userLexiconLen9plus = counts.len9plus,
         )
     }
 

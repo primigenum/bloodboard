@@ -104,6 +104,46 @@ object UserLexiconStore {
         val file = fileFor(filesDir, packId) ?: return false
         return writeAtomically(file, format(words))
     }
+
+    // Aggregate counters for diagnostics: only integer totals, never the words.
+    // Length uses code points (matching MAX_WORD_SCALARS) and empty entries are
+    // ignored (load() never returns them) so the buckets always sum to total.
+    fun countWords(words: List<String>): UserLexiconCounts {
+        var total = 0
+        var len1to4 = 0
+        var len5to6 = 0
+        var len7to8 = 0
+        var len9plus = 0
+        for (word in words) {
+            val length = word.codePointCount(0, word.length)
+            if (length <= 0) continue
+            total++
+            when {
+                length <= 4 -> len1to4++
+                length <= 6 -> len5to6++
+                length <= 8 -> len7to8++
+                else -> len9plus++
+            }
+        }
+        return UserLexiconCounts(total, len1to4, len5to6, len7to8, len9plus)
+    }
+
+    // Counters for the active pack's stored lexicon; a null or invalid pack id or a
+    // missing/corrupt lexicon file yields all zeros without throwing.
+    fun countsFor(filesDir: File, packId: String?): UserLexiconCounts =
+        if (packId == null) UserLexiconCounts.EMPTY else countWords(load(filesDir, packId))
+}
+
+data class UserLexiconCounts(
+    val total: Int,
+    val len1to4: Int,
+    val len5to6: Int,
+    val len7to8: Int,
+    val len9plus: Int,
+) {
+    companion object {
+        val EMPTY = UserLexiconCounts(0, 0, 0, 0, 0)
+    }
 }
 
 // Shared pack-scoped user data path; pack ids are validated exactly like the catalog

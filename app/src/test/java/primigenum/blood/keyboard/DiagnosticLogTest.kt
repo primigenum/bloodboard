@@ -49,7 +49,24 @@ class DiagnosticLogTest {
         abi: String = "arm64-v8a",
         pack: String = "es 0.2.3",
         engineStatus: String = "READY",
-    ) = DiagnosticHeader(versionName, versionCode, androidApi, abi, pack, engineStatus)
+        userLexiconWords: Int = 0,
+        userLexiconLen1to4: Int = 0,
+        userLexiconLen5to6: Int = 0,
+        userLexiconLen7to8: Int = 0,
+        userLexiconLen9plus: Int = 0,
+    ) = DiagnosticHeader(
+        versionName,
+        versionCode,
+        androidApi,
+        abi,
+        pack,
+        engineStatus,
+        userLexiconWords,
+        userLexiconLen1to4,
+        userLexiconLen5to6,
+        userLexiconLen7to8,
+        userLexiconLen9plus,
+    )
 
     private fun eventsFile(root: File = temp.root): File =
         File(File(File(root, "teclado_blood"), "diag"), "events.tsv")
@@ -214,6 +231,11 @@ class DiagnosticLogTest {
                 "abi=arm64-v8a\n" +
                 "pack=es 0.2.3\n" +
                 "engine=READY\n" +
+                "user_lexicon_words=0\n" +
+                "user_lexicon_len1to4=0\n" +
+                "user_lexicon_len5to6=0\n" +
+                "user_lexicon_len7to8=0\n" +
+                "user_lexicon_len9plus=0\n" +
                 "1700000000123\tAPP_START\t26\t0\n" +
                 "1700000000456\tENGINE_READY\t1\t2\n",
             first,
@@ -561,7 +583,85 @@ class DiagnosticLogTest {
         assertFalse(eventsFile().readText().contains("ENGINE_READY"))
     }
 
+    @Test
+    fun renderIncludesNumericUserLexiconCounters() {
+        val log = DiagnosticLog(temp.root, ::clock)
+        now = 123L
+        log.record(DiagEvent.APP_START, value = 1)
+        val lines = log.render(
+            header(
+                userLexiconWords = 9,
+                userLexiconLen1to4 = 2,
+                userLexiconLen5to6 = 3,
+                userLexiconLen7to8 = 1,
+                userLexiconLen9plus = 3,
+            ),
+        ).split('\n').filter { it.isNotEmpty() }
+        assertEquals(HEADER_LINES + 1, lines.size)
+        assertEquals(
+            listOf(
+                "user_lexicon_words=9",
+                "user_lexicon_len1to4=2",
+                "user_lexicon_len5to6=3",
+                "user_lexicon_len7to8=1",
+                "user_lexicon_len9plus=3",
+            ),
+            lines.subList(7, HEADER_LINES),
+        )
+        // Negative counters are clamped so the rendered lines stay digits only.
+        val clamped = log.render(header(userLexiconWords = -5)).split('\n')
+        assertTrue(clamped.contains("user_lexicon_words=0"))
+    }
+
+    @Test
+    fun userLexiconCountersNeverLeakWords() {
+        val sentinelLen9 = "secretoLexA"
+        val sentinelLen7 = "secreto"
+        val sentinelLen5 = "abcde"
+        val sentinelLen4 = "abcd"
+        assertTrue(
+            UserLexiconStore.save(
+                temp.root,
+                "es",
+                listOf(sentinelLen9, sentinelLen7, sentinelLen5, sentinelLen4),
+            ),
+        )
+        val counts = UserLexiconStore.countsFor(temp.root, "es")
+        assertEquals(UserLexiconCounts(total = 4, len1to4 = 1, len5to6 = 1, len7to8 = 1, len9plus = 1), counts)
+        assertEquals(counts, UserLexiconStore.countWords(UserLexiconStore.load(temp.root, "es")))
+
+        val log = DiagnosticLog(temp.root, ::clock)
+        now = 99L
+        log.record(DiagEvent.ADD_WORD_FAILED, value = 1, detail = 2)
+        val text = log.render(
+            header(
+                userLexiconWords = counts.total,
+                userLexiconLen1to4 = counts.len1to4,
+                userLexiconLen5to6 = counts.len5to6,
+                userLexiconLen7to8 = counts.len7to8,
+                userLexiconLen9plus = counts.len9plus,
+            ),
+        )
+        val lines = text.split('\n').filter { it.isNotEmpty() }
+        val counterLines = lines.filter { it.startsWith("user_lexicon_") }
+        assertEquals(5, counterLines.size)
+        val counterRegex = Regex("^user_lexicon_[a-z0-9_]+=\\d+$")
+        for (line in counterLines) {
+            assertTrue("counter line not numeric: $line", counterRegex.matches(line))
+        }
+        assertEquals("user_lexicon_words=4", counterLines[0])
+        val sentinels = listOf(sentinelLen9, sentinelLen7, sentinelLen5, sentinelLen4)
+        for (sentinel in sentinels) {
+            assertFalse("sentinel leaked: $sentinel", text.contains(sentinel, ignoreCase = true))
+        }
+        for (line in lines.drop(HEADER_LINES)) {
+            for (sentinel in sentinels) {
+                assertFalse("event line leaked a word: $line", line.contains(sentinel, ignoreCase = true))
+            }
+        }
+    }
+
     private companion object {
-        const val HEADER_LINES = 7
+        const val HEADER_LINES = 12
     }
 }

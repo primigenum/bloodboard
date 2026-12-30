@@ -71,11 +71,36 @@ data class EditorFlags(
 
 enum class SuggestionKind { CORRECTION, SPLIT, PREFIX, NEXT_WORD, ADD_WORD }
 
+/**
+ * Source dictionary of a suggestion, carried by the core wire (`p`/`u`/`l`) and by the
+ * trace JSON (`pack`/`user`/`learned`/`unknown`). Unknown covers an absent column (old
+ * core or old traces) and any unexpected code.
+ */
+enum class ChipOrigin(val traceName: String) {
+    PACK("pack"),
+    USER("user"),
+    LEARNED("learned"),
+    UNKNOWN("unknown");
+
+    companion object {
+        fun fromWire(code: String?): ChipOrigin = when (code) {
+            "p" -> PACK
+            "u" -> USER
+            "l" -> LEARNED
+            else -> UNKNOWN
+        }
+
+        fun fromTraceName(name: String?): ChipOrigin =
+            entries.firstOrNull { it.traceName == name } ?: UNKNOWN
+    }
+}
+
 data class SuggestionChip(
     val text: String,
     val kind: SuggestionKind,
     val score: Long = 0L,
     val auto: Boolean = false,
+    val origin: ChipOrigin = ChipOrigin.UNKNOWN,
 )
 
 /** Row kind of the unknown-word menu; candidate kinds mirror the engine groups. */
@@ -92,6 +117,7 @@ data class WordMenuItem(
     val label: String,
     val score: Long = 0L,
     val auto: Boolean = false,
+    val origin: ChipOrigin = ChipOrigin.UNKNOWN,
 )
 
 /** Unknown-word mark and full menu kept while the current word is unknown and actionable. */
@@ -100,12 +126,19 @@ data class UnknownWordState(
     val menu: List<WordMenuItem>,
 )
 
-/** One parsed line of the extended `suggest_ex` wire (kind, text, score, auto). */
+/** One parsed line of the extended `suggest_ex` wire (kind, text, score, auto, origin). */
 data class SuggestExItem(
     val kind: SuggestionKind,
     val text: String,
     val score: Long = 0L,
     val auto: Boolean = false,
+    val origin: ChipOrigin = ChipOrigin.UNKNOWN,
+)
+
+/** One parsed line of the `next_words` wire (`text` optionally followed by its origin). */
+data class NextWord(
+    val text: String,
+    val origin: ChipOrigin = ChipOrigin.UNKNOWN,
 )
 
 /** Parsed words around the cursor: `lastWord` is the immediately previous word (prev1)
@@ -231,7 +264,7 @@ data class EngineResult(
     val corrections: List<SuggestExItem> = emptyList(),
     val splits: List<SuggestExItem> = emptyList(),
     val prefixes: List<SuggestExItem> = emptyList(),
-    val nextWords: List<String> = emptyList(),
+    val nextWords: List<NextWord> = emptyList(),
     val known: Boolean = false,
     // False when the result does not come from a complete engine run (handle not ready,
     // None request, backend exception or isKnown failure). Default true keeps test
@@ -353,12 +386,16 @@ object SuggestionPolicy {
                 }
                 chips
             }
-            is SuggestionRequest.ForNextWord -> result.nextWords.asSequence()
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .take(MAX_SUGGESTIONS)
-                .map { SuggestionChip(it, SuggestionKind.NEXT_WORD) }
-                .toList()
+            is SuggestionRequest.ForNextWord -> {
+                val chips = ArrayList<SuggestionChip>()
+                val seen = HashSet<String>()
+                for (item in result.nextWords) {
+                    if (item.text.isEmpty() || !seen.add(item.text)) continue
+                    chips.add(SuggestionChip(item.text, SuggestionKind.NEXT_WORD, origin = item.origin))
+                    if (chips.size >= MAX_SUGGESTIONS) break
+                }
+                chips
+            }
         }
 
     /**
@@ -417,7 +454,7 @@ object SuggestionPolicy {
         val seen = HashSet<String>()
         fun addCandidate(item: SuggestExItem, kind: WordMenuItemKind) {
             if (item.text.isEmpty() || !seen.add(item.text)) return
-            menu.add(WordMenuItem(kind, item.text, item.text, item.score, item.auto))
+            menu.add(WordMenuItem(kind, item.text, item.text, item.score, item.auto, item.origin))
         }
         val prefixes = prefixTexts(result)
         for (item in result.corrections) {
@@ -445,7 +482,7 @@ object SuggestionPolicy {
         fun add(item: SuggestExItem, kind: SuggestionKind, auto: Boolean = item.auto): Boolean {
             if (chips.size >= limit) return false
             if (item.text.isEmpty() || !seen.add(item.text)) return false
-            chips.add(SuggestionChip(item.text, kind, item.score, auto))
+            chips.add(SuggestionChip(item.text, kind, item.score, auto, item.origin))
             return true
         }
         // Priority correction > split > prefix, deduplicated by visible text
@@ -873,11 +910,33 @@ object WireDecoder {
     }
 
     /**
-     * Decodes the extended `suggest_ex` wire: `kind\ttext\tscore\tauto\n` lines with
-     * kind `C`/`S`/`P`, non-negative decimal integer score fitting in `Long` and auto
-     * `0`/`1`. Malformed lines are discarded individually; invalid UTF-8, empty input
-     * or a trailing fragment without its newline (truncated) yields no records from
-     * that fragment.
+     * Decodes the `next_words` wire: `text\torigin\n` lines. A one-field line (old core)
+     * and an unknown origin code both degrade to [ChipOrigin.UNKNOWN]; empty words are
+     * discarded and duplicates keep the first origin.
+     */
+    fun parseNextWords(bytes: ByteArray?): List<NextWord> {
+        if (bytes == null || bytes.isEmpty()) return emptyList()
+        val text = decodeStrictUtf8(bytes) ?: return emptyList()
+        val result = ArrayList<NextWord>()
+        val seen = HashSet<String>()
+        for (line in text.split('\n')) {
+            if (line.isEmpty()) continue
+            val tab = line.indexOf('\t')
+            val word = if (tab < 0) line else line.substring(0, tab)
+            if (word.isEmpty() || !seen.add(word)) continue
+            val origin = if (tab < 0) ChipOrigin.UNKNOWN else ChipOrigin.fromWire(line.substring(tab + 1))
+            result.add(NextWord(word, origin))
+        }
+        return result
+    }
+
+    /**
+     * Decodes the extended `suggest_ex` wire: `kind\ttext\tscore\tauto\torigin\n` lines
+     * with kind `C`/`S`/`P`, non-negative decimal integer score fitting in `Long`, auto
+     * `0`/`1` and a one-character origin (`p`/`u`/`l`, anything else -> UNKNOWN). A
+     * four-field line from an old core is accepted with origin UNKNOWN; malformed lines
+     * are discarded individually. Invalid UTF-8, empty input or a trailing fragment
+     * without its newline (truncated) yields no records from that fragment.
      */
     fun parseSuggestEx(bytes: ByteArray?): List<SuggestExItem> {
         if (bytes == null || bytes.isEmpty()) return emptyList()
@@ -890,7 +949,7 @@ object WireDecoder {
             val line = lines[i]
             if (line.isEmpty()) continue
             val fields = line.split('\t')
-            if (fields.size != 4) continue
+            if (fields.size != 4 && fields.size != 5) continue
             val kind = when (fields[0]) {
                 "C" -> SuggestionKind.CORRECTION
                 "S" -> SuggestionKind.SPLIT
@@ -907,7 +966,8 @@ object WireDecoder {
                 "1" -> true
                 else -> continue
             }
-            items.add(SuggestExItem(kind, itemText, score, auto))
+            val origin = if (fields.size == 5) ChipOrigin.fromWire(fields[4]) else ChipOrigin.UNKNOWN
+            items.add(SuggestExItem(kind, itemText, score, auto, origin))
         }
         return items
     }

@@ -75,7 +75,7 @@ class WordSessionTest {
             nextToken,
             nextRequest,
             EngineResult(
-                nextWords = WireDecoder.parseLines("qué\nque\ncómo\n".toByteArray(Charsets.UTF_8)),
+                nextWords = WireDecoder.parseNextWords("qué\nque\ncómo\n".toByteArray(Charsets.UTF_8)),
             ),
         )
         assertEquals("qué", nextChips.first().text)
@@ -595,9 +595,41 @@ class WordSessionTest {
         assertEquals("recomendaciones ", session.boundaryCommit(" "))
         val (token, request) = session.requestFor(TextContext("", "son", "recomendaciones"))
         assertEquals(SuggestionRequest.ForNextWord("son", "recomendaciones"), request)
-        val chips = session.onResult(token, request, EngineResult(nextWords = listOf("muy", "los", "las")))
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(nextWords = listOf(NextWord("muy"), NextWord("los"), NextWord("las"))),
+        )
         assertEquals(listOf("muy", "los", "las"), chips.map { it.text })
         assertTrue(chips.all { it.kind == SuggestionKind.NEXT_WORD })
+        assertEquals("muy ", session.applyChip(chips[0]))
+    }
+
+    @Test
+    fun nextWordChipsCarryEngineOrigin() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        typeWord(session, "hola")
+        assertEquals("hola ", session.boundaryCommit(" "))
+        val (token, request) = session.requestFor(TextContext("", "", "hola"))
+        assertEquals(SuggestionRequest.ForNextWord("", "hola"), request)
+        val chips = session.onResult(
+            token,
+            request,
+            EngineResult(
+                nextWords = WireDecoder.parseNextWords(
+                    "muy\tu\nlos\tl\nlas\tp\nmuchas\ts\nsolo\n".toByteArray(Charsets.UTF_8),
+                ),
+            ),
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("muy", SuggestionKind.NEXT_WORD, origin = ChipOrigin.USER),
+                SuggestionChip("los", SuggestionKind.NEXT_WORD, origin = ChipOrigin.LEARNED),
+                SuggestionChip("las", SuggestionKind.NEXT_WORD, origin = ChipOrigin.PACK),
+            ),
+            chips,
+        )
         assertEquals("muy ", session.applyChip(chips[0]))
     }
 
@@ -1030,7 +1062,7 @@ class WordSessionTest {
         next.resetField(EditorFlags())
         val (nextToken, nextRequest) = next.requestFor(TextContext("", "", "hola"))
         assertEquals(SuggestionRequest.ForNextWord("", "hola"), nextRequest)
-        next.onResult(nextToken, nextRequest, EngineResult(nextWords = listOf("muy")))
+        next.onResult(nextToken, nextRequest, EngineResult(nextWords = listOf(NextWord("muy"))))
         assertNull(next.unknownWord)
 
         val none = WordSession()

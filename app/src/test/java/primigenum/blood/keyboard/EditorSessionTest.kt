@@ -15,7 +15,7 @@ private fun defaultResult(request: SuggestionRequest): EngineResult = when (requ
     is SuggestionRequest.ForWord -> EngineResult(
         corrections = listOf(SuggestExItem(SuggestionKind.CORRECTION, request.word + "2", 900)),
     )
-    is SuggestionRequest.ForNextWord -> EngineResult(nextWords = listOf("sig"))
+    is SuggestionRequest.ForNextWord -> EngineResult(nextWords = listOf(NextWord("sig")))
     SuggestionRequest.None -> EngineResult()
 }
 
@@ -429,7 +429,7 @@ private fun nextWordHarness(): Fixture {
     val f = Fixture()
     f.engine.handle = { request ->
         if (request is SuggestionRequest.ForNextWord) {
-            EngineResult(nextWords = listOf("que"))
+            EngineResult(nextWords = listOf(NextWord("que")))
         } else {
             defaultResult(request)
         }
@@ -1723,10 +1723,84 @@ class EditorSessionTest {
         val boundary = events.single { it.action == TraceAction.BOUNDARY }
         assertEquals("\n", boundary.char)
         assertEquals("enter", boundary.kind)
+        assertEquals("hola", boundary.word)
         assertEquals(TraceTextSnapshot("hola\n", ""), boundary.textSnapshot)
         // A second traceEnter without a new Enter never duplicates the event.
         f.session.traceEnter()
         assertEquals(1, events.count { it.action == TraceAction.BOUNDARY })
+    }
+
+    @Test
+    fun traceBoundaryCommitCapturesCompositionWord() {
+        val f = Fixture()
+        val events = mutableListOf<EditorTraceEvent>()
+        f.session.traceSink = { events.add(it) }
+        for (c in "hola") f.session.commitLetter(c.toString())
+        events.clear()
+
+        f.session.commitBoundary(" ")
+        val boundary = events.single { it.action == TraceAction.BOUNDARY }
+        assertEquals(" ", boundary.char)
+        assertEquals("space", boundary.kind)
+        assertEquals("hola", boundary.word)
+
+        events.clear()
+        f.session.commitBoundary(".")
+        val punct = events.single { it.action == TraceAction.BOUNDARY }
+        assertEquals(".", punct.char)
+        assertEquals("", punct.word)
+    }
+
+    @Test
+    fun traceEnterBoundaryWithoutCompositionKeepsWordEmpty() {
+        val f = Fixture("hola ", 5)
+        f.syncAndRequest()
+        val events = mutableListOf<EditorTraceEvent>()
+        f.session.traceSink = { events.add(it) }
+        events.clear()
+
+        assertNull(f.session.onEnter())
+        f.session.traceEnter()
+        val boundary = events.single { it.action == TraceAction.BOUNDARY }
+        assertEquals("\n", boundary.char)
+        assertEquals("enter", boundary.kind)
+        assertEquals("", boundary.word)
+    }
+
+    @Test
+    fun traceChipReplaceCommitCarriesCommittedWord() {
+        val f = Fixture("hola", 4)
+        f.syncAndRequest()
+        val chip = f.session.chips.first()
+        val events = mutableListOf<EditorTraceEvent>()
+        f.session.traceSink = { events.add(it) }
+        assertEquals(ChipApplyOutcome.Replaced("hola2 "), f.session.tapChip(chip))
+        val commit = events.single { it.action == TraceAction.COMMIT }
+        assertEquals("replace", commit.kind)
+        assertEquals("hola2", commit.word)
+    }
+
+    @Test
+    fun traceChipInsertCommitCarriesCommittedWord() {
+        val f = Fixture()
+        for (c in "Hola") f.session.commitLetter(c.toString())
+        val chip = f.correctionChip()
+        assertNotNull(chip)
+        val events = mutableListOf<EditorTraceEvent>()
+        f.session.traceSink = { events.add(it) }
+        assertEquals(ChipApplyOutcome.Inserted("Hola2 "), f.session.tapChip(chip!!))
+        val commit = events.single { it.action == TraceAction.COMMIT }
+        assertEquals("insert", commit.kind)
+        assertEquals("Hola2", commit.word)
+    }
+
+    @Test
+    fun committedTraceWordStripsTrailingBoundaryAndKeepsTrailingToken() {
+        assertEquals("a", committedTraceWord("a"))
+        assertEquals("", committedTraceWord(" "))
+        assertEquals("", committedTraceWord("."))
+        assertEquals("hola", committedTraceWord("hola "))
+        assertEquals("hola", committedTraceWord("hola"))
     }
 
     @Test
@@ -2127,7 +2201,11 @@ class EditorSessionTest {
             assertTrue(lines[1].contains("\"label\":\"hola2\""))
             assertTrue(lines[1].contains("\"request\":\"ForWord\""))
             assertTrue(lines[1].contains("\"before\":\"hola\""))
-            assertTrue(lines[1].contains("{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"hola2\"}"))
+            assertTrue(
+                lines[1].contains(
+                    "{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"hola2\",\"origin\":\"unknown\"}",
+                ),
+            )
             assertTrue(lines[2].contains("\"action\":\"COMMIT\""))
             assertTrue(lines[2].contains("\"kind\":\"replace\""))
             assertTrue(lines[3].contains("\"action\":\"LETTER\""))
@@ -4203,7 +4281,7 @@ class EditorSessionTest {
         f.session.traceSink = { events.add(it) }
         f.syncAndRequest()
         now = 2_025L
-        assertTrue(f.engine.deliverLatest(EngineResult(nextWords = listOf("que"))))
+        assertTrue(f.engine.deliverLatest(EngineResult(nextWords = listOf(NextWord("que")))))
 
         val result = events.single()
         assertEquals("ForNextWord", result.request)
@@ -4215,6 +4293,94 @@ class EditorSessionTest {
         assertEquals("Hola", result.prev1)
         assertEquals("", result.prev2)
         assertEquals(listOf(TraceChip("NEXT_WORD", 1, "que")), result.chips)
+    }
+
+    @Test
+    fun traceResultChipsCarryEngineOriginAndAddWordStaysUnknown() {
+        var now = 1_000L
+        val word = Fixture("hola", 4, traceClockMs = { now })
+        word.engine.autoRespond = false
+        val wordEvents = mutableListOf<EditorTraceEvent>()
+        word.session.traceSink = { wordEvents.add(it) }
+        word.syncAndRequest()
+        now = 1_010L
+        assertTrue(
+            word.engine.deliverLatest(
+                EngineResult(
+                    corrections = listOf(
+                        SuggestExItem(SuggestionKind.CORRECTION, "holla", 900, false, ChipOrigin.USER),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(
+            listOf(TraceChip("CORRECTION", 1, "holla", "user")),
+            wordEvents.single().chips,
+        )
+
+        var nextNow = 2_000L
+        val next = Fixture("Hola ", 5, traceClockMs = { nextNow })
+        next.engine.autoRespond = false
+        val nextEvents = mutableListOf<EditorTraceEvent>()
+        next.session.traceSink = { nextEvents.add(it) }
+        next.syncAndRequest()
+        nextNow = 2_025L
+        assertTrue(
+            next.engine.deliverLatest(
+                EngineResult(
+                    nextWords = listOf(
+                        NextWord("que", ChipOrigin.LEARNED),
+                        NextWord("como", ChipOrigin.PACK),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(
+            listOf(
+                TraceChip("NEXT_WORD", 1, "que", "learned"),
+                TraceChip("NEXT_WORD", 2, "como", "pack"),
+            ),
+            nextEvents.single().chips,
+        )
+
+        var addNow = 3_000L
+        val add = Fixture("Xkopr", 5, addWord = true, traceClockMs = { addNow })
+        add.engine.autoRespond = false
+        val addEvents = mutableListOf<EditorTraceEvent>()
+        add.session.traceSink = { addEvents.add(it) }
+        add.syncAndRequest()
+        addNow = 3_010L
+        assertTrue(add.engine.deliverLatest(EngineResult(known = false)))
+        val addChip = requireNotNull(addEvents.single().chips).single()
+        assertEquals("ADD_WORD", addChip.kind)
+        assertEquals("unknown", addChip.origin)
+    }
+
+    @Test
+    fun menuItemRebuildsChipWithItemOrigin() {
+        val f = Fixture(addWord = true)
+        f.engine.autoRespond = false
+        f.engine.handle = { request ->
+            if (request is SuggestionRequest.ForWord) {
+                EngineResult(
+                    corrections = listOf(
+                        SuggestExItem(SuggestionKind.CORRECTION, "corta", 90, false, ChipOrigin.USER),
+                    ),
+                    known = false,
+                    complete = true,
+                )
+            } else {
+                defaultResult(request)
+            }
+        }
+        for (c in "Xkopr") f.session.commitLetter(c.toString())
+        deliverCurrentUnknown(f)
+        val item = f.session.wordMenu.first { it.kind == WordMenuItemKind.CORRECTION }
+        assertEquals(ChipOrigin.USER, item.origin)
+        var applied: SuggestionChip? = null
+        val outcome = f.session.tapWordMenuItem(item) { applied = it }
+        assertEquals(ChipApplyOutcome.Inserted("corta "), outcome)
+        assertEquals(SuggestionChip("corta", SuggestionKind.CORRECTION, 90, false, ChipOrigin.USER), applied)
     }
 
     @Test
@@ -6525,7 +6691,7 @@ class EditorSessionTest {
             instanceFieldNames(TraceEvent::class.java),
         )
         assertEquals(
-            setOf("kind", "slot", "label"),
+            setOf("kind", "slot", "label", "origin"),
             instanceFieldNames(TraceChip::class.java),
         )
         assertEquals(

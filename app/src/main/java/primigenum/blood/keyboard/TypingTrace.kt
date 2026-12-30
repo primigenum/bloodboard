@@ -34,6 +34,7 @@ data class TraceChip(
     val kind: String,
     val slot: Int,
     val label: String,
+    val origin: String = "unknown",
 )
 
 data class TraceState(
@@ -874,7 +875,10 @@ class TraceRecorder(
                 val slot = (chip["slot"] as? Long)?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }
                     ?: return null
                 val label = chip["label"] as? String ?: return null
-                TraceChip(kind, slot.toInt(), label)
+                val rawOrigin = chip["origin"]
+                if (rawOrigin != null && rawOrigin !is String) return null
+                val origin = ChipOrigin.fromTraceName(rawOrigin as String?).traceName
+                TraceChip(kind, slot.toInt(), label, origin)
             }
         }
         val rawState = TraceState(
@@ -1067,6 +1071,8 @@ private fun sanitizeState(state: TraceState): TraceState = TraceState(
             kind = sanitizeScalars(chip.kind, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
             slot = chip.slot,
             label = sanitizeScalars(chip.label, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
+            // The origin is a closed token: anything unexpected collapses to unknown.
+            origin = ChipOrigin.fromTraceName(chip.origin).traceName,
         )
     },
     pack = sanitizeScalars(state.pack, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
@@ -1224,7 +1230,8 @@ private object TraceJson {
             if (index > 0) out.append(',')
             out.append("{\"kind\":").append(quote(chip.kind))
             out.append(",\"slot\":").append(chip.slot)
-            out.append(",\"label\":").append(quote(chip.label)).append('}')
+            out.append(",\"label\":").append(quote(chip.label))
+            out.append(",\"origin\":").append(quote(chip.origin)).append('}')
         }
         out.append(']')
         return out.toString()
