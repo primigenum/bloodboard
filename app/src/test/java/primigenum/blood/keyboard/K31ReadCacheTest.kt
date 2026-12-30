@@ -223,25 +223,56 @@ private class CountEditor(initialText: String = "", initialCursor: Int = initial
     }
 }
 
+private fun defaultCountResult(request: SuggestionRequest): EngineResult = when (request) {
+    is SuggestionRequest.ForWord -> EngineResult(
+        corrections = listOf(SuggestExItem(SuggestionKind.CORRECTION, request.word + "2", 900)),
+    )
+    is SuggestionRequest.ForNextWord -> EngineResult(nextWords = listOf("sig"))
+    SuggestionRequest.None -> EngineResult()
+}
+
+private fun unknownCountResult(): EngineResult = EngineResult(
+    corrections = listOf(
+        SuggestExItem(SuggestionKind.CORRECTION, "cor1", 90),
+        SuggestExItem(SuggestionKind.CORRECTION, "cor2", 80),
+        SuggestExItem(SuggestionKind.CORRECTION, "cor3", 70),
+        SuggestExItem(SuggestionKind.CORRECTION, "cor4", 60),
+    ),
+    known = false,
+    complete = true,
+)
+
 private class CountEngine : SuggestionEngine {
     override var ready: Boolean = true
     val requests = mutableListOf<SuggestionRequest>()
-    var handle: (SuggestionRequest) -> EngineResult = { request ->
-        when (request) {
-            is SuggestionRequest.ForWord -> EngineResult(
-                corrections = listOf(SuggestExItem(SuggestionKind.CORRECTION, request.word + "2", 900)),
-            )
-            is SuggestionRequest.ForNextWord -> EngineResult(nextWords = listOf("sig"))
-            SuggestionRequest.None -> EngineResult()
-        }
-    }
+    var autoRespond: Boolean = true
+    var handle: (SuggestionRequest) -> EngineResult = { request -> defaultCountResult(request) }
+    private val pending = mutableListOf<Pair<SuggestionRequest, (SuggestionRequest, EngineResult) -> Unit>>()
+    private var lastDelivered: Pair<SuggestionRequest, (SuggestionRequest, EngineResult) -> Unit>? = null
 
     override fun request(
         request: SuggestionRequest,
         onResult: (SuggestionRequest, EngineResult) -> Unit,
     ) {
         requests.add(request)
-        onResult(request, handle(request))
+        if (autoRespond) {
+            onResult(request, handle(request))
+        } else {
+            pending.add(request to onResult)
+        }
+    }
+
+    fun deliverLatest(result: EngineResult): Boolean {
+        val entry = pending.removeLastOrNull() ?: return false
+        lastDelivered = entry
+        entry.second(entry.first, result)
+        return true
+    }
+
+    fun replayLast(result: EngineResult): Boolean {
+        val entry = lastDelivered ?: return false
+        entry.second(entry.first, result)
+        return true
     }
 }
 
@@ -249,6 +280,7 @@ private class CountSession(
     text: String = "",
     cursor: Int = text.length,
     suggestionsSetting: () -> Boolean = { true },
+    allowAddWord: Boolean = false,
 ) {
     val editor = CountEditor(text, cursor)
     val engine = CountEngine()
@@ -257,6 +289,7 @@ private class CountSession(
         editor = editor,
         engineProvider = { engine },
         suggestionsSetting = suggestionsSetting,
+        allowAddWord = { allowAddWord },
         onChipsChanged = { renderCount++ },
     ).apply {
         resetField(EditorFlags())
@@ -317,7 +350,6 @@ private fun chipState(f: CountSession, snapshot: TraceTextSnapshot): TraceState 
     TraceStateBuilder.build(
         editor = f.editor,
         session = f.session,
-        shownChips = emptyList(),
         pack = null,
         engine = null,
         autocorrect = false,
@@ -740,7 +772,6 @@ class K31ReadCacheTest {
         val state = TraceStateBuilder.build(
             editor = f.editor,
             session = f.session,
-            shownChips = SuggestionPolicy.placeInSlots(f.session.chips),
             pack = null,
             engine = null,
             autocorrect = false,
@@ -881,7 +912,6 @@ class K31ReadCacheTest {
         val longState = TraceStateBuilder.build(
             editor = long.editor,
             session = long.session,
-            shownChips = emptyList(),
             pack = null,
             engine = null,
             autocorrect = false,
@@ -914,7 +944,6 @@ class K31ReadCacheTest {
             TraceStateBuilder.build(
                 editor = mid.editor,
                 session = mid.session,
-                shownChips = emptyList(),
                 pack = null,
                 engine = null,
                 autocorrect = false,
@@ -1335,5 +1364,83 @@ class K31ReadCacheTest {
         assertTrue(reads.isNotEmpty())
         assertTrue(reads.maxOrNull()!! <= 4096)
         assertTrue(reads.none { it >= 1_000_000 })
+    }
+
+    @Test
+    fun identicalUnderlinedPresentationAndDedupedRequestsStayReadFreeAcrossTraceModes() {
+        fun setup(f: CountSession) {
+            f.engine.autoRespond = false
+            f.type("Xkopr")
+            assertTrue(f.engine.deliverLatest(unknownCountResult()))
+            f.notifyHost()
+        }
+        fun unknownScenario(
+            mode: String,
+            action: (CountSession) -> Unit,
+        ): Scenario {
+            val f = CountSession(allowAddWord = true)
+            val events = mutableListOf<EditorTraceEvent>()
+            if (mode == "ON") f.session.traceSink = { events.add(it) }
+            setup(f)
+            f.editor.resetCounters()
+            f.engine.requests.clear()
+            f.renderCount = 0
+            events.clear()
+            action(f)
+            return Scenario(
+                f,
+                events.toList(),
+                f.editor.beforeLengths.toList(),
+                f.editor.afterLengths.toList(),
+            )
+        }
+
+        val replay = mutableMapOf<String, Scenario>()
+        val transition = mutableMapOf<String, Scenario>()
+        val deduped = mutableMapOf<String, Scenario>()
+        for (mode in listOf("OFF", "ON")) {
+            replay[mode] = unknownScenario(mode) { f ->
+                assertTrue(f.engine.replayLast(unknownCountResult()))
+            }
+            assertEquals("replay calls $mode", 0, replay[mode]!!.calls)
+            assertEquals("replay writes $mode", 0, replay[mode]!!.writes)
+            assertEquals("replay requests $mode", 0, replay[mode]!!.requests)
+            // The duplicate callback belongs to an already finished request: no RESULT retrace.
+            assertTrue("replay events $mode", replay[mode]!!.events.isEmpty())
+
+            transition[mode] = unknownScenario(mode) { f ->
+                assertTrue(f.engine.replayLast(EngineResult(known = true, complete = true)))
+            }
+            assertEquals("transition reads $mode", 1, transition[mode]!!.editor.textBeforeCalls)
+            assertEquals("transition sct $mode", 1, transition[mode]!!.editor.sctCalls)
+            assertEquals("transition writes $mode", 1, transition[mode]!!.writes)
+            assertEquals("transition requests $mode", 0, transition[mode]!!.requests)
+            if (mode == "ON") {
+                val host = transition[mode]!!.events.single()
+                assertEquals(TraceAction.HOST, host.action)
+                assertEquals("sync_composition", host.op)
+                assertEquals(true, host.hostOk)
+                assertTrue(host.failed.isEmpty())
+                assertNull(host.textSnapshot)
+            } else {
+                assertTrue(transition[mode]!!.events.isEmpty())
+            }
+
+            deduped[mode] = unknownScenario(mode) { f ->
+                f.session.requestSuggestions()
+            }
+            assertEquals("dedupe writes $mode", 0, deduped[mode]!!.writes)
+            assertEquals("dedupe sct $mode", 0, deduped[mode]!!.editor.sctCalls)
+            assertEquals("dedupe requests $mode", 0, deduped[mode]!!.requests)
+        }
+        val groups = mapOf("replay" to replay, "transition" to transition, "deduped" to deduped)
+        for ((name, group) in groups) {
+            val off = group.getValue("OFF")
+            val on = group.getValue("ON")
+            assertEquals("$name before reads OFF/ON", off.editor.textBeforeCalls, on.editor.textBeforeCalls)
+            assertEquals("$name after reads OFF/ON", off.editor.textAfterCalls, on.editor.textAfterCalls)
+            assertEquals("$name calls OFF/ON", off.calls, on.calls)
+            assertEquals("$name writes OFF/ON", off.writes, on.writes)
+        }
     }
 }

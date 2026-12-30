@@ -35,7 +35,7 @@ class WordMenuUiStateTest {
     private fun layoutFor(
         state: WordMenuUiState,
         menu: UnknownWordState,
-        page: Int = state.page,
+        scrollOffset: Float = state.scrollOffset,
     ): WordMenuLayout {
         val anchor = KeyRect(0f, 0f, normalWidth / SuggestionStrip.SLOT_COUNT, 48f * density)
         return WordMenuGeometry.layout(
@@ -44,7 +44,7 @@ class WordMenuUiStateTest {
             viewWidth = normalWidth,
             viewHeight = normalHeight,
             density = density,
-            page = page,
+            scrollOffset = scrollOffset,
         )
     }
 
@@ -52,7 +52,7 @@ class WordMenuUiStateTest {
         state: WordMenuUiState,
         menu: UnknownWordState,
         height: Float,
-        page: Int = state.page,
+        scrollOffset: Float = state.scrollOffset,
     ): WordMenuLayout {
         val anchor = KeyRect(0f, 0f, normalWidth / SuggestionStrip.SLOT_COUNT, 48f * density)
         return WordMenuGeometry.layout(
@@ -61,7 +61,7 @@ class WordMenuUiStateTest {
             viewWidth = normalWidth,
             viewHeight = height,
             density = density,
-            page = page,
+            scrollOffset = scrollOffset,
         )
     }
 
@@ -101,11 +101,19 @@ class WordMenuUiStateTest {
         assertEquals(WordMenuUiState.CLOSED, WordMenuInteraction.open(active, false))
         val opened = WordMenuInteraction.open(active, true)
         assertTrue(opened.open)
-        assertEquals(0, opened.page)
+        assertEquals(0f, opened.scrollOffset, 0f)
         assertNull(opened.pressedRow)
-        assertNull(opened.pressedNav)
-        // Any strip change closes and resets page/pressed state.
-        val pressed = opened.copy(page = 2, pressedRow = 3, pressedNav = WordMenuNav.NEXT)
+        assertFalse(opened.dragging)
+        assertFalse(opened.dragArmed)
+        // Any strip change closes and resets scroll/pressed/drag state.
+        val pressed = opened.copy(
+            scrollOffset = 50f,
+            pressedRow = 3,
+            dragging = true,
+            dragArmed = true,
+            dragStartY = 10f,
+            dragStartOffset = 50f,
+        )
         assertEquals(WordMenuUiState.CLOSED, WordMenuInteraction.close())
         assertTrue(pressed.open)
         assertFalse(WordMenuInteraction.close().open)
@@ -161,20 +169,18 @@ class WordMenuUiStateTest {
     @Test
     fun labelCacheKeyChangesWhenOnlyHeightMovesTheVisibleRowWindow() {
         val menu = wordMenu(6)
-        val state = WordMenuInteraction.open(menu, true).copy(page = 1)
+        val state = WordMenuInteraction.open(menu, true).copy(scrollOffset = 92f)
         val taller = layoutAtHeight(state, menu, 600f)
         val shorter = layoutAtHeight(state, menu, 550f)
-        // Height-only change keeps page, page count and widths while moving the row window.
-        assertEquals(1, taller.page)
-        assertEquals(1, shorter.page)
-        assertEquals(2, taller.pageCount)
-        assertEquals(2, shorter.pageCount)
+        // Height-only change keeps offset and widths while moving the row window.
+        assertEquals(92f, taller.scrollOffset, 0f)
+        assertEquals(92f, shorter.scrollOffset, 0f)
         assertEquals(taller.title.width, shorter.title.width, 0f)
         assertEquals(taller.rows.first().width, shorter.rows.first().width, 0f)
-        assertEquals(4..5, taller.visibleRange)
-        assertEquals(3..5, shorter.visibleRange)
-        assertEquals(2, taller.rows.size)
-        assertEquals(3, shorter.rows.size)
+        assertEquals(1..5, taller.visibleRange)
+        assertEquals(1..4, shorter.visibleRange)
+        assertEquals(5, taller.rows.size)
+        assertEquals(4, shorter.rows.size)
 
         val tallerKey = wordMenuLabelCacheKey(menu, taller, normalWidth.toInt())
         val shorterKey = wordMenuLabelCacheKey(menu, shorter, normalWidth.toInt())
@@ -235,6 +241,8 @@ class WordMenuUiStateTest {
             row.centerY,
         )
         assertEquals(1, down.state.pressedRow)
+        assertTrue(down.state.dragArmed)
+        assertFalse(down.state.dragging)
         assertTrue(down.state.open)
         assertTrue(down.consumed)
         val up = WordMenuInteraction.dispatch(
@@ -283,7 +291,7 @@ class WordMenuUiStateTest {
     }
 
     @Test
-    fun draggingOffThePressedRowCancelsSelectionAndKeepsMenuOpen() {
+    fun movingWithinTouchSlopOffThePressedRowCancelsSelectionAndKeepsMenuOpen() {
         val menu = wordMenu(6)
         val opened = WordMenuInteraction.open(menu, true)
         val layout = layoutFor(opened, menu)
@@ -297,15 +305,21 @@ class WordMenuUiStateTest {
             row.centerY,
         )
         assertEquals(0, down.state.pressedRow)
+        assertTrue(down.state.dragArmed)
+        // Within the slop (dy = 0) the gesture never becomes a drag; leaving the row
+        // only cancels the pending selection.
         val moved = WordMenuInteraction.dispatch(
             down.state,
             WordMenuTouchPhase.MOVE,
             layout,
             menu.menu,
             -50f,
-            -50f,
+            row.centerY,
+            touchSlop = 20f,
         )
         assertNull(moved.state.pressedRow)
+        assertFalse(moved.state.dragging)
+        assertEquals(0f, moved.state.scrollOffset, 0f)
         assertTrue(moved.state.open)
         assertEquals(WordMenuTouchAction.None, moved.action)
         val up = WordMenuInteraction.dispatch(
@@ -315,10 +329,166 @@ class WordMenuUiStateTest {
             menu.menu,
             row.centerX,
             row.centerY,
+            touchSlop = 20f,
         )
         assertEquals(WordMenuTouchAction.None, up.action)
         assertTrue(up.state.open)
+        assertNull(up.state.pressedRow)
+        assertFalse(up.state.dragArmed)
         assertEquals(WordMenuUiState.CLOSED, WordMenuInteraction.close())
+    }
+
+    @Test
+    fun dragOfNpxSetsClampedOffsetWithoutApplyingItemOrClosing() {
+        val menu = wordMenu(40)
+        val opened = WordMenuInteraction.open(menu, true)
+        val layout = layoutFor(opened, menu)
+        assertTrue(layout.maxScroll > 0f)
+        val row = layout.rows.first()
+        val down = WordMenuInteraction.dispatch(
+            opened,
+            WordMenuTouchPhase.DOWN,
+            layout,
+            menu.menu,
+            row.centerX,
+            row.centerY,
+        )
+        // Moving up by 150 px scrolls down 150 px; the tap is cancelled by the drag.
+        val moved = WordMenuInteraction.dispatch(
+            down.state,
+            WordMenuTouchPhase.MOVE,
+            layout,
+            menu.menu,
+            row.centerX,
+            row.centerY - 150f,
+            20f,
+        )
+        assertTrue(moved.state.dragging)
+        assertNull(moved.state.pressedRow)
+        assertTrue(moved.state.open)
+        assertEquals(150f, moved.state.scrollOffset, 1e-3f)
+        assertEquals(WordMenuTouchAction.None, moved.action)
+        val up = WordMenuInteraction.dispatch(
+            moved.state,
+            WordMenuTouchPhase.UP,
+            layout,
+            menu.menu,
+            row.centerX,
+            row.centerY - 150f,
+            20f,
+        )
+        assertEquals(WordMenuTouchAction.None, up.action)
+        assertTrue(up.state.open)
+        assertFalse(up.state.dragging)
+        assertFalse(up.state.dragArmed)
+        assertEquals(150f, up.state.scrollOffset, 1e-3f)
+
+        // Past the slop the gesture is a drag even with an explicit slop; the offset
+        // clamps at maxScroll and never goes negative.
+        val small = WordMenuInteraction.dispatch(
+            opened,
+            WordMenuTouchPhase.DOWN,
+            layout,
+            menu.menu,
+            row.centerX,
+            row.centerY,
+        )
+        val underSlop = WordMenuInteraction.dispatch(
+            small.state,
+            WordMenuTouchPhase.MOVE,
+            layout,
+            menu.menu,
+            row.centerX,
+            row.centerY - 10f,
+            20f,
+        )
+        assertFalse(underSlop.state.dragging)
+        assertEquals(0, underSlop.state.pressedRow)
+        assertEquals(0f, underSlop.state.scrollOffset, 0f)
+        val pastSlop = WordMenuInteraction.dispatch(
+            underSlop.state,
+            WordMenuTouchPhase.MOVE,
+            layout,
+            menu.menu,
+            row.centerX,
+            row.centerY - 21f,
+            20f,
+        )
+        assertTrue(pastSlop.state.dragging)
+        assertNull(pastSlop.state.pressedRow)
+        assertEquals(21f, pastSlop.state.scrollOffset, 1e-3f)
+
+        val toEndLayout = layoutFor(pastSlop.state, menu)
+        val endRow = toEndLayout.rows.first()
+        val endDown = WordMenuInteraction.dispatch(
+            pastSlop.state,
+            WordMenuTouchPhase.DOWN,
+            toEndLayout,
+            menu.menu,
+            endRow.centerX,
+            endRow.centerY,
+        )
+        val pulledUp = WordMenuInteraction.dispatch(
+            endDown.state,
+            WordMenuTouchPhase.MOVE,
+            toEndLayout,
+            menu.menu,
+            endRow.centerX,
+            endRow.centerY - 1_000_000f,
+            20f,
+        )
+        assertEquals(toEndLayout.maxScroll, pulledUp.state.scrollOffset, 1e-3f)
+        val pastEndLayout = layoutFor(pulledUp.state, menu)
+        assertEquals(toEndLayout.maxScroll, pastEndLayout.scrollOffset, 1e-3f)
+        val endUp = WordMenuInteraction.dispatch(
+            pulledUp.state,
+            WordMenuTouchPhase.UP,
+            pastEndLayout,
+            menu.menu,
+            endRow.centerX,
+            pastEndLayout.rows.first().centerY - 1_000_000f,
+            20f,
+        )
+        assertEquals(WordMenuTouchAction.None, endUp.action)
+        assertTrue(endUp.state.open)
+        assertEquals(toEndLayout.maxScroll, endUp.state.scrollOffset, 1e-3f)
+
+        val backLayout = layoutFor(endUp.state, menu)
+        val backRow = backLayout.rows.first()
+        val backDown = WordMenuInteraction.dispatch(
+            endUp.state,
+            WordMenuTouchPhase.DOWN,
+            backLayout,
+            menu.menu,
+            backRow.centerX,
+            backRow.centerY,
+        )
+        val pulledDown = WordMenuInteraction.dispatch(
+            backDown.state,
+            WordMenuTouchPhase.MOVE,
+            backLayout,
+            menu.menu,
+            backRow.centerX,
+            backRow.centerY + 1_000_000f,
+            20f,
+        )
+        assertEquals(0f, pulledDown.state.scrollOffset, 1e-3f)
+    }
+
+    @Test
+    fun tapAfterScrollSelectsTheAbsoluteRowUnderTheFinger() {
+        val menu = wordMenu(40)
+        val scrolled = WordMenuInteraction.open(menu, true).copy(scrollOffset = 700f)
+        val layout = layoutFor(scrolled, menu)
+        assertEquals(700f, layout.scrollOffset, 1e-3f)
+        assertTrue(layout.visibleRange.first > 0)
+        val pickedRow = layout.rows[2]
+        val expected = layout.visibleRange.first + 2
+        assertTrue(expected in layout.visibleRange)
+        val outcome = click(scrolled, layout, menu, pickedRow.centerX, pickedRow.centerY)
+        assertEquals(WordMenuTouchAction.SelectItem(expected), outcome.action)
+        assertEquals(WordMenuUiState.CLOSED, outcome.state)
+        assertTrue(outcome.consumed)
     }
 
     @Test
@@ -384,64 +554,121 @@ class WordMenuUiStateTest {
     }
 
     @Test
-    fun paginationReachesAllFortyItemsWithClampedPrevAndNext() {
+    fun draggingReachesAllFortyItemsWithClampedOffsets() {
         val menu = wordMenu(40)
         assertEquals(40, menu.menu.size)
         var state = WordMenuInteraction.open(menu, true)
-        val expectedPages = layoutFor(state, menu).pageCount
+        val firstLayout = layoutFor(state, menu)
+        assertTrue(firstLayout.maxScroll > 0f)
         val visited = BooleanArray(menu.menu.size)
-        val seenPages = ArrayList<Int>()
         var guard = 0
-        while (guard < 20) {
+        while (guard < 60) {
             val layout = layoutFor(state, menu)
-            assertTrue(layout.pageCount > 1)
-            assertTrue(layout.prevPage != null && layout.nextPage != null)
+            assertEquals(
+                WordMenuGeometry.clampScroll(state.scrollOffset, layout.maxScroll),
+                layout.scrollOffset,
+                1e-3f,
+            )
             for (index in layout.visibleRange) visited[index] = true
-            if (seenPages.isEmpty() || seenPages.last() != layout.page) seenPages.add(layout.page)
-            val next = layout.nextPage!!
-            val outcome = click(state, layout, menu, next.centerX, next.centerY)
-            assertEquals(WordMenuTouchAction.None, outcome.action)
-            assertTrue(outcome.state.open)
-            val before = layout.page
-            state = outcome.state
-            val after = layoutFor(state, menu).page
-            if (before == after) break
+            if (layout.scrollOffset >= layout.maxScroll) break
+            val row = layout.rows.first()
+            val tapY = (maxOf(row.top, layout.viewport.top) +
+                minOf(row.bottom, layout.viewport.bottom)) / 2f
+            val down = WordMenuInteraction.dispatch(
+                state,
+                WordMenuTouchPhase.DOWN,
+                layout,
+                menu.menu,
+                row.centerX,
+                tapY,
+                20f,
+            )
+            val before = down.state.scrollOffset
+            val moved = WordMenuInteraction.dispatch(
+                down.state,
+                WordMenuTouchPhase.MOVE,
+                layout,
+                menu.menu,
+                row.centerX,
+                tapY - 300f,
+                20f,
+            )
+            assertTrue(moved.state.dragging)
+            assertEquals((before + 300f).coerceAtMost(layout.maxScroll), moved.state.scrollOffset, 1e-3f)
+            val up = WordMenuInteraction.dispatch(
+                moved.state,
+                WordMenuTouchPhase.UP,
+                layout,
+                menu.menu,
+                row.centerX,
+                tapY - 300f,
+                20f,
+            )
+            assertEquals(WordMenuTouchAction.None, up.action)
+            assertTrue(up.state.open)
+            assertTrue(up.state.scrollOffset > before)
+            state = up.state
             guard++
         }
-        assertEquals((0 until expectedPages).toList(), seenPages)
-        assertTrue(visited.all { it })
         val lastLayout = layoutFor(state, menu)
-        assertEquals(lastLayout.pageCount - 1, lastLayout.page)
+        assertEquals(lastLayout.maxScroll, lastLayout.scrollOffset, 1e-3f)
+        assertEquals(39, lastLayout.visibleRange.last)
+        assertTrue(visited.all { it })
 
-        // Next on the last page stays clamped; open stays true.
-        val lastNext = lastLayout.nextPage!!
-        val nextOnLast = click(state, lastLayout, menu, lastNext.centerX, lastNext.centerY)
-        assertTrue(nextOnLast.state.open)
-        assertEquals(lastLayout.page, nextOnLast.state.page)
-        assertEquals(lastLayout.page, layoutFor(nextOnLast.state, menu).page)
+        // Further drags past the end keep the offset clamped at maxScroll, menu open.
+        val lastRow = lastLayout.rows.first()
+        val lastY = (maxOf(lastRow.top, lastLayout.viewport.top) +
+            minOf(lastRow.bottom, lastLayout.viewport.bottom)) / 2f
+        val endDown = WordMenuInteraction.dispatch(
+            state,
+            WordMenuTouchPhase.DOWN,
+            lastLayout,
+            menu.menu,
+            lastRow.centerX,
+            lastY,
+        )
+        assertEquals(lastLayout.maxScroll, endDown.state.scrollOffset, 1e-3f)
+        assertTrue(endDown.state.dragArmed)
+        val pastEnd = WordMenuInteraction.dispatch(
+            endDown.state,
+            WordMenuTouchPhase.MOVE,
+            lastLayout,
+            menu.menu,
+            lastRow.centerX,
+            lastY - 100_000f,
+        )
+        assertEquals(lastLayout.maxScroll, pastEnd.state.scrollOffset, 1e-3f)
+        assertEquals(WordMenuTouchAction.None, pastEnd.action)
+        assertTrue(pastEnd.state.open)
 
-        // Prev walks back one page per tap and clamps at page 0.
-        var back = nextOnLast.state
-        var pagesBack = 0
-        while (pagesBack < 20) {
-            val layout = layoutFor(back, menu)
-            val before = layout.page
-            val prev = layout.prevPage!!
-            val outcome = click(back, layout, menu, prev.centerX, prev.centerY)
-            assertEquals(WordMenuTouchAction.None, outcome.action)
-            assertTrue(outcome.state.open)
-            back = outcome.state
-            val after = layoutFor(back, menu).page
-            assertEquals((before - 1).coerceAtLeast(0), after)
-            if (after == before) break
-            pagesBack++
-        }
-        assertEquals(0, layoutFor(back, menu).page)
-        assertEquals(0, back.page)
+        // Dragging back down clamps at offset 0, again without closing or acting.
+        val backLayout = layoutFor(pastEnd.state, menu)
+        val backRow = backLayout.rows.first()
+        val backY = (maxOf(backRow.top, backLayout.viewport.top) +
+            minOf(backRow.bottom, backLayout.viewport.bottom)) / 2f
+        val backDown = WordMenuInteraction.dispatch(
+            pastEnd.state,
+            WordMenuTouchPhase.DOWN,
+            backLayout,
+            menu.menu,
+            backRow.centerX,
+            backY,
+        )
+        val toStart = WordMenuInteraction.dispatch(
+            backDown.state,
+            WordMenuTouchPhase.MOVE,
+            backLayout,
+            menu.menu,
+            backRow.centerX,
+            backY + 100_000f,
+        )
+        assertEquals(0f, toStart.state.scrollOffset, 1e-3f)
+        assertEquals(WordMenuTouchAction.None, toStart.action)
+        assertTrue(toStart.state.open)
     }
 
     @Test
-    fun narrowViewWithPageCountOverOneAndNullButtonsDoesNotBreak() {
+    fun narrowViewWithSingleRowStillScrollsAndTaps() {
         val menu = wordMenu(40)
         val opened = WordMenuInteraction.open(menu, true)
         val tinyWidth = 400f
@@ -454,18 +681,17 @@ class WordMenuUiStateTest {
             viewWidth = tinyWidth,
             viewHeight = tinyHeight,
             density = tinyDensity,
-            page = 0,
+            scrollOffset = 0f,
         )
-        assertTrue(layout.pageCount > 1)
-        assertNull(layout.prevPage)
-        assertNull(layout.nextPage)
-        assertTrue(layout.rows.isNotEmpty())
+        assertEquals(1, layout.maxVisibleRows)
+        assertEquals(1, layout.rows.size)
+        assertTrue(layout.maxScroll > 0f)
         val row = layout.rows.first()
         val selected = click(opened, layout, menu, row.centerX, row.centerY)
         assertEquals(WordMenuTouchAction.SelectItem(layout.visibleRange.first), selected.action)
         assertEquals(WordMenuUiState.CLOSED, selected.state)
 
-        // No footer paging: a tap below the last row closes and consumes, never crashes.
+        // Tapping below the viewport inside the panel padding closes and consumes.
         val below = WordMenuInteraction.dispatch(
             opened,
             WordMenuTouchPhase.DOWN,
@@ -477,18 +703,104 @@ class WordMenuUiStateTest {
         assertEquals(WordMenuUiState.CLOSED, below.state)
         assertTrue(below.consumed)
         assertEquals(WordMenuTouchAction.None, below.action)
+
+        // Dragging by a full pitch lands item 1 in the single-row viewport.
+        val down = WordMenuInteraction.dispatch(
+            opened,
+            WordMenuTouchPhase.DOWN,
+            layout,
+            menu.menu,
+            row.centerX,
+            row.centerY,
+        )
+        val moved = WordMenuInteraction.dispatch(
+            down.state,
+            WordMenuTouchPhase.MOVE,
+            layout,
+            menu.menu,
+            row.centerX,
+            row.centerY - layout.rowPitch,
+            1f,
+        )
+        val scrolledLayout = WordMenuGeometry.layout(
+            anchor = anchor,
+            itemCount = menu.menu.size,
+            viewWidth = tinyWidth,
+            viewHeight = tinyHeight,
+            density = tinyDensity,
+            scrollOffset = moved.state.scrollOffset,
+        )
+        assertEquals(1, scrolledLayout.visibleRange.first)
+        assertEquals(1, scrolledLayout.visibleRange.last)
+        val afterScroll = click(
+            moved.state,
+            scrolledLayout,
+            menu,
+            scrolledLayout.rows.first().centerX,
+            scrolledLayout.rows.first().centerY,
+        )
+        assertEquals(WordMenuTouchAction.SelectItem(1), afterScroll.action)
     }
 
     @Test
-    fun pageStateOutOfRangeStillNavigatesFromTheClampedLayoutPage() {
+    fun staleScrollOffsetIsClampedByTheLayoutAndTapsTheLastVisibleRows() {
         val menu = wordMenu(40)
-        val stale = WordMenuInteraction.open(menu, true).copy(page = 99)
+        val stale = WordMenuInteraction.open(menu, true).copy(scrollOffset = 999_999f)
         val layout = layoutFor(stale, menu)
-        assertEquals(layout.pageCount - 1, layout.page)
-        val prev = layout.prevPage!!
-        val outcome = click(stale, layout, menu, prev.centerX, prev.centerY)
-        assertTrue(outcome.state.open)
-        assertEquals(layout.page - 1, outcome.state.page)
+        assertTrue(layout.maxScroll > 0f)
+        assertEquals(layout.maxScroll, layout.scrollOffset, 1e-3f)
+        assertEquals(39, layout.visibleRange.last)
+        assertEquals(33..39, layout.visibleRange)
+        val row = layout.rows.first()
+        val down = WordMenuInteraction.dispatch(
+            stale,
+            WordMenuTouchPhase.DOWN,
+            layout,
+            menu.menu,
+            row.centerX,
+            row.centerY,
+        )
+        assertEquals(layout.maxScroll, down.state.scrollOffset, 1e-3f)
+        assertEquals(33, down.state.pressedRow)
+        val up = WordMenuInteraction.dispatch(
+            down.state,
+            WordMenuTouchPhase.UP,
+            layout,
+            menu.menu,
+            row.centerX,
+            row.centerY,
+        )
+        assertEquals(WordMenuTouchAction.SelectItem(33), up.action)
+        assertEquals(WordMenuUiState.CLOSED, up.state)
+    }
+
+    @Test
+    fun openMenuWithNoUsableRowsClosesOnEveryTouchPhase() {
+        val menu = wordMenu(5)
+        val opened = WordMenuInteraction.open(menu, true)
+        val anchor = KeyRect(0f, 0f, normalWidth / SuggestionStrip.SLOT_COUNT, 48f * density)
+        val tiny = WordMenuGeometry.layout(
+            anchor = anchor,
+            itemCount = menu.menu.size,
+            viewWidth = normalWidth,
+            viewHeight = 10f,
+            density = density,
+        )
+        assertFalse(WordMenuGeometry.isUsable(tiny))
+        assertTrue(tiny.rows.isEmpty())
+        for (phase in WordMenuTouchPhase.values()) {
+            val outcome = WordMenuInteraction.dispatch(
+                opened,
+                phase,
+                tiny,
+                menu.menu,
+                tiny.panel.centerX,
+                tiny.panel.centerY,
+            )
+            assertEquals(WordMenuUiState.CLOSED, outcome.state)
+            assertEquals(WordMenuTouchAction.None, outcome.action)
+            assertTrue(outcome.consumed)
+        }
     }
 
     @Test
@@ -553,10 +865,8 @@ class WordMenuUiStateTest {
         val opened = WordMenuInteraction.open(menu, true)
         val layout = layoutFor(opened, menu)
         assertEquals(6, layout.rows.size)
-        assertEquals(1, layout.pageCount)
         assertEquals(0..5, layout.visibleRange)
-        assertNull(layout.prevPage)
-        assertNull(layout.nextPage)
+        assertEquals(0f, layout.maxScroll, 0f)
 
         // A layout cached for six rows can outlive a menu that shrank to two items: any
         // touch that resolves to an index outside the live menu must not crash or act.
@@ -574,7 +884,12 @@ class WordMenuUiStateTest {
         assertEquals(WordMenuTouchAction.None, down.action)
         assertTrue(down.consumed)
 
-        val armed = opened.copy(pressedRow = 5)
+        val armed = opened.copy(
+            pressedRow = 5,
+            dragArmed = true,
+            dragStartY = lastRow.centerY,
+            dragStartOffset = 0f,
+        )
         val move = WordMenuInteraction.dispatch(
             armed,
             WordMenuTouchPhase.MOVE,
@@ -582,6 +897,7 @@ class WordMenuUiStateTest {
             reduced.menu,
             lastRow.centerX - 50f,
             lastRow.centerY - 50f,
+            1000f,
         )
         assertEquals(armed.copy(pressedRow = null), move.state)
         assertEquals(WordMenuTouchAction.None, move.action)
@@ -595,7 +911,10 @@ class WordMenuUiStateTest {
             lastRow.centerX,
             lastRow.centerY,
         )
-        assertEquals(armed.copy(pressedRow = null), up.state)
+        assertNull(up.state.pressedRow)
+        assertFalse(up.state.dragArmed)
+        assertFalse(up.state.dragging)
+        assertTrue(up.state.open)
         assertEquals(WordMenuTouchAction.None, up.action)
         assertTrue(up.consumed)
 

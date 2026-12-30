@@ -1,14 +1,12 @@
 package primigenum.blood.keyboard
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.sin
 
 // Pure state, touch routing and text helpers for the unknown-word indicator and its
 // menu overlay. No Android imports so every transition stays unit-testable on the JVM.
-
-/** Pagination button currently pressed in the unknown-word menu. */
-enum class WordMenuNav { PREV, NEXT }
 
 /** Pointer phases routed into [WordMenuInteraction.dispatch], mirroring MotionEvent. */
 enum class WordMenuTouchPhase { DOWN, MOVE, UP, CANCEL }
@@ -16,19 +14,25 @@ enum class WordMenuTouchPhase { DOWN, MOVE, UP, CANCEL }
 /** Immutable overlay state of the unknown-word menu. */
 data class WordMenuUiState(
     val open: Boolean = false,
-    val page: Int = 0,
+    /** Clamped vertical scroll offset of the row viewport. */
+    val scrollOffset: Float = 0f,
     val pressedRow: Int? = null,
-    val pressedNav: WordMenuNav? = null,
+    /** True once the pointer moved past the touch slop; the gesture scrolls instead of tapping. */
+    val dragging: Boolean = false,
+    /** A pointer went down on a row; waits for drag or tap resolution. */
+    val dragArmed: Boolean = false,
+    val dragStartY: Float = 0f,
+    val dragStartOffset: Float = 0f,
 ) {
     companion object {
-        /** Closed, page-zero state; strip/settings changes and closes reset to this value. */
+        /** Closed, unscrolled state; strip/settings changes and closes reset to this value. */
         val CLOSED = WordMenuUiState()
     }
 }
 
 /** Side effect the view must apply after routing one menu touch. */
 sealed class WordMenuTouchAction {
-    /** Only the overlay state changed (highlight, page or close). */
+    /** Only the overlay state changed (highlight, scroll or close). */
     object None : WordMenuTouchAction()
 
     /** A candidate or ADD_WORD row resolved on release; [index] is absolute in the menu. */
@@ -52,16 +56,14 @@ data class SuggestionStripUi(
 )
 
 /**
- * Validity key for cached menu labels. Two layouts sharing word, items, page, widths and
- * visible row window draw identical labels; any change invalidates the cache, including
+ * Validity key for cached menu labels. Two layouts sharing word, items, widths and visible
+ * row window draw identical labels; any change invalidates the cache, including
  * height-only changes that move the visible window (start or row count).
  */
 data class WordMenuLabelCacheKey(
     val word: String,
     val itemCount: Int,
     val itemLabelsHash: Int,
-    val page: Int,
-    val pageCount: Int,
     val titleWidth: Float,
     val rowWidth: Float,
     val viewWidth: Int,
@@ -92,8 +94,6 @@ fun wordMenuLabelCacheKey(
         word = menu.word,
         itemCount = menu.menu.size,
         itemLabelsHash = labelsHash,
-        page = layout.page,
-        pageCount = layout.pageCount,
         titleWidth = layout.title.width,
         rowWidth = firstRowWidth,
         viewWidth = viewWidth,
@@ -112,7 +112,7 @@ object WordMenuInteraction {
         return if (actionable) WordMenuUiState(open = true) else WordMenuUiState.CLOSED
     }
 
-    /** Drops open, page and pressed state; every strip/settings change and close uses this. */
+    /** Drops open, scroll and pressed state; every strip/settings change and close uses this. */
     fun close(): WordMenuUiState = WordMenuUiState.CLOSED
 
     /**
@@ -140,19 +140,19 @@ object WordMenuInteraction {
     /**
      * Routes one touch phase over an open menu; with the menu open every touch is modal.
      *
-     * DOWN: on a visible row arms that absolute index; on a non-null navigation button
-     * arms the button; anywhere else (title, gaps, footer without a button, outside the
-     * panel) closes and consumes with no action.
-     * MOVE: keeps the press only while the finger stays on the armed row/button; leaving
-     * it cancels the pending action without closing the menu.
-     * UP: resolves only when released on the armed row (candidate/ADD_WORD -> SelectItem,
-     * DISMISS -> Dismiss) or armed navigation button (page +/- 1 clamped, menu stays open);
-     * otherwise the pending action is cancelled. A closed state returns consumed=false so
-     * the view falls back to its normal routing.
-     * CANCEL: closes and consumes.
+     * An open menu whose layout has no rows (view shrunk or head-room reduced) closes on
+     * any phase so an empty modal never keeps capturing touches.
      *
-     * Page changes are clamped through [layout] (already page-normalized). On views too
-     * small for the footer (pageCount > 1 with null button rects) there is no touch paging.
+     * DOWN: on a visible row arms that absolute index and records the drag start; anywhere
+     * else (title, gaps, outside the panel) closes and consumes with no action.
+     * MOVE: while the pointer travels within [touchSlop] the pressed row only stays armed
+     * while the finger remains on it; past the slop the gesture turns into a vertical drag
+     * that updates the clamped scroll offset and cancels the pending row selection.
+     * UP: a drag ends keeping the menu open; a tap resolves only when released on the
+     * armed row (candidate/ADD_WORD -> SelectItem, DISMISS -> Dismiss), otherwise the
+     * pending action is cancelled and the menu stays open. A closed state returns
+     * consumed=false so the view falls back to its normal routing.
+     * CANCEL: closes and consumes.
      */
     fun dispatch(
         state: WordMenuUiState,
@@ -161,9 +161,13 @@ object WordMenuInteraction {
         menu: List<WordMenuItem>,
         x: Float,
         y: Float,
+        touchSlop: Float = 0f,
     ): WordMenuTouchOutcome {
         if (!state.open) {
             return WordMenuTouchOutcome(state, WordMenuTouchAction.None, consumed = false)
+        }
+        if (!WordMenuGeometry.isUsable(layout)) {
+            return WordMenuTouchOutcome(WordMenuUiState.CLOSED, WordMenuTouchAction.None, true)
         }
         when (phase) {
             WordMenuTouchPhase.CANCEL ->
@@ -172,76 +176,94 @@ object WordMenuInteraction {
                 val row = rowAt(layout, menu, x, y)
                 if (row != null) {
                     return WordMenuTouchOutcome(
-                        state.copy(pressedRow = row, pressedNav = null),
+                        state.copy(
+                            scrollOffset = layout.scrollOffset,
+                            pressedRow = row,
+                            dragging = false,
+                            dragArmed = true,
+                            dragStartY = y,
+                            dragStartOffset = layout.scrollOffset,
+                        ),
                         WordMenuTouchAction.None,
                         true,
                     )
                 }
-                val nav = navAt(layout, x, y)
-                if (nav != null) {
-                    return WordMenuTouchOutcome(
-                        state.copy(pressedRow = null, pressedNav = nav),
-                        WordMenuTouchAction.None,
-                        true,
-                    )
-                }
-                // Title, gaps, footer without buttons or outside the panel: close, no action.
+                // Title, gaps or outside the panel: close, no action.
                 return WordMenuTouchOutcome(WordMenuUiState.CLOSED, WordMenuTouchAction.None, true)
             }
             WordMenuTouchPhase.MOVE -> {
-                val pressedRow = state.pressedRow
-                if (pressedRow != null) {
-                    val row = rowAt(layout, menu, x, y)
-                    val next = if (row == pressedRow) state else state.copy(pressedRow = null)
-                    return WordMenuTouchOutcome(next, WordMenuTouchAction.None, true)
-                }
-                val pressedNav = state.pressedNav
-                if (pressedNav != null) {
-                    val nav = navAt(layout, x, y)
-                    val next = if (nav == pressedNav) state else state.copy(pressedNav = null)
-                    return WordMenuTouchOutcome(next, WordMenuTouchAction.None, true)
-                }
-                return WordMenuTouchOutcome(state, WordMenuTouchAction.None, true)
-            }
-            WordMenuTouchPhase.UP -> {
-                val pressedRow = state.pressedRow
-                if (pressedRow != null) {
-                    val row = rowAt(layout, menu, x, y)
-                    if (row == pressedRow) {
-                        val item = menu.getOrNull(pressedRow)
-                        if (item != null) {
-                            val action = if (item.kind == WordMenuItemKind.DISMISS) {
-                                WordMenuTouchAction.Dismiss
-                            } else {
-                                WordMenuTouchAction.SelectItem(pressedRow)
-                            }
-                            return WordMenuTouchOutcome(WordMenuUiState.CLOSED, action, true)
-                        }
-                    }
-                    return WordMenuTouchOutcome(
-                        state.copy(pressedRow = null),
-                        WordMenuTouchAction.None,
-                        true,
-                    )
-                }
-                val pressedNav = state.pressedNav
-                if (pressedNav != null) {
-                    val nav = navAt(layout, x, y)
-                    if (nav == pressedNav) {
-                        val delta = if (pressedNav == WordMenuNav.PREV) -1 else 1
-                        val page = WordMenuGeometry.normalizePage(
-                            layout.page + delta,
-                            layout.itemCount,
-                            layout.maxVisibleRows,
+                if (state.dragArmed) {
+                    val dy = y - state.dragStartY
+                    val slop = if (touchSlop > 0f) touchSlop else 0f
+                    if (state.dragging || abs(dy) > slop) {
+                        val offset = WordMenuGeometry.dragScroll(
+                            state.dragStartOffset,
+                            dy,
+                            layout.maxScroll,
                         )
                         return WordMenuTouchOutcome(
-                            state.copy(page = page, pressedNav = null, pressedRow = null),
+                            state.copy(
+                                scrollOffset = offset,
+                                pressedRow = null,
+                                dragging = true,
+                            ),
                             WordMenuTouchAction.None,
                             true,
                         )
                     }
+                    val pressedRow = state.pressedRow
+                    if (pressedRow != null) {
+                        val row = rowAt(layout, menu, x, y)
+                        val next = if (row == pressedRow) state else state.copy(pressedRow = null)
+                        return WordMenuTouchOutcome(next, WordMenuTouchAction.None, true)
+                    }
+                }
+                return WordMenuTouchOutcome(state, WordMenuTouchAction.None, true)
+            }
+            WordMenuTouchPhase.UP -> {
+                if (state.dragging) {
+                    val offset = WordMenuGeometry.dragScroll(
+                        state.dragStartOffset,
+                        y - state.dragStartY,
+                        layout.maxScroll,
+                    )
                     return WordMenuTouchOutcome(
-                        state.copy(pressedNav = null),
+                        state.copy(
+                            scrollOffset = offset,
+                            pressedRow = null,
+                            dragging = false,
+                            dragArmed = false,
+                            dragStartY = 0f,
+                            dragStartOffset = 0f,
+                        ),
+                        WordMenuTouchAction.None,
+                        true,
+                    )
+                }
+                if (state.dragArmed) {
+                    val pressedRow = state.pressedRow
+                    if (pressedRow != null) {
+                        val row = rowAt(layout, menu, x, y)
+                        if (row == pressedRow) {
+                            val item = menu.getOrNull(pressedRow)
+                            if (item != null) {
+                                val action = if (item.kind == WordMenuItemKind.DISMISS) {
+                                    WordMenuTouchAction.Dismiss
+                                } else {
+                                    WordMenuTouchAction.SelectItem(pressedRow)
+                                }
+                                return WordMenuTouchOutcome(WordMenuUiState.CLOSED, action, true)
+                            }
+                        }
+                    }
+                    return WordMenuTouchOutcome(
+                        state.copy(
+                            pressedRow = null,
+                            dragging = false,
+                            dragArmed = false,
+                            dragStartY = 0f,
+                            dragStartOffset = 0f,
+                        ),
                         WordMenuTouchAction.None,
                         true,
                     )
@@ -254,12 +276,6 @@ object WordMenuInteraction {
     private fun rowAt(layout: WordMenuLayout, menu: List<WordMenuItem>, x: Float, y: Float): Int? {
         val index = WordMenuGeometry.itemIndexAt(layout, x, y) ?: return null
         return index.takeIf { it in menu.indices }
-    }
-
-    private fun navAt(layout: WordMenuLayout, x: Float, y: Float): WordMenuNav? = when {
-        layout.prevPage?.contains(x, y) == true -> WordMenuNav.PREV
-        layout.nextPage?.contains(x, y) == true -> WordMenuNav.NEXT
-        else -> null
     }
 }
 

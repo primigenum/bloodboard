@@ -78,7 +78,11 @@ object UserDataTransfer {
     // counted in `invalid` and dropped, and duplicate folded keys count as `existing`
     // (first surface wins, with current words taking precedence). Exceeding
     // UserLexiconStore.MAX_WORDS returns an error without partial words.
-    fun importLexicon(current: List<String>, text: String): LexiconImportResult {
+    fun importLexicon(
+        current: List<String>,
+        text: String,
+        rules: PackRules? = null,
+    ): LexiconImportResult {
         val lines = text.split('\n')
         val header = lines.firstOrNull()?.removeSuffix("\r") ?: ""
         if (header != UserLexiconStore.HEADER) {
@@ -94,7 +98,7 @@ object UserDataTransfer {
         for (rawLine in lines.drop(1)) {
             val line = rawLine.removeSuffix("\r")
             if (line.isEmpty()) continue
-            if (!UserLexiconStore.isValidWord(line)) {
+            if (!UserLexiconStore.isValidWord(line, rules)) {
                 invalid++
                 continue
             }
@@ -138,13 +142,14 @@ object UserDataTransfer {
         text: String,
         nowEpochDay: Long,
         blockedWords: Set<String> = emptySet(),
+        rules: PackRules? = null,
     ): LearningImportResult {
         val normalizedText = text.replace("\r\n", "\n")
         val firstLine = normalizedText.substringBefore('\n')
         if (firstLine != LearningStore.HEADER && firstLine != LearningStore.LEGACY_HEADER_V1) {
             return LearningImportResult(emptyList(), 0, 0, 0, HEADER_ERROR_LEARNING)
         }
-        val imported = LearningStore.parse(normalizedText, nowEpochDay, blockedWords)
+        val imported = LearningStore.parse(normalizedText, nowEpochDay, blockedWords, rules)
         val currentRows = LearningStore.normalize(current, nowEpochDay, blockedWords)
         val currentKeys = currentRows.mapTo(HashSet()) { keyOf(it) }
         var added = 0

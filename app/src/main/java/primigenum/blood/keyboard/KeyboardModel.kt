@@ -164,9 +164,11 @@ sealed class SuggestionTouchTarget {
 /**
  * Builds the three strip slots. Without an active unknown-word state it mirrors
  * [SuggestionPolicy.placeInSlots] exactly. With one, the left slot holds the unknown
- * word and the remaining two hold quick chips excluding ADD_WORD (the add action lives
- * in the menu): the first quick chip goes centre and the second fills its preferred
- * side, skipping the occupied left slot. Duplicate chip texts are shown once.
+ * word and the remaining two hold quick chips: engine chips (C/S/P) come first and a
+ * free slot then takes the existing ADD_WORD chip, so the visible `+ Añadir` never
+ * displaces an engine candidate (two engine chips leave no room). The first quick chip
+ * goes centre and the second fills its preferred side, skipping the occupied left
+ * slot. Duplicate chip texts are shown once.
  */
 fun stripSlots(
     chips: List<SuggestionChip>,
@@ -180,8 +182,9 @@ fun stripSlots(
     }
     val slots = arrayOfNulls<SuggestionSlot>(SuggestionStrip.SLOT_COUNT)
     slots[0] = SuggestionSlot.UnknownWord(active.word)
-    val quick = chips.asSequence()
-        .filter { it.kind != SuggestionKind.ADD_WORD }
+    val engine = chips.filter { it.kind != SuggestionKind.ADD_WORD }
+    val add = chips.filter { it.kind == SuggestionKind.ADD_WORD }
+    val quick = (engine + add).asSequence()
         .distinctBy { it.text }
         .take(SuggestionStrip.SLOT_COUNT - 1)
         .toList()
@@ -198,6 +201,21 @@ fun stripSlots(
         }
     }
     return slots.map { it ?: SuggestionSlot.Empty }
+}
+
+/**
+ * Single predicate for the chips actually shown: the rendered strip and the trace
+ * state both derive from this function so they can never diverge. With suggestions
+ * disabled the strip is three empty slots; otherwise it is [stripSlots] (unknown-word
+ * gap, `+ Añadir` gating, dedupe and >3 overflow all live there).
+ */
+fun visibleStripSlots(
+    chips: List<SuggestionChip>,
+    unknownWord: UnknownWordState? = null,
+    suggestionsEnabled: Boolean = true,
+): List<SuggestionSlot> {
+    if (!suggestionsEnabled) return List(SuggestionStrip.SLOT_COUNT) { SuggestionSlot.Empty }
+    return stripSlots(chips, unknownWord)
 }
 
 /**
@@ -1045,22 +1063,32 @@ object PopupGeometry {
     }
 }
 
-/** Resolved geometry of the unknown-word panel: panel, title row, visible item rows and pagination buttons. */
+/**
+ * Resolved geometry of the unknown-word panel: the panel, its fixed title, the clipped
+ * row viewport and the visible rows translated by the clamped scroll offset.
+ */
 data class WordMenuLayout(
     val panel: KeyRect,
     val title: KeyRect,
+    /** Clipped area under the title where the rows scroll; empty when no row fits. */
+    val viewport: KeyRect,
+    /**
+     * Visible item rows in content order. Rectangles keep their full height so labels
+     * painted while dragging stay put; drawing clips them to [viewport].
+     */
     val rows: List<KeyRect>,
     /** Absolute item indices represented by [rows]; [IntRange.EMPTY] when no row is visible. */
     val visibleRange: IntRange,
     val totalItems: Int,
     val itemCount: Int,
+    /** Maximum fully visible rows in the viewport when there are enough items. */
     val maxVisibleRows: Int,
-    /** Requested page clamped to 0 until [pageCount] - 1. */
-    val page: Int,
-    val pageCount: Int,
-    /** Navigation button rects, null when there is a single page or no room for them. */
-    val prevPage: KeyRect?,
-    val nextPage: KeyRect?,
+    /** Requested scroll offset clamped to `0..maxScroll`. */
+    val scrollOffset: Float,
+    /** Largest scroll offset: 0 when every item fits without scrolling. */
+    val maxScroll: Float,
+    /** Distance between consecutive row tops (row height plus gap). */
+    val rowPitch: Float,
 )
 
 /**
@@ -1077,27 +1105,29 @@ object WordMenuGeometry {
     const val TITLE_HEIGHT_DP = 36f
     const val ROW_HEIGHT_DP = 44f
     const val GAP_DP = 2f
-    const val FOOTER_HEIGHT_DP = 36f
+    // Compact fallback minimum so a short head-room still offers a usable menu.
+    const val COMPACT_ROW_MIN_DP = 22f
     // Same distance to the anchor as the alternatives popup for a consistent overlay.
     const val ANCHOR_GAP_DP = PopupGeometry.ANCHOR_GAP_DP
 
-    /** Number of pages needed to reach every item; at least 1 even with no rows. */
-    fun pageCount(itemCount: Int, maxVisibleRows: Int): Int {
-        val items = itemCount.coerceAtLeast(0)
-        if (items <= 0 || maxVisibleRows <= 0) return 1
-        return (items + maxVisibleRows - 1) / maxVisibleRows
+    /** True when a layout selects an item; every item is reachable by scrolling. */
+    fun isUsable(layout: WordMenuLayout): Boolean = layout.rows.isNotEmpty()
+
+    /** Clamps a scroll offset to `0..[maxScroll]`; non-finite input returns 0. */
+    fun clampScroll(offset: Float, maxScroll: Float): Float {
+        if (!offset.isFinite() || !(maxScroll > 0f)) return 0f
+        return offset.coerceIn(0f, maxScroll)
     }
 
-    /** Deterministic page clamp so any page input resolves to a reachable page. */
-    fun normalizePage(page: Int, itemCount: Int, maxVisibleRows: Int): Int =
-        page.coerceIn(0, pageCount(itemCount, maxVisibleRows) - 1)
+    /** Scroll offset after dragging [dy] pixels from [startOffset] (positive dy pulls content down). */
+    fun dragScroll(startOffset: Float, dy: Float, maxScroll: Float): Float =
+        clampScroll(startOffset - dy, maxScroll)
 
     /**
-     * Lays out the panel for [itemCount] items on [page]. The panel stays fully inside
-     * the view with a margin (collapsed symmetrically on tiny views) and never returns
-     * inverted rects. When the view is too small for one row, [rows] is empty and the
-     * pagination buttons are null; normal views always show at least one row and the
-     * footer when more than one page is needed.
+     * Lays out the panel for [itemCount] items scrolled to [scrollOffset]. The panel
+     * stays fully inside the view with a margin (collapsed symmetrically on tiny views)
+     * and never returns inverted rects. The title stays fixed while rows scroll inside
+     * the viewport below it; when the view is too small for one row, [rows] is empty.
      */
     fun layout(
         anchor: KeyRect,
@@ -1105,32 +1135,17 @@ object WordMenuGeometry {
         viewWidth: Float,
         viewHeight: Float,
         density: Float,
-        page: Int = 0,
+        scrollOffset: Float = 0f,
     ): WordMenuLayout {
         val items = itemCount.coerceAtLeast(0)
         val width = viewWidth.coerceAtLeast(0f)
         val height = viewHeight.coerceAtLeast(0f)
-        if (density <= 0f || width <= 0f || height <= 0f) {
-            return WordMenuLayout(
-                panel = KeyRect(0f, 0f, 0f, 0f),
-                title = KeyRect(0f, 0f, 0f, 0f),
-                rows = emptyList(),
-                visibleRange = IntRange.EMPTY,
-                totalItems = items,
-                itemCount = items,
-                maxVisibleRows = 0,
-                page = 0,
-                pageCount = 1,
-                prevPage = null,
-                nextPage = null,
-            )
-        }
+        if (density <= 0f || width <= 0f || height <= 0f) return emptyLayout(items)
         val margin = MARGIN_DP * density
         val pad = PADDING_DP * density
         val titleHeight = TITLE_HEIGHT_DP * density
         val rowHeight = ROW_HEIGHT_DP * density
         val gap = GAP_DP * density
-        val footerHeight = FOOTER_HEIGHT_DP * density
         val anchorGap = ANCHOR_GAP_DP * density
 
         val marginX = minOf(margin, width / 2f)
@@ -1140,32 +1155,14 @@ object WordMenuGeometry {
 
         // Rows only use the height left after padding and the title row.
         val contentBudget = (maxPanelHeight - 2f * pad - titleHeight).coerceAtLeast(0f)
-        var maxRows = rowsThatFit(contentBudget, rowHeight, gap)
-        var showFooter = false
-        if (items > maxRows && maxRows >= 1) {
-            val withFooter = rowsThatFit(contentBudget - gap - footerHeight, rowHeight, gap)
-            if (withFooter >= 1) {
-                maxRows = withFooter
-                showFooter = true
-            }
-        }
-        val pages = pageCount(items, maxRows)
-        val normalizedPage = page.coerceIn(0, pages - 1)
-        val visibleStart = if (maxRows <= 0) 0 else normalizedPage * maxRows
-        val visibleCount =
-            if (maxRows <= 0) 0 else minOf(maxRows, (items - visibleStart).coerceAtLeast(0))
-        val visibleRange =
-            if (visibleCount == 0) IntRange.EMPTY else visibleStart until (visibleStart + visibleCount)
-        val footerVisible = showFooter && pages > 1
-
+        val maxRows = rowsThatFit(contentBudget, rowHeight, gap)
+        val visibleCount = if (maxRows <= 0) 0 else minOf(maxRows, items)
         val rowsHeight = if (visibleCount > 0) {
             gap + visibleCount * rowHeight + (visibleCount - 1) * gap
         } else {
             0f
         }
-        val footerBlock = if (footerVisible) gap + footerHeight else 0f
-        val panelHeight = (2f * pad + titleHeight + rowsHeight + footerBlock)
-            .coerceAtMost(maxPanelHeight)
+        val panelHeight = (2f * pad + titleHeight + rowsHeight).coerceAtMost(maxPanelHeight)
 
         val maxLeft = (width - marginX - panelWidth).coerceAtLeast(marginX)
         val left = (anchor.centerX - panelWidth / 2f).coerceIn(marginX, maxLeft)
@@ -1188,53 +1185,175 @@ object WordMenuGeometry {
         val innerBottom = bottom - padY
         val actualTitleHeight = minOf(titleHeight, innerBottom - innerTop)
         val title = KeyRect(innerLeft, innerTop, innerRight, innerTop + actualTitleHeight)
-
-        val rows = ArrayList<KeyRect>(visibleCount)
-        var cursor = title.bottom + if (visibleCount > 0) gap else 0f
-        for (i in 0 until visibleCount) {
-            val rowTop = cursor
-            val rowBottom = minOf(rowTop + rowHeight, innerBottom)
-            rows.add(KeyRect(innerLeft, rowTop, innerRight, rowBottom))
-            cursor = rowBottom + gap
+        if (visibleCount <= 0 || innerRight <= innerLeft) {
+            val emptyViewport = KeyRect(innerLeft, title.bottom, innerLeft, title.bottom)
+            return WordMenuLayout(
+                panel = panel,
+                title = title,
+                viewport = emptyViewport,
+                rows = emptyList(),
+                visibleRange = IntRange.EMPTY,
+                totalItems = items,
+                itemCount = items,
+                maxVisibleRows = maxRows,
+                scrollOffset = 0f,
+                maxScroll = 0f,
+                rowPitch = rowHeight + gap,
+            )
         }
-        var prevPage: KeyRect? = null
-        var nextPage: KeyRect? = null
-        if (footerVisible) {
-            val footerTop = (if (rows.isEmpty()) title.bottom else rows.last().bottom) + gap
-            val footerBottom = minOf(footerTop + footerHeight, innerBottom)
-            if (footerBottom > footerTop && innerRight > innerLeft) {
-                val buttonGap = minOf(gap, (innerRight - innerLeft) / 4f)
-                val buttonWidth = ((innerRight - innerLeft) - buttonGap) / 2f
-                prevPage = KeyRect(innerLeft, footerTop, innerLeft + buttonWidth, footerBottom)
-                nextPage = KeyRect(
-                    innerLeft + buttonWidth + buttonGap,
-                    footerTop,
-                    innerRight,
-                    footerBottom,
-                )
-            }
-        }
-        return WordMenuLayout(
+        val viewportTop = title.bottom + gap
+        val viewportHeight = (visibleCount * rowHeight + (visibleCount - 1) * gap)
+            .coerceAtMost((innerBottom - viewportTop).coerceAtLeast(0f))
+        val viewport = KeyRect(innerLeft, viewportTop, innerRight, viewportTop + viewportHeight)
+        return scrolledLayout(
             panel = panel,
             title = title,
-            rows = rows,
-            visibleRange = visibleRange,
-            totalItems = items,
-            itemCount = items,
+            viewport = viewport,
+            items = items,
+            rowHeight = rowHeight,
+            gap = gap,
             maxVisibleRows = maxRows,
-            page = normalizedPage,
-            pageCount = pages,
-            prevPage = prevPage,
-            nextPage = nextPage,
+            scrollOffset = scrollOffset,
         )
     }
 
     /**
-     * Absolute item index under a point, or null on the title, the footer, the gaps,
-     * the pagination buttons or outside the panel.
+     * Compact fallback for short views/head-rooms where [layout] leaves no rows. The
+     * title row and outer margins are dropped and the panel is anchored to the bottom
+     * edge (the keyboard top for the IME head-room); the single-row height shrinks when
+     * the standard row does not fit, never below [COMPACT_ROW_MIN_DP], and extra items
+     * scroll. Returns an empty layout when not even one minimal row fits, so callers
+     * never open a useless menu.
+     */
+    fun layoutCompact(
+        anchor: KeyRect,
+        itemCount: Int,
+        viewWidth: Float,
+        viewHeight: Float,
+        density: Float,
+        scrollOffset: Float = 0f,
+    ): WordMenuLayout {
+        val items = itemCount.coerceAtLeast(0)
+        val width = viewWidth.coerceAtLeast(0f)
+        // The panel is anchored to the bottom edge (the keyboard top); pixel geometry is
+        // integral, so a fractional view height never lets it spill past that edge.
+        val height = kotlin.math.floor(viewHeight.coerceAtLeast(0f))
+        if (density <= 0f || width <= 0f || height <= 0f || items <= 0) return emptyLayout(items)
+        val gap = minOf(GAP_DP * density, height / 16f)
+        val rowBase = ROW_HEIGHT_DP * density
+        val rowMin = COMPACT_ROW_MIN_DP * density
+        if (height < rowMin) return emptyLayout(items)
+        val rowsCount: Int
+        val rowHeight: Float
+        if (height < rowBase) {
+            rowsCount = 1
+            rowHeight = height
+        } else {
+            rowsCount = minOf(items, rowsThatFit(height, rowBase, gap).coerceAtLeast(1))
+            rowHeight = rowBase
+        }
+        val panelWidth = minOf(MAX_WIDTH_DP * density, width)
+        val left = (anchor.centerX - panelWidth / 2f).coerceIn(0f, width - panelWidth)
+        val right = left + panelWidth
+        val bottom = height
+        val rowsHeight = rowsCount * rowHeight + (rowsCount - 1) * gap
+        val panelHeight = rowsHeight.coerceAtMost(height)
+        val top = bottom - panelHeight
+        val panel = KeyRect(left, top, right, bottom)
+        return scrolledLayout(
+            panel = panel,
+            title = KeyRect(left, top, right, top),
+            viewport = panel,
+            items = items,
+            rowHeight = rowHeight,
+            gap = gap,
+            maxVisibleRows = rowsCount,
+            scrollOffset = scrollOffset,
+        )
+    }
+
+    /**
+     * Builds the final layout: clamps the requested offset and emits only the rows that
+     * intersect [viewport] translated by the clamped offset, keeping their full height.
+     */
+    private fun scrolledLayout(
+        panel: KeyRect,
+        title: KeyRect,
+        viewport: KeyRect,
+        items: Int,
+        rowHeight: Float,
+        gap: Float,
+        maxVisibleRows: Int,
+        scrollOffset: Float,
+    ): WordMenuLayout {
+        val pitch = rowHeight + gap
+        if (items <= 0 || rowHeight <= 0f || pitch <= 0f || viewport.height <= 0f) {
+            return WordMenuLayout(
+                panel = panel,
+                title = title,
+                viewport = viewport,
+                rows = emptyList(),
+                visibleRange = IntRange.EMPTY,
+                totalItems = items,
+                itemCount = items,
+                maxVisibleRows = maxVisibleRows,
+                scrollOffset = 0f,
+                maxScroll = 0f,
+                rowPitch = if (pitch > 0f) pitch else 0f,
+            )
+        }
+        val contentHeight = items * rowHeight + (items - 1) * gap
+        val maxScroll = (contentHeight - viewport.height).coerceAtLeast(0f)
+        val offset = clampScroll(scrollOffset, maxScroll)
+        val rows = ArrayList<KeyRect>(maxVisibleRows.coerceAtLeast(1))
+        var firstIndex = -1
+        var i = (kotlin.math.floor(offset / pitch).toInt() - 1).coerceAtLeast(0)
+        while (i < items) {
+            val rowTop = viewport.top - offset + i * pitch
+            if (rowTop >= viewport.bottom) break
+            val rowBottom = rowTop + rowHeight
+            if (rowBottom > viewport.top) {
+                if (firstIndex < 0) firstIndex = i
+                rows.add(KeyRect(viewport.left, rowTop, viewport.right, rowBottom))
+            }
+            i++
+        }
+        return WordMenuLayout(
+            panel = panel,
+            title = title,
+            viewport = viewport,
+            rows = rows,
+            visibleRange = if (firstIndex < 0) IntRange.EMPTY else firstIndex until (firstIndex + rows.size),
+            totalItems = items,
+            itemCount = items,
+            maxVisibleRows = maxVisibleRows,
+            scrollOffset = offset,
+            maxScroll = maxScroll,
+            rowPitch = pitch,
+        )
+    }
+
+    private fun emptyLayout(items: Int): WordMenuLayout = WordMenuLayout(
+        panel = KeyRect(0f, 0f, 0f, 0f),
+        title = KeyRect(0f, 0f, 0f, 0f),
+        viewport = KeyRect(0f, 0f, 0f, 0f),
+        rows = emptyList(),
+        visibleRange = IntRange.EMPTY,
+        totalItems = items,
+        itemCount = items,
+        maxVisibleRows = 0,
+        scrollOffset = 0f,
+        maxScroll = 0f,
+        rowPitch = 0f,
+    )
+
+    /**
+     * Absolute item index under a point, or null on the title, the gaps or outside the
+     * visible viewport (rows scrolled past the viewport edges are not tappable).
      */
     fun itemIndexAt(layout: WordMenuLayout, x: Float, y: Float): Int? {
         if (layout.rows.isEmpty()) return null
+        if (!layout.viewport.contains(x, y)) return null
         val start = layout.visibleRange.first
         layout.rows.forEachIndexed { index, row ->
             if (row.contains(x, y)) return start + index

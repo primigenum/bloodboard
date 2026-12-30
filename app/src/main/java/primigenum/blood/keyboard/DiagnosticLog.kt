@@ -5,6 +5,9 @@ package primigenum.blood.keyboard
 // messages can reach the buffer or the file. The ring buffer is bounded both in
 // memory (maxEvents) and on disk (maxBytes), writes are atomic and reads skip
 // corrupt, unknown or truncated lines. The TSV format is headed by MAGIC.
+// Compatibility: the format stays additive (a new DiagEvent is just a new code;
+// parseEntry looks codes up by name and skips unknown ones, so files written by
+// older or newer builds still load without error).
 
 import java.io.File
 import java.io.FileOutputStream
@@ -33,6 +36,23 @@ enum class DiagEvent {
     SETTINGS_EXPORT_FAILED,
     SETTINGS_IMPORT_FAILED,
     SETTINGS_CLEAR_FAILED,
+    SERVICE_DESTROY,
+}
+
+// Closed bitmask carried in SERVICE_DESTROY `detail`: which trace/field states were
+// live when the IME service was destroyed (no user data, deterministic integers).
+object ServiceDestroyReason {
+    const val FIELD_ACTIVE = 1
+    const val TRACE_ACTIVE = 2
+    const val TRACE_SUPPRESSED = 4
+
+    fun code(fieldActive: Boolean, traceActive: Boolean, traceSuppressed: Boolean): Int {
+        var value = 0
+        if (fieldActive) value = value or FIELD_ACTIVE
+        if (traceActive) value = value or TRACE_ACTIVE
+        if (traceSuppressed) value = value or TRACE_SUPPRESSED
+        return value
+    }
 }
 
 // Display-only metadata for the export header; render() sanitizes each string

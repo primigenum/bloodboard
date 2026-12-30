@@ -1617,7 +1617,7 @@ class KeyboardModelTest {
             ),
             stripSlots(listOf(c0, c1), unknown),
         )
-        // ADD_WORD stays in the menu and never becomes a quick strip chip.
+        // ADD_WORD fills a free slot but never displaces engine chips.
         val add = stripChip("palabra", SuggestionKind.ADD_WORD)
         val extra = stripChip("extra", SuggestionKind.SPLIT)
         assertEquals(
@@ -1631,7 +1631,15 @@ class KeyboardModelTest {
         assertEquals(
             listOf(
                 SuggestionSlot.UnknownWord("palabra"),
-                SuggestionSlot.Empty,
+                SuggestionSlot.Chip(c0),
+                SuggestionSlot.Chip(add),
+            ),
+            stripSlots(listOf(add, c0), unknown),
+        )
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("palabra"),
+                SuggestionSlot.Chip(add),
                 SuggestionSlot.Empty,
             ),
             stripSlots(listOf(add), unknown),
@@ -1662,6 +1670,125 @@ class KeyboardModelTest {
         assertEquals(32, longWord.codePointCount(0, longWord.length))
         val longSlots = stripSlots(emptyList(), UnknownWordState(longWord, menuOnly))
         assertEquals(SuggestionSlot.UnknownWord(longWord), longSlots[0])
+    }
+
+    @Test
+    fun stripSlotsWithUnknownWordShowsAddWordOnlyInAFreeSlot() {
+        val unknown = UnknownWordState("palabra", menuOnly)
+        val add = stripChip("palabra", SuggestionKind.ADD_WORD)
+        val c0 = stripChip("cor", SuggestionKind.CORRECTION)
+        val c1 = stripChip("pre", SuggestionKind.PREFIX)
+        val c2 = stripChip("otra", SuggestionKind.PREFIX)
+        // No engine chips: the add chip is the only quick chip and sits centre.
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("palabra"),
+                SuggestionSlot.Chip(add),
+                SuggestionSlot.Empty,
+            ),
+            stripSlots(listOf(add), unknown),
+        )
+        // One engine chip keeps centre and the add chip fills the free right slot.
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("palabra"),
+                SuggestionSlot.Chip(c0),
+                SuggestionSlot.Chip(add),
+            ),
+            stripSlots(listOf(c0, add), unknown),
+        )
+        // Two engine chips leave no room: ADD_WORD never displaces candidates.
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("palabra"),
+                SuggestionSlot.Chip(c0),
+                SuggestionSlot.Chip(c1),
+            ),
+            stripSlots(listOf(c0, c1, add), unknown),
+        )
+        // Three engine chips neither show ADD_WORD nor displace the first two.
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("palabra"),
+                SuggestionSlot.Chip(c0),
+                SuggestionSlot.Chip(c1),
+            ),
+            stripSlots(listOf(c0, c1, c2, add), unknown),
+        )
+        // Gated callers omit the ADD_WORD chip, so the strip stays without it.
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("palabra"),
+                SuggestionSlot.Chip(c0),
+                SuggestionSlot.Empty,
+            ),
+            stripSlots(listOf(c0), unknown),
+        )
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("palabra"),
+                SuggestionSlot.Empty,
+                SuggestionSlot.Empty,
+            ),
+            stripSlots(emptyList(), unknown),
+        )
+        assertEquals("+ A\u00f1adir \u00abpalabra\u00bb", SuggestionPolicy.chipLabel(add))
+    }
+
+    @Test
+    fun visibleStripSlotsGatesSuggestionsAndDelegatesToStripSlots() {
+        val unknown = UnknownWordState("palabra", menuOnly)
+        val add = stripChip("palabra", SuggestionKind.ADD_WORD)
+        val c0 = stripChip("uno", SuggestionKind.CORRECTION)
+        val c1 = stripChip("dos", SuggestionKind.SPLIT)
+        val c2 = stripChip("tres", SuggestionKind.PREFIX)
+        val c3 = stripChip("cuatro", SuggestionKind.NEXT_WORD)
+        val chipSets = listOf(
+            emptyList(),
+            listOf(add),
+            listOf(c0),
+            listOf(c0, add),
+            listOf(c0, c1),
+            listOf(c0, c1, c2),
+            listOf(c0, c1, c2, c3),
+            listOf(add, c0, c1),
+        )
+        for (chips in chipSets) {
+            // With suggestions on it is exactly the rendered strip predicate.
+            assertEquals(stripSlots(chips, null), visibleStripSlots(chips, null, suggestionsEnabled = true))
+            assertEquals(stripSlots(chips, unknown), visibleStripSlots(chips, unknown, suggestionsEnabled = true))
+        }
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("palabra"),
+                SuggestionSlot.Chip(add),
+                SuggestionSlot.Empty,
+            ),
+            visibleStripSlots(listOf(add), unknown, suggestionsEnabled = true),
+        )
+        assertEquals(
+            listOf(
+                SuggestionSlot.Chip(c1),
+                SuggestionSlot.Chip(c0),
+                SuggestionSlot.Chip(c2),
+            ),
+            visibleStripSlots(listOf(c0, c1, c2, c3), null, suggestionsEnabled = true),
+        )
+        assertEquals(
+            listOf(SuggestionSlot.Empty, SuggestionSlot.Empty, SuggestionSlot.Empty),
+            visibleStripSlots(emptyList(), null, suggestionsEnabled = false),
+        )
+        // Gating wins over any chip or unknown-word state: the strip shows nothing.
+        for (chips in chipSets) {
+            assertEquals(
+                listOf(SuggestionSlot.Empty, SuggestionSlot.Empty, SuggestionSlot.Empty),
+                visibleStripSlots(chips, null, suggestionsEnabled = false),
+            )
+            assertEquals(
+                listOf(SuggestionSlot.Empty, SuggestionSlot.Empty, SuggestionSlot.Empty),
+                visibleStripSlots(chips, unknown, suggestionsEnabled = false),
+            )
+        }
     }
 
     @Test
@@ -1740,9 +1867,15 @@ class KeyboardModelTest {
                 assertTrue(slots[0] is SuggestionSlot.UnknownWord)
                 assertTrue(anchor.contains(anchor.centerX, anchor.centerY))
                 for (itemCount in listOf(0, 1, 4, 12)) {
-                    for (page in listOf(-3, 0, 2, 99)) {
-                        val layout =
-                            WordMenuGeometry.layout(anchor, itemCount, width, height, density, page)
+                    for (scroll in listOf(-50f, 0f, 120f, 100000f)) {
+                        val layout = WordMenuGeometry.layout(
+                            anchor,
+                            itemCount,
+                            width,
+                            height,
+                            density,
+                            scroll,
+                        )
                         assertTrue(layout.panel.width >= 0f && layout.panel.height >= 0f)
                         assertTrue(layout.panel.left >= -0.001f && layout.panel.top >= -0.001f)
                         assertTrue(layout.panel.right <= width + 0.001f)
@@ -1751,7 +1884,14 @@ class KeyboardModelTest {
                         assertTrue(layout.panel.right <= width - margin + 0.001f)
                         assertTrue(layout.panel.top >= margin - 0.001f)
                         assertTrue(layout.panel.bottom <= height - margin + 0.001f)
-                        assertEquals(layout.page, layout.page.coerceIn(0, layout.pageCount - 1))
+                        assertTrue(layout.maxScroll >= 0f)
+                        assertEquals(
+                            WordMenuGeometry.clampScroll(scroll, layout.maxScroll),
+                            layout.scrollOffset,
+                            0.001f,
+                        )
+                        assertTrue(layout.scrollOffset >= 0f)
+                        assertTrue(layout.scrollOffset <= layout.maxScroll + 0.001f)
                         assertEquals(itemCount, layout.totalItems)
                         assertEquals(itemCount, layout.itemCount)
                         assertTrue(layout.title.width >= 0f && layout.title.height >= 0f)
@@ -1759,19 +1899,25 @@ class KeyboardModelTest {
                         assertTrue(layout.title.right <= layout.panel.right + 0.001f)
                         assertTrue(layout.title.top >= layout.panel.top - 0.001f)
                         assertTrue(layout.title.bottom <= layout.panel.bottom + 0.001f)
-                        assertTrue(layout.rows.size <= layout.maxVisibleRows)
+                        assertTrue(layout.viewport.width >= 0f && layout.viewport.height >= 0f)
+                        assertTrue(layout.viewport.left >= layout.panel.left - 0.001f)
+                        assertTrue(layout.viewport.right <= layout.panel.right + 0.001f)
+                        assertTrue(layout.viewport.top >= layout.title.bottom - 0.001f)
+                        assertTrue(layout.viewport.bottom <= layout.panel.bottom + 0.001f)
+                        // At most one partial row beyond the fully visible capacity at each edge.
+                        assertTrue(layout.rows.size <= layout.maxVisibleRows + 1)
                         for (i in layout.rows.indices) {
                             val row = layout.rows[i]
                             assertTrue(row.width >= 0f && row.height > 0f)
-                            assertTrue(row.left >= layout.panel.left - 0.001f)
-                            assertTrue(row.right <= layout.panel.right + 0.001f)
-                            assertTrue(row.top >= layout.title.bottom - 0.001f)
-                            assertTrue(row.bottom <= layout.panel.bottom + 0.001f)
+                            assertTrue(row.left >= layout.viewport.left - 0.001f)
+                            assertTrue(row.right <= layout.viewport.right + 0.001f)
+                            assertTrue(row.bottom > layout.viewport.top + 0.001f)
+                            assertTrue(row.top < layout.viewport.bottom - 0.001f)
                             if (i > 0) {
                                 assertFalse(rectsOverlap(row, layout.rows[i - 1]))
                                 assertEquals(
-                                    layout.rows[i - 1].bottom + WordMenuGeometry.GAP_DP * density,
-                                    row.top,
+                                    layout.rowPitch,
+                                    row.top - layout.rows[i - 1].top,
                                     0.02f,
                                 )
                             }
@@ -1781,9 +1927,16 @@ class KeyboardModelTest {
                                 layout.rows.size,
                                 layout.visibleRange.last - layout.visibleRange.first + 1,
                             )
+                            assertTrue(layout.visibleRange.first >= 0)
+                            assertTrue(layout.visibleRange.last < itemCount)
                             assertEquals(
                                 WordMenuGeometry.ROW_HEIGHT_DP * density,
                                 layout.rows[0].height,
+                                0.02f,
+                            )
+                            assertEquals(
+                                layout.rows[0].height + WordMenuGeometry.GAP_DP * density,
+                                layout.rowPitch,
                                 0.02f,
                             )
                             assertTrue(
@@ -1803,18 +1956,6 @@ class KeyboardModelTest {
                             }
                         } else {
                             assertEquals(IntRange.EMPTY, layout.visibleRange)
-                        }
-                        if (layout.prevPage != null) assertNotNull(layout.nextPage)
-                        layout.prevPage?.let { button ->
-                            assertTrue(button.top >= layout.title.bottom - 0.001f)
-                            assertTrue(button.bottom <= layout.panel.bottom + 0.001f)
-                            assertTrue(button.left >= layout.panel.left - 0.001f)
-                            assertTrue(button.right <= layout.panel.right + 0.001f)
-                        }
-                        layout.nextPage?.let { button ->
-                            assertTrue(button.bottom <= layout.panel.bottom + 0.001f)
-                            assertTrue(button.left >= layout.panel.left - 0.001f)
-                            assertTrue(button.right <= layout.panel.right + 0.001f)
                         }
                     }
                 }
@@ -1837,20 +1978,21 @@ class KeyboardModelTest {
             val layout = WordMenuGeometry.layout(KeyRect(0f, 0f, 100f, 20f), 10, 100f, height, 2f)
             assertTrue(layout.panel.width >= 0f && layout.panel.height >= 0f)
             assertTrue(layout.title.width >= 0f && layout.title.height >= 0f)
+            assertTrue(layout.viewport.width >= 0f && layout.viewport.height >= 0f)
             assertTrue(layout.rows.all { it.width >= 0f && it.height >= 0f })
             assertTrue(layout.panel.top >= -0.001f)
             assertTrue(layout.panel.bottom <= height + 0.001f)
             assertTrue(
                 layout.rows.all {
-                    it.top >= layout.title.bottom - 0.001f &&
-                        it.bottom <= layout.panel.bottom + 0.001f
+                    it.bottom > layout.viewport.top + 0.001f &&
+                        it.top < layout.viewport.bottom - 0.001f
                 },
             )
         }
     }
 
     @Test
-    fun wordMenuPaginationCoversAllItemsAndHitTestsRowsAndButtons() {
+    fun wordMenuScrollCoversAllItemsAndHitTestsRowsWithinTheViewport() {
         val density = 2.625f
         val width = 412f * density
         val height = 700f * density
@@ -1860,37 +2002,47 @@ class KeyboardModelTest {
         assertTrue(first.maxVisibleRows > 0)
         assertEquals(itemCount, first.totalItems)
         assertEquals(itemCount, first.itemCount)
-        assertTrue(first.pageCount > 1)
-        assertEquals(WordMenuGeometry.pageCount(itemCount, first.maxVisibleRows), first.pageCount)
-        assertEquals(0, first.page)
-        assertNotNull(first.prevPage)
-        assertNotNull(first.nextPage)
-        val prevButton = first.prevPage ?: error("missing prev page button")
-        val nextButton = first.nextPage ?: error("missing next page button")
-        assertFalse(rectsOverlap(prevButton, nextButton))
-        assertTrue(prevButton.width > 0f && nextButton.width > 0f)
+        assertTrue(first.maxScroll > 0f)
+        assertEquals(0f, first.scrollOffset, 0.001f)
+        assertEquals(0, first.visibleRange.first)
+        assertTrue(first.rows.isNotEmpty())
 
-        val seen = ArrayList<Int>()
-        for (page in 0 until first.pageCount) {
-            val layout = WordMenuGeometry.layout(anchor, itemCount, width, height, density, page)
-            assertEquals(page, layout.page)
+        // Every row is reachable by scrolling in steps no larger than the viewport pitch
+        // window; the offset never leaves 0..maxScroll.
+        val seen = BooleanArray(itemCount)
+        val step = first.rowPitch
+        var offset = 0f
+        while (offset < first.maxScroll) {
+            val layout = WordMenuGeometry.layout(anchor, itemCount, width, height, density, offset)
+            assertEquals(offset, layout.scrollOffset, 0.001f)
             assertEquals(first.maxVisibleRows, layout.maxVisibleRows)
+            assertEquals(first.maxScroll, layout.maxScroll, 0.001f)
             val range = layout.visibleRange
             assertTrue(range.first >= 0)
             assertTrue(range.last < itemCount)
             assertEquals(layout.rows.size, range.last - range.first + 1)
             layout.rows.forEachIndexed { i, row ->
                 val index = range.first + i
-                assertEquals(index, WordMenuGeometry.itemIndexAt(layout, row.centerX, row.centerY))
-                assertEquals(index, WordMenuGeometry.itemIndexAt(layout, row.left, row.top))
+                val intersectionTop = maxOf(row.top, layout.viewport.top)
+                val intersectionBottom = minOf(row.bottom, layout.viewport.bottom)
+                val midY = (intersectionTop + intersectionBottom) / 2f
+                assertEquals(index, WordMenuGeometry.itemIndexAt(layout, row.centerX, midY))
+                assertEquals(index, WordMenuGeometry.itemIndexAt(layout, row.left, midY))
                 assertEquals(
                     index,
-                    WordMenuGeometry.itemIndexAt(layout, row.right - 0.01f, row.bottom - 0.01f),
+                    WordMenuGeometry.itemIndexAt(layout, row.right - 0.01f, midY),
                 )
-                assertNull(WordMenuGeometry.itemIndexAt(layout, row.right, row.top))
-                seen.add(index)
+                assertNull(WordMenuGeometry.itemIndexAt(layout, row.right, midY))
+                // A row center scrolled outside the viewport is not tappable.
+                val centerInside = layout.viewport.contains(row.centerX, row.centerY)
+                if (centerInside) {
+                    assertEquals(index, WordMenuGeometry.itemIndexAt(layout, row.centerX, row.centerY))
+                } else {
+                    assertNull(WordMenuGeometry.itemIndexAt(layout, row.centerX, row.centerY))
+                }
+                seen[index] = true
             }
-            // Title, pagination buttons, gaps and outside points are never rows.
+            // Title, gaps and outside points are never rows.
             assertNull(
                 WordMenuGeometry.itemIndexAt(
                     layout,
@@ -1898,17 +2050,13 @@ class KeyboardModelTest {
                     layout.title.centerY,
                 ),
             )
-            layout.prevPage?.let {
-                assertNull(WordMenuGeometry.itemIndexAt(layout, it.centerX, it.centerY))
-            }
-            layout.nextPage?.let {
-                assertNull(WordMenuGeometry.itemIndexAt(layout, it.centerX, it.centerY))
-            }
             if (layout.rows.size > 1) {
                 val gapY = (layout.rows[0].bottom + layout.rows[1].top) / 2f
-                assertNull(WordMenuGeometry.itemIndexAt(layout, layout.rows[0].centerX, gapY))
+                if (layout.viewport.contains(layout.rows[0].centerX, gapY)) {
+                    assertNull(WordMenuGeometry.itemIndexAt(layout, layout.rows[0].centerX, gapY))
+                }
             }
-            val titleGapY = (layout.title.bottom + layout.rows.first().top) / 2f
+            val titleGapY = (layout.title.bottom + layout.viewport.top) / 2f
             assertNull(WordMenuGeometry.itemIndexAt(layout, layout.title.centerX, titleGapY))
             // Inside the panel keeps it open (outside tap closes); outside never hits.
             assertTrue(WordMenuGeometry.contains(layout, layout.panel.centerX, layout.panel.centerY))
@@ -1923,46 +2071,47 @@ class KeyboardModelTest {
             assertNull(
                 WordMenuGeometry.itemIndexAt(layout, layout.panel.left - 1f, layout.panel.centerY),
             )
+            offset += step
         }
-        assertEquals((0 until itemCount).toList(), seen)
+        val end = WordMenuGeometry.layout(anchor, itemCount, width, height, density, first.maxScroll)
+        assertEquals(first.maxScroll, end.scrollOffset, 0.001f)
+        assertTrue(end.visibleRange.contains(itemCount - 1))
+        end.visibleRange.forEach { seen[it] = true }
+        assertTrue(seen.all { it })
 
-        // Out-of-range pages normalize to the first or last page.
-        assertEquals(
-            WordMenuGeometry.layout(anchor, itemCount, width, height, density, 0).visibleRange,
-            WordMenuGeometry.layout(anchor, itemCount, width, height, density, -7).visibleRange,
-        )
-        assertEquals(
-            WordMenuGeometry.layout(
-                anchor,
-                itemCount,
-                width,
-                height,
-                density,
-                first.pageCount - 1,
-            ).visibleRange,
-            WordMenuGeometry.layout(anchor, itemCount, width, height, density, 1000).visibleRange,
-        )
-        // ADD_WORD and DISMISS are the last two menu rows and stay reachable on the last page.
-        val last = WordMenuGeometry.layout(
+        // Negative offsets clamp to the top and huge offsets clamp to the last window.
+        val top = WordMenuGeometry.layout(anchor, itemCount, width, height, density, 0f)
+        val negative = WordMenuGeometry.layout(anchor, itemCount, width, height, density, -7f)
+        assertEquals(0f, negative.scrollOffset, 0.001f)
+        assertEquals(top.visibleRange, negative.visibleRange)
+        val bottom = WordMenuGeometry.layout(
             anchor,
             itemCount,
             width,
             height,
             density,
-            first.pageCount - 1,
+            first.maxScroll,
         )
-        assertTrue(last.visibleRange.contains(itemCount - 2))
-        assertTrue(last.visibleRange.contains(itemCount - 1))
-        last.rows.forEachIndexed { i, row ->
-            val index = last.visibleRange.first + i
-            assertEquals(index, WordMenuGeometry.itemIndexAt(last, row.centerX, row.centerY))
+        assertEquals(first.maxScroll, bottom.scrollOffset, 0.001f)
+        val huge = WordMenuGeometry.layout(anchor, itemCount, width, height, density, 100000f)
+        assertEquals(first.maxScroll, huge.scrollOffset, 0.001f)
+        assertEquals(bottom.visibleRange, huge.visibleRange)
+        assertTrue(bottom.visibleRange.contains(itemCount - 2))
+        assertTrue(bottom.visibleRange.contains(itemCount - 1))
+        bottom.rows.forEachIndexed { i, row ->
+            val index = bottom.visibleRange.first + i
+            val midY = (maxOf(row.top, bottom.viewport.top) + minOf(row.bottom, bottom.viewport.bottom)) / 2f
+            assertEquals(index, WordMenuGeometry.itemIndexAt(bottom, row.centerX, midY))
         }
-        // Single page: no navigation buttons.
+
+        // Every item fits: no scroll at all.
         val single = WordMenuGeometry.layout(anchor, 3, width, height, density)
-        assertEquals(1, single.pageCount)
-        assertEquals(0, single.page)
-        assertNull(single.prevPage)
-        assertNull(single.nextPage)
+        assertEquals(0f, single.maxScroll, 0.001f)
+        assertEquals(0f, single.scrollOffset, 0.001f)
+        assertEquals(0..2, single.visibleRange)
+        val clampedSingle = WordMenuGeometry.layout(anchor, 3, width, height, density, 500f)
+        assertEquals(0f, clampedSingle.scrollOffset, 0.001f)
+        assertEquals(0..2, clampedSingle.visibleRange)
     }
 
     @Test

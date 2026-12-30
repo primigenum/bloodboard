@@ -1566,6 +1566,83 @@ class SuggestionPolicyTest {
     }
 
     @Test
+    fun unknownWordAddWordFillsOnlyFreeStripSlotAndSharesMenuGating() {
+        val request = SuggestionRequest.ForWord("tsl", true)
+        fun unknownState(result: EngineResult): UnknownWordState {
+            val menu = SuggestionPolicy.buildWordMenu(request, result)
+            assertTrue(menu.any { it.kind == WordMenuItemKind.ADD_WORD })
+            assertEquals(WordMenuItemKind.DISMISS, menu.last().kind)
+            return UnknownWordState("tsl", menu)
+        }
+        val unknown = EngineResult(known = false)
+        // No engine chips: the add chip sits centre next to the unknown-word indicator.
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("tsl"),
+                SuggestionSlot.Chip(SuggestionChip("tsl", SuggestionKind.ADD_WORD)),
+                SuggestionSlot.Empty,
+            ),
+            visibleStripSlots(SuggestionPolicy.buildChips(request, unknown), unknownState(unknown), true),
+        )
+        // One engine chip: the free right slot takes the add chip.
+        val oneChip = EngineResult(corrections = corrections(correction("tal", 900)), known = false)
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("tsl"),
+                SuggestionSlot.Chip(SuggestionChip("tal", SuggestionKind.CORRECTION, 900)),
+                SuggestionSlot.Chip(SuggestionChip("tsl", SuggestionKind.ADD_WORD)),
+            ),
+            visibleStripSlots(SuggestionPolicy.buildChips(request, oneChip), unknownState(oneChip), true),
+        )
+        // Two engine chips leave no free slot, even though buildChips still carries ADD_WORD.
+        val twoChips = EngineResult(
+            corrections = corrections(correction("tal", 900), correction("sal", 800)),
+            known = false,
+        )
+        val twoBuilt = SuggestionPolicy.buildChips(request, twoChips)
+        assertEquals(
+            listOf(SuggestionChip("tal", SuggestionKind.CORRECTION, 900), SuggestionChip("sal", SuggestionKind.CORRECTION, 800), SuggestionChip("tsl", SuggestionKind.ADD_WORD)),
+            twoBuilt,
+        )
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("tsl"),
+                SuggestionSlot.Chip(SuggestionChip("tal", SuggestionKind.CORRECTION, 900)),
+                SuggestionSlot.Chip(SuggestionChip("sal", SuggestionKind.CORRECTION, 800)),
+            ),
+            visibleStripSlots(twoBuilt, unknownState(twoChips), true),
+        )
+        // Gating negatives drop both the strip add chip and the menu/unknown state.
+        val editorFlagsNoPersonal = EditorFlags(noPersonalizedLearning = true)
+        val editorFlagsNoSuggestions = EditorFlags(noSuggestions = true)
+        val gated = listOf(
+            SuggestionPolicy.buildChips(request, unknown, flags = editorFlagsNoSuggestions) to
+                SuggestionPolicy.buildWordMenu(request, unknown, flags = editorFlagsNoSuggestions),
+            SuggestionPolicy.buildChips(request, unknown, flags = editorFlagsNoPersonal) to
+                SuggestionPolicy.buildWordMenu(request, unknown, flags = editorFlagsNoPersonal),
+            SuggestionPolicy.buildChips(request, unknown, suggestionsEnabled = false) to
+                SuggestionPolicy.buildWordMenu(request, unknown, suggestionsEnabled = false),
+            SuggestionPolicy.buildChips(request, unknown, allowAddWord = false) to
+                SuggestionPolicy.buildWordMenu(request, unknown, allowAddWord = false),
+            SuggestionPolicy.buildChips(request, unknown, EditorFlags.from(
+                EditorFlags.FLAG_NO_SUGGESTIONS,
+                0,
+            )) to SuggestionPolicy.buildWordMenu(
+                request,
+                unknown,
+                EditorFlags.from(EditorFlags.FLAG_NO_SUGGESTIONS, 0),
+            ),
+        )
+        for ((chips, menu) in gated) {
+            assertTrue(chips.none { it.kind == SuggestionKind.ADD_WORD })
+            assertTrue(menu.isEmpty())
+            val state = if (menu.isEmpty()) null else UnknownWordState("tsl", menu)
+            val slots = visibleStripSlots(chips, state, true)
+            assertTrue(slots.none { it is SuggestionSlot.Chip && it.chip.kind == SuggestionKind.ADD_WORD })
+        }
+    }
+
+    @Test
     fun shortContextualCorrectionPairsWithAddWordChip() {
         val request = SuggestionRequest.ForWord("tsl", true, "que", "Hola")
         val correctionResult = EngineResult(
@@ -2285,12 +2362,18 @@ class SuggestionPolicyTest {
     fun confirmedWordTapAfterReadLimitCompletesMarkedWordPlusBoundary() {
         val marked = listOf("Xkopr")
         assertEquals(0, ConfirmedWordTap.afterReadLimit("Xz", marked))
-        assertEquals(3, ConfirmedWordTap.afterReadLimit("Xko", marked))
-        assertEquals(1, ConfirmedWordTap.afterReadLimit("Xkopr", marked))
+        // +2 proves the boundary: not a word char, and not a hyphen glued to one.
+        assertEquals(4, ConfirmedWordTap.afterReadLimit("Xko", marked))
+        assertEquals(2, ConfirmedWordTap.afterReadLimit("Xkopr", marked))
         val longer = listOf("Xkopr", "XkoprLonger")
-        assertEquals(9, ConfirmedWordTap.afterReadLimit("Xko", longer))
-        assertEquals(7, ConfirmedWordTap.afterReadLimit("Xkopr", longer))
-        assertEquals(65, ConfirmedWordTap.afterReadLimit("a", listOf("a".repeat(100))))
+        assertEquals(10, ConfirmedWordTap.afterReadLimit("Xko", longer))
+        assertEquals(8, ConfirmedWordTap.afterReadLimit("Xkopr", longer))
+        assertEquals(66, ConfirmedWordTap.afterReadLimit("a", listOf("a".repeat(100))))
+        // A hyphenated compound needs the character after the hyphen to prove its end.
+        val compound = listOf("deep-research")
+        assertEquals(0, ConfirmedWordTap.afterReadLimit("deep", listOf("otra")))
+        assertEquals(10, ConfirmedWordTap.afterReadLimit("deep-", compound))
+        assertEquals(2, ConfirmedWordTap.afterReadLimit("deep-research", compound))
     }
 
     @Test
@@ -2303,5 +2386,186 @@ class SuggestionPolicyTest {
         assertNull(ConfirmedWordTap.matchFullWord("Xz", "kopr ", marked))
         assertEquals("aa", ConfirmedWordTap.matchFullWord("a", "a", listOf("aa")))
         assertEquals("XKOPR", ConfirmedWordTap.matchFullWord("XKOPR", "", marked))
+        val es = PackRules.load(repoFile("teclado_blood_core/packs/es/rules.json"))!!
+        val en = PackRules.load(repoFile("teclado_blood_core/packs/en/rules.json"))!!
+        val compound = listOf("deep-research")
+        assertEquals("deep-research", ConfirmedWordTap.matchFullWord("deep-", "research ", compound, es))
+        // A hyphen glued to a following word char still continues the compound token.
+        assertNull(ConfirmedWordTap.matchFullWord("deep-", "research-more ", compound, es))
+        assertEquals("deep-research", ConfirmedWordTap.matchFullWord("deep-", "research", compound, es))
+        assertNull(ConfirmedWordTap.matchFullWord("deep-", "research", listOf("deep-researchx"), es))
+        val apostrophe = listOf("O'Connor")
+        assertEquals("O'Connor", ConfirmedWordTap.matchFullWord("O'C", "onnor ", apostrophe, en))
+        assertNull(ConfirmedWordTap.matchFullWord("O'C", "onnorx ", apostrophe, en))
+        assertEquals("deep-research", ConfirmedWordTap.suffixBefore("hola deep-research", es))
+        assertEquals("deep-research", ConfirmedWordTap.suffixBefore("hola deep-research", null))
+        assertEquals("research", ConfirmedWordTap.suffixBefore("hola deep- research", null))
+    }
+
+    @Test
+    fun textContextParserKeepsCompoundsWithPackRules() {
+        val es = PackRules.load(repoFile("teclado_blood_core/packs/es/rules.json"))!!
+        val en = PackRules.load(repoFile("teclado_blood_core/packs/en/rules.json"))!!
+        assertEquals("deep-research", TextContextParser.parse("deep-research", es).currentWord)
+        assertEquals("a-b-c", TextContextParser.parse("a-b-c", es).currentWord)
+        assertEquals("deep-research", TextContextParser.parse("hola deep-research", es).currentWord)
+        assertEquals(
+            TextContext(currentWord = "", prevWord = "deep-research", lastWord = "deep"),
+            TextContextParser.parse("hola deep-research deep ", es),
+        )
+        assertEquals(
+            TextContext(currentWord = "deep-research", prevWord = "", lastWord = "hola"),
+            TextContextParser.parse("hola deep-research", es),
+        )
+        val enApostrophe = TextContextParser.parse("O'Connor", en)
+        assertEquals("O'Connor", enApostrophe.currentWord)
+        // Without pack rules the apostrophe still splits and only internal hyphens join.
+        assertEquals("Connor", TextContextParser.parse("O'Connor", null).currentWord)
+        assertEquals("O", TextContextParser.parse("O'Connor", null).lastWord)
+        assertEquals("deep-research", TextContextParser.parse("deep-research", null).currentWord)
+        // Hyphen placement decides token membership.
+        assertTrue(TextContextParser.isTokenCharAt("deep-research ", 4, es))
+        assertTrue(TextContextParser.isTokenCharAt("deep-research", 4, null))
+        assertFalse(TextContextParser.isTokenCharAt("-deep", 0, es))
+        assertFalse(TextContextParser.isTokenCharAt("deep-", 4, es))
+        assertFalse(TextContextParser.isTokenCharAt("deep--research", 4, es))
+        assertFalse(TextContextParser.isTokenCharAt("deep--research", 5, es))
+        assertFalse(TextContextParser.isTokenCharAt("2024-2025", 4, es))
+        assertTrue(TextContextParser.isTokenContinuation("-research", 0, es))
+        assertFalse(TextContextParser.isTokenContinuation("-", 0, es))
+        assertFalse(TextContextParser.isTokenContinuation("- deep", 0, es))
+        assertTrue(TextContextParser.isTokenContinuation("research", 0, es))
+        assertTrue(TextContextParser.isTokenContinuation("O'Connor", 0, en))
+        assertTrue(TextContextParser.isTokenContinuation("'Connor", 0, en))
+        assertFalse(TextContextParser.isTokenContinuation("'Connor", 0, es))
+        // Mid-word text after the caret continues the token: word char, or hyphen + word char.
+        assertTrue(TextContextParser.isMidWord("research", es))
+        assertTrue(TextContextParser.isMidWord("-research", es))
+        assertFalse(TextContextParser.isMidWord("-", es))
+        assertFalse(TextContextParser.isMidWord("- research", es))
+        assertFalse(TextContextParser.isMidWord(" research", es))
+        // Composition hyphen joins only after a word char.
+        assertTrue(TextContextParser.joinsCompositionWithHyphen("deep", es))
+        assertTrue(TextContextParser.joinsCompositionWithHyphen("deep", null))
+        assertFalse(TextContextParser.joinsCompositionWithHyphen("", es))
+        assertFalse(TextContextParser.joinsCompositionWithHyphen("deep-", es))
+        assertFalse(TextContextParser.joinsCompositionWithHyphen("deep ", es))
+        assertFalse(TextContextParser.joinsCompositionWithHyphen("hola.", es))
+        assertTrue(TextContextParser.joinsCompositionWithHyphen("O'C", en))
+        // The straight apostrophe is a word char under EN rules, so it also joins.
+        assertTrue(TextContextParser.joinsCompositionWithHyphen("O'", en))
+        assertFalse(TextContextParser.joinsCompositionWithHyphen("O'", es))
+    }
+
+    @Test
+    fun buildChipsOffersAddWordOnlyForPackValidTokens() {
+        val es = PackRules.load(repoFile("teclado_blood_core/packs/es/rules.json"))!!
+        val en = PackRules.load(repoFile("teclado_blood_core/packs/en/rules.json"))!!
+        val compoundRequest = SuggestionRequest.ForWord("deep-research", true)
+        val compoundChips = SuggestionPolicy.buildChips(compoundRequest, EngineResult(), rules = es)
+        assertEquals(
+            listOf(SuggestionChip("deep-research", SuggestionKind.ADD_WORD)),
+            compoundChips,
+        )
+        val esApostrophe = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("O'Connor", true),
+            EngineResult(),
+            rules = es,
+        )
+        assertEquals(emptyList<SuggestionChip>(), esApostrophe)
+        val enApostrophe = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("O'Connor", true),
+            EngineResult(),
+            rules = en,
+        )
+        assertEquals(
+            listOf(SuggestionChip("O'Connor", SuggestionKind.ADD_WORD)),
+            enApostrophe,
+        )
+        assertEquals(
+            emptyList<SuggestionChip>(),
+            SuggestionPolicy.buildChips(SuggestionRequest.ForWord("O'Connor", true), EngineResult()),
+        )
+        assertEquals(
+            emptyList<SuggestionChip>(),
+            SuggestionPolicy.buildChips(
+                SuggestionRequest.ForWord("deep--research", true),
+                EngineResult(),
+                rules = es,
+            ),
+        )
+        val withPrefix = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("deep", true),
+            EngineResult(prefixes = prefixes("deep-research")),
+            rules = es,
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("deep-research", SuggestionKind.PREFIX),
+                SuggestionChip("deep", SuggestionKind.ADD_WORD),
+            ),
+            withPrefix,
+        )
+    }
+
+    @Test
+    fun buildWordMenuAndWordSessionUsePackRules() {
+        val es = PackRules.load(repoFile("teclado_blood_core/packs/es/rules.json"))!!
+        val en = PackRules.load(repoFile("teclado_blood_core/packs/en/rules.json"))!!
+        val apostrophe = SuggestionRequest.ForWord("O'Connor", true)
+        assertEquals(
+            emptyList<WordMenuItem>(),
+            SuggestionPolicy.buildWordMenu(apostrophe, EngineResult(), rules = es),
+        )
+        val enMenu = SuggestionPolicy.buildWordMenu(apostrophe, EngineResult(), rules = en)
+        assertEquals(
+            listOf(
+                WordMenuItem(WordMenuItemKind.ADD_WORD, "O'Connor", SuggestionPolicy.wordMenuAddLabel("O'Connor")),
+                WordMenuItem(WordMenuItemKind.DISMISS, "", SuggestionPolicy.WORD_MENU_DISMISS_LABEL),
+            ),
+            enMenu,
+        )
+        val compound = SuggestionRequest.ForWord("deep-research", true)
+        assertEquals(
+            listOf(
+                WordMenuItem(
+                    WordMenuItemKind.ADD_WORD,
+                    "deep-research",
+                    SuggestionPolicy.wordMenuAddLabel("deep-research"),
+                ),
+                WordMenuItem(WordMenuItemKind.DISMISS, "", SuggestionPolicy.WORD_MENU_DISMISS_LABEL),
+            ),
+            SuggestionPolicy.buildWordMenu(compound, EngineResult(), rules = es),
+        )
+
+        val session = WordSession()
+        session.appendLetter("O")
+        session.appendLetter("'")
+        session.appendLetter("C")
+        session.appendLetter("o")
+        session.appendLetter("n")
+        session.appendLetter("n")
+        session.appendLetter("o")
+        session.appendLetter("r")
+        val request = SuggestionRequest.ForWord("O'Connor", true)
+        val token = session.requestFor(TextContext("O'Connor", "", "")).first
+        val esChips = session.onResult(token, request, EngineResult(), rules = es)
+        assertEquals(emptyList<SuggestionChip>(), esChips)
+        assertNull(session.unknownWord)
+        val enChips = session.onResult(token, request, EngineResult(), rules = en)
+        assertEquals(
+            listOf(SuggestionChip("O'Connor", SuggestionKind.ADD_WORD)),
+            enChips,
+        )
+        assertEquals("O'Connor", session.unknownWord?.word)
+
+        // A compound composition keeps its tokens and shows the menu/ADD chip.
+        val compoundSession = WordSession()
+        for (c in "deep-research") compoundSession.appendLetter(c.toString())
+        val request2 = SuggestionRequest.ForWord("deep-research", true)
+        val token2 = compoundSession.requestFor(TextContext("deep-research", "", "")).first
+        val chips2 = compoundSession.onResult(token2, request2, EngineResult(), rules = es)
+        assertEquals(listOf(SuggestionChip("deep-research", SuggestionKind.ADD_WORD)), chips2)
+        assertEquals("deep-research", compoundSession.unknownWord?.word)
     }
 }

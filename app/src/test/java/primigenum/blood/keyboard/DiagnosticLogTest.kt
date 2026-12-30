@@ -82,8 +82,55 @@ class DiagnosticLogTest {
             "SETTINGS_EXPORT_FAILED",
             "SETTINGS_IMPORT_FAILED",
             "SETTINGS_CLEAR_FAILED",
+            "SERVICE_DESTROY",
         )
         assertTrue(DiagEvent.entries.map { it.name }.containsAll(required))
+    }
+
+    @Test
+    fun serviceDestroyRoundTripsAndFileCompatibilityToleratesOtherCodes() {
+        val base = now
+        val log = DiagnosticLog(temp.root, ::clock)
+        log.record(
+            DiagEvent.SERVICE_DESTROY,
+            value = 32,
+            detail = ServiceDestroyReason.code(
+                fieldActive = true,
+                traceActive = true,
+                traceSuppressed = false,
+            ),
+        )
+        log.flush()
+        assertEquals(
+            listOf("$base\tSERVICE_DESTROY\t32\t3"),
+            persistedEventLines(eventsFile().readText()),
+        )
+
+        // A file with an unknown future code next to SERVICE_DESTROY loads without error
+        // and skips only the unknown row; the format is additive by enum name.
+        eventsFile().writeText(
+            listOf(
+                "bloodboard-diag-v1",
+                "10\tAPP_START\t32\t0",
+                "11\tFUTURE_CODE\t9\t9",
+                "12\tSERVICE_DESTROY\t32\t5",
+            ).joinToString("\n") + "\n",
+        )
+        val reloaded = DiagnosticLog(temp.root, ::clock).also { it.load() }
+        assertEquals(
+            listOf(
+                "10\tAPP_START\t32\t0",
+                "12\tSERVICE_DESTROY\t32\t5",
+            ),
+            eventLines(reloaded.render(header())),
+        )
+
+        assertEquals(0, ServiceDestroyReason.code(false, false, false))
+        assertEquals(1, ServiceDestroyReason.code(true, false, false))
+        assertEquals(2, ServiceDestroyReason.code(false, true, false))
+        assertEquals(4, ServiceDestroyReason.code(false, false, true))
+        assertEquals(3, ServiceDestroyReason.code(true, true, false))
+        assertEquals(7, ServiceDestroyReason.code(true, true, true))
     }
 
     @Test

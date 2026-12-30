@@ -1398,16 +1398,18 @@ class TypingTraceTest {
         )
         recorder.record(TraceAction.STOP, state())
         recorder.record(TraceAction.STOP, state(), stopReason = "field_end")
-        assertEquals(4, recorder.eventCount())
+        recorder.record(TraceAction.STOP, state(), stopReason = "destroy")
+        assertEquals(5, recorder.eventCount())
 
         val lines = eventLines(recorder.exportText(header()))
-        assertEquals(4, lines.size)
+        assertEquals(5, lines.size)
         assertTrue(lines[0].contains("\"latency_ms\":0,\"outcome\":\"ok\""))
         assertTrue(lines[1].contains("\"failed\":[\"other\",\"delete_surrounding\"]"))
         assertTrue(lines[1].contains("\"decision\":\"other\""))
         assertTrue(lines[1].contains("\"delete_count\":0"))
         assertEquals("{\"t\":0,\"action\":\"STOP\",\"reason\":\"disabled\"}", lines[2])
         assertEquals("{\"t\":0,\"action\":\"STOP\",\"reason\":\"field_end\"}", lines[3])
+        assertEquals("{\"t\":0,\"action\":\"STOP\",\"reason\":\"destroy\"}", lines[4])
     }
 
     @Test

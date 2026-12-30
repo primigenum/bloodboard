@@ -20,7 +20,7 @@ object LearningBlocklistStore {
         val result = ArrayList<String>()
         for (word in words) {
             val key = word.lowercase(Locale.ROOT)
-            if (!LearningStore.isLearnableWord(key)) continue
+            if (!LearningStore.isStoredToken(key)) continue
             if (!seen.add(key)) continue
             result.add(key)
             if (result.size >= MAX_WORDS) break
@@ -43,12 +43,13 @@ object LearningBlocklistStore {
 
     // Invalid words and duplicates leave the list untouched; at MAX_WORDS the oldest
     // entry is dropped so the new word always enters (FIFO).
-    fun add(words: List<String>, word: String): List<String> {
+    fun add(words: List<String>, word: String, rules: PackRules? = null): List<String> {
         val current = normalize(words)
-        val added = normalize(listOf(word)).firstOrNull() ?: return current
-        if (current.contains(added)) return current
+        val key = word.lowercase(Locale.ROOT)
+        if (!LearningStore.isLearnableWord(key, rules)) return current
+        if (current.contains(key)) return current
         val base = if (current.size >= MAX_WORDS) current.drop(1) else current
-        return base + added
+        return base + key
     }
 
     fun load(filesDir: File, packId: String): List<String> = LearningFileGate.withLock {

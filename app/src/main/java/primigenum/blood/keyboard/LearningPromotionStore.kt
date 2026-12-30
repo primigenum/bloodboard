@@ -34,6 +34,9 @@ data class PromotionConfirmResult(
     val evicted: String?,
     val status: PromotionStatus,
     val lexiconChanged: Boolean,
+    // Surface form written to the lexicon when lexiconChanged is true; lets the
+    // service apply the promotion incrementally instead of replaying everything.
+    val promotedWord: String? = null,
 )
 
 object LearningPromotionStore {
@@ -59,18 +62,20 @@ object LearningPromotionStore {
 
     fun fold(word: String): String = word.lowercase(Locale.ROOT)
 
-    // Promotable words are valid lexicon entries made only of letters with 2..32
+    // Promotable words are valid lexicon tokens under the pack rules with 2..32
     // scalars, matching the minimum length of the +Añadir chip. A single letter never
     // gets promoted.
-    fun isValidWord(word: String): Boolean {
-        if (!UserLexiconStore.isValidWord(word)) return false
-        if (!LearningStore.isLearnableWord(word)) return false
+    fun isValidWord(word: String, rules: PackRules? = null): Boolean {
+        if (!UserLexiconStore.isValidWord(word, rules)) return false
         val scalars = word.codePointCount(0, word.length)
         return scalars in 2..UserLexiconStore.MAX_WORD_SCALARS
     }
 
     private fun isValidEntry(entry: PromotionEntry): Boolean {
-        if (!isValidWord(entry.word)) return false
+        // Stored rows stay readable regardless of the current pack rules.
+        if (!LearningStore.isStoredToken(entry.word)) return false
+        val scalars = entry.word.codePointCount(0, entry.word.length)
+        if (scalars !in 2..UserLexiconStore.MAX_WORD_SCALARS) return false
         if (entry.lastSeenEpochDay < 0L) return false
         return when (entry.state) {
             PromotionState.CANDIDATE -> entry.count in 1..PROMOTE_COUNT
@@ -285,9 +290,10 @@ object LearningPromotionStore {
         todayEpochDay: Long,
         knownInPack: Boolean,
         onDiag: (DiagEvent, Int, Int) -> Unit = { _, _, _ -> },
+        rules: PackRules? = null,
     ): PromotionConfirmResult {
         if (!PackCatalog.ID_PATTERN.matches(packId)) return NOOP_RESULT
-        if (!isValidWord(word)) return NOOP_RESULT
+        if (!isValidWord(word, rules)) return NOOP_RESULT
         val key = fold(word)
         if (LearningBlocklistStore.load(filesDir, packId).any { fold(it) == key }) {
             return NOOP_RESULT
@@ -360,7 +366,7 @@ object LearningPromotionStore {
 
         val autoRow = PromotionEntry(candidate.word, PROMOTE_COUNT, todayEpochDay, PromotionState.AUTO)
         if (lexicon.size < UserLexiconStore.MAX_WORDS) {
-            val newLexicon = UserLexiconStore.withWord(lexicon, candidate.word)
+            val newLexicon = UserLexiconStore.withWord(lexicon, candidate.word, rules)
             if (newLexicon.size == lexicon.size) return NOOP_RESULT
             val promotedRows = candidateRows.filterNot { fold(it.word) == key } + autoRow
             if (!UserLexiconStore.save(filesDir, packId, newLexicon)) {
@@ -370,9 +376,15 @@ object LearningPromotionStore {
             if (!saveOrDiag(filesDir, packId, promotedRows, todayEpochDay, lexiconKeys + key, onDiag, 2)) {
                 val reverted = UserLexiconStore.save(filesDir, packId, lexicon)
                 if (!reverted) emitDiag(onDiag, DiagEvent.USER_DATA_SAVE_FAILED, 1, 3)
-                return PromotionConfirmResult(false, null, PromotionStatus.FAILED, !reverted)
+                return PromotionConfirmResult(
+                    false,
+                    null,
+                    PromotionStatus.FAILED,
+                    !reverted,
+                    if (reverted) null else candidate.word,
+                )
             }
-            return PromotionConfirmResult(true, null, PromotionStatus.PROMOTED, true)
+            return PromotionConfirmResult(true, null, PromotionStatus.PROMOTED, true, candidate.word)
         }
 
         // Lexicon full: only auto rows backed by the lexicon can be evicted, never
@@ -391,7 +403,7 @@ object LearningPromotionStore {
         val evictedKey = fold(evictedRow.word)
         val evictedWord = lexicon.firstOrNull { fold(it) == evictedKey } ?: evictedRow.word
         val reduced = UserLexiconStore.withoutWord(lexicon, evictedWord)
-        val newLexicon = UserLexiconStore.withWord(reduced, candidate.word)
+        val newLexicon = UserLexiconStore.withWord(reduced, candidate.word, rules)
         if (newLexicon.size != lexicon.size || newLexicon.none { fold(it) == key }) {
             return NOOP_RESULT
         }
@@ -406,9 +418,15 @@ object LearningPromotionStore {
         if (!saveOrDiag(filesDir, packId, promotedRows, todayEpochDay, newLexiconKeys, onDiag, 2)) {
             val reverted = UserLexiconStore.save(filesDir, packId, lexicon)
             if (!reverted) emitDiag(onDiag, DiagEvent.USER_DATA_SAVE_FAILED, 1, 3)
-            return PromotionConfirmResult(false, null, PromotionStatus.FAILED, !reverted)
+            return PromotionConfirmResult(
+                false,
+                null,
+                PromotionStatus.FAILED,
+                !reverted,
+                if (reverted) null else candidate.word,
+            )
         }
-        return PromotionConfirmResult(true, evictedWord, PromotionStatus.PROMOTED, true)
+        return PromotionConfirmResult(true, evictedWord, PromotionStatus.PROMOTED, true, candidate.word)
     }
 
     private fun saveOrDiag(

@@ -51,7 +51,8 @@ object UserDataManager {
         onDiag: (DiagEvent, Int, Int) -> Unit = { _, _, _ -> },
     ): UserDataSnapshot {
         val scope = validPackId(packId) ?: return emptySnapshot()
-        if (!UserLexiconStore.isValidWord(word)) return load(filesDir, scope, nowEpochDay, onDiag)
+        // Structural check only: stored entries (emoji, apostrophes, legacy tokens) remain deletable.
+        if (!UserLexiconStore.isStorableWord(word)) return load(filesDir, scope, nowEpochDay, onDiag)
         return try {
             val current = UserLexiconStore.load(filesDir, scope)
             val updated = UserLexiconStore.withoutWord(current, word)
@@ -137,9 +138,12 @@ object UserDataManager {
         word: String,
         nowEpochDay: Long = LearningStore.currentEpochDay(),
         onDiag: (DiagEvent, Int, Int) -> Unit = { _, _, _ -> },
+        rules: PackRules? = null,
     ): UserDataSnapshot {
         val scope = validPackId(packId) ?: return emptySnapshot()
-        if (!LearningStore.isLearnableWord(word)) return load(filesDir, scope, nowEpochDay, onDiag)
+        if (!LearningStore.isLearnableWord(word, rules)) {
+            return load(filesDir, scope, nowEpochDay, onDiag)
+        }
         val op = DIAG_VALUE_LEARNING_DELETE
         return try {
             LearningFileGate.withLock {
@@ -147,6 +151,7 @@ object UserDataManager {
                     val blocked = LearningBlocklistStore.add(
                         LearningBlocklistStore.load(filesDir, scope),
                         word,
+                        rules,
                     )
                     val blockedKeys = blocked.toSet()
                     val current = LearningStore.load(filesDir, scope, nowEpochDay, blockedKeys)

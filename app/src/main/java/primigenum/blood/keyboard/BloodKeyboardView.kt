@@ -43,6 +43,9 @@ class BloodKeyboardView(
 
         /** Horizontal slide over the spacebar; positive moves right, negative left. */
         fun onCursorMove(steps: Int)
+
+        /** The modal word menu opened or closed; the service refreshes the window insets. */
+        fun onWordMenuVisibilityChanged(open: Boolean) {}
     }
 
     private val controller = KeyboardController()
@@ -69,7 +72,6 @@ class BloodKeyboardView(
     private val popupTextSize = 18f * density
     private val menuTitleTextSize = 16f * density
     private val menuRowTextSize = 15f * density
-    private val menuPageTextSize = 12f * density
     private val minTextSize = 8f * density
     private val stripHeight = 48f * density
     private val bloodMetrics = BloodKeyboardMetrics.toMetrics(density)
@@ -94,6 +96,7 @@ class BloodKeyboardView(
     private var keysHeight: Int = -1
     private var keysBottomInset: Int = -1
     private var bottomInset: Int = 0
+    private var layoutKeyboardHeight: Int = 0
 
     private var stripSlots: List<SuggestionSlot> = List(SuggestionStrip.SLOT_COUNT) { SuggestionSlot.Empty }
     private var wordMenu: UnknownWordState? = null
@@ -102,16 +105,15 @@ class BloodKeyboardView(
     private var hasDictionary: Boolean = false
     private val activePointers = ActivePointers()
 
-    // Fitted labels are cached per word/page/width so onDraw never re-truncates per frame.
+    // Fitted labels are cached per word/items/window/width so onDraw never re-truncates per frame.
     private var stripWordCacheWord: String? = null
     private var stripWordCacheViewWidth: Int = -1
     private var stripWordLabel: String = ""
     private var menuCacheKey: WordMenuLabelCacheKey? = null
     private var menuTitleLabel: String = ""
-    private var menuPageLabel: String = ""
     private var menuRowLabels: List<String> = emptyList()
     private var menuLayoutCache: WordMenuLayout? = null
-    private var menuLayoutPage: Int = -1
+    private var menuLayoutScroll: Float = -1f
     private var menuLayoutItems: Int = -1
     private var menuLayoutWidth: Int = -1
     private var menuLayoutHeight: Int = -1
@@ -314,7 +316,7 @@ class BloodKeyboardView(
      * Sets the three-slot strip and optional unknown-word menu state on the main thread.
      * Slots normalize to three entries; the unknown word stays active only while
      * suggestions are enabled, its menu is non-empty and slot 0 is the unknown-word
-     * indicator. Any strip change closes the menu, resets page/pressed state and cancels
+     * indicator. Any strip change closes the menu, resets scroll/pressed state and cancels
      * active strip gestures; the strip area stays reserved so keyboard height and key
      * positions never change.
      */
@@ -348,9 +350,15 @@ class BloodKeyboardView(
     }
 
     private fun resetWordMenu() {
-        wordMenuUi = WordMenuInteraction.close()
+        updateWordMenuUi(WordMenuInteraction.close())
         wordMenuPointerId = null
         menuCacheKey = null
+    }
+
+    private fun updateWordMenuUi(next: WordMenuUiState) {
+        val wasOpen = wordMenuUi.open
+        wordMenuUi = next
+        if (wasOpen != next.open) listener.onWordMenuVisibilityChanged(next.open)
     }
 
     /** Whether a valid installed pack is loaded; without one the strip shows the empty-pack notice. */
@@ -372,18 +380,44 @@ class BloodKeyboardView(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val desiredHeight =
+        val desiredKeyboardHeight =
             KeyboardLayout.desiredHeight(metrics, layoutId, languageKeyVisible) + bottomInset
+        val desiredHeight =
+            desiredKeyboardHeight + ImeWindowGeometry.headroomPx(density)
         val minWidth = (320f * density).toInt()
         val measuredWidth = resolveSize(minWidth, widthMeasureSpec)
         val measuredHeight = resolveSize(desiredHeight, heightMeasureSpec)
+        // The keyboard keeps its desired height anchored at the bottom; the head-room
+        // takes the slack and collapses when the window is clamped below that height.
+        layoutKeyboardHeight = desiredKeyboardHeight
         setMeasuredDimension(measuredWidth, measuredHeight)
     }
+
+    /** Keyboard height anchored at the bottom of the view (strip, keys and bottom inset). */
+    fun keyboardHeight(): Int = layoutKeyboardHeight.coerceAtMost(height).coerceAtLeast(0)
+
+    /** Transparent area above the keyboard where the unknown-word panel is drawn. */
+    private fun headroomHeight(): Int = (height - keyboardHeight()).coerceAtLeast(0)
+
+    /** Whether the modal unknown-word menu is open; drives the window touchable region. */
+    fun wordMenuOpen(): Boolean = wordMenuUi.open
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         clearKeysCache()
         keysBottomInset = -1
+        // A shrunk head-room (rotation or window resize) may leave no usable row; close
+        // instead of keeping an empty modal that still captures every touch.
+        if (wordMenuUi.open) {
+            val layout = wordMenuLayout()
+            if (layout == null || !WordMenuGeometry.isUsable(layout)) {
+                resetWordMenu()
+                invalidate()
+            } else if (layout.scrollOffset != wordMenuUi.scrollOffset) {
+                updateWordMenuUi(wordMenuUi.copy(scrollOffset = layout.scrollOffset))
+                invalidate()
+            }
+        }
     }
 
     private fun clearKeysCache() {
@@ -399,7 +433,7 @@ class BloodKeyboardView(
 
     private fun ensureKeys() {
         val w = width
-        val h = height
+        val h = keyboardHeight()
         if (w <= 0 || h <= 0 || h.toFloat() <= stripHeight + bottomInset) {
             keys = emptyList()
             return
@@ -515,37 +549,49 @@ class BloodKeyboardView(
 
     private fun wordMenuLayout(): WordMenuLayout? {
         val menu = wordMenu ?: return null
-        if (width <= 0 || height <= 0) return null
+        val headroom = headroomHeight()
+        if (width <= 0 || headroom <= 0) return null
         val itemCount = menu.menu.size
-        val page = wordMenuUi.page
+        val scrollOffset = wordMenuUi.scrollOffset
         val cached = menuLayoutCache
         if (cached != null &&
-            menuLayoutPage == page &&
+            menuLayoutScroll == scrollOffset &&
             menuLayoutItems == itemCount &&
             menuLayoutWidth == width &&
-            menuLayoutHeight == height
+            menuLayoutHeight == headroom
         ) {
             return cached
         }
-        val anchor = KeyRect(0f, 0f, width.toFloat() / SuggestionStrip.SLOT_COUNT, stripHeight)
-        val layout = WordMenuGeometry.layout(
-            anchor = anchor,
+        val layout = ImeWindowGeometry.menuLayout(
             itemCount = itemCount,
             viewWidth = width.toFloat(),
-            viewHeight = height.toFloat(),
+            headroomHeight = headroom.toFloat(),
             density = density,
-            page = page,
+            scrollOffset = scrollOffset,
         )
         menuLayoutCache = layout
-        menuLayoutPage = page
+        menuLayoutScroll = scrollOffset
         menuLayoutItems = itemCount
         menuLayoutWidth = width
-        menuLayoutHeight = height
+        menuLayoutHeight = headroom
         return layout
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (wordMenuUi.open) return handleWordMenuTouch(event)
+        val headroom = headroomHeight().toFloat()
+        if (headroom <= 0f) return handleKeyboardTouch(event)
+        // Keyboard routing works in keyboard-local coordinates; the head-room sits at
+        // the top of the view, so keyboard touches are shifted up by its height.
+        event.offsetLocation(0f, -headroom)
+        return try {
+            handleKeyboardTouch(event)
+        } finally {
+            event.offsetLocation(0f, headroom)
+        }
+    }
+
+    private fun handleKeyboardTouch(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 // A fresh down starts a new gesture; drop anything left from a stale stream.
@@ -624,7 +670,7 @@ class BloodKeyboardView(
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                wordMenuUi = WordMenuInteraction.close()
+                dispatchWordMenuTouch(WordMenuTouchPhase.CANCEL, event.x, event.y)
                 wordMenuPointerId = null
                 invalidate()
                 return true
@@ -641,9 +687,17 @@ class BloodKeyboardView(
             invalidate()
             return
         }
-        val outcome = WordMenuInteraction.dispatch(wordMenuUi, phase, layout, menu.menu, x, y)
+        val outcome = WordMenuInteraction.dispatch(
+            wordMenuUi,
+            phase,
+            layout,
+            menu.menu,
+            x,
+            y,
+            touchSlop,
+        )
         if (!outcome.consumed) return
-        wordMenuUi = outcome.state
+        updateWordMenuUi(outcome.state)
         if (!wordMenuUi.open) wordMenuPointerId = null
         when (val action = outcome.action) {
             WordMenuTouchAction.None, WordMenuTouchAction.Dismiss -> Unit
@@ -676,7 +730,7 @@ class BloodKeyboardView(
             left = 0f,
             top = stripHeight,
             right = width.toFloat(),
-            bottom = height.toFloat() - bottomInset,
+            bottom = keyboardHeight().toFloat() - bottomInset,
         )
         val hit = KeyboardLayout.touchHitTest(keys, x, y, keyArea) ?: return
         activePointers.get(pointerId)?.let { removePointer(it) }
@@ -717,7 +771,7 @@ class BloodKeyboardView(
                                 anchor = anchor.rect,
                                 count = labels.size,
                                 viewWidth = width.toFloat(),
-                                viewHeight = height.toFloat(),
+                                viewHeight = keyboardHeight().toFloat(),
                                 density = density,
                                 cellWidth = PopupGeometry.cellWidth(labels, density),
                             )
@@ -861,8 +915,11 @@ class BloodKeyboardView(
         if (popup != null) return
         val opened = WordMenuInteraction.open(menu, suggestionsEnabled)
         if (!opened.open) return
+        // A head-room too short for one row never opens a dead menu.
+        val layout = wordMenuLayout() ?: return
+        if (!WordMenuGeometry.isUsable(layout)) return
         clearGesture()
-        wordMenuUi = opened
+        updateWordMenuUi(opened)
         wordMenuPointerId = null
     }
 
@@ -902,16 +959,30 @@ class BloodKeyboardView(
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(palette.background)
+        val headroom = headroomHeight()
+        val keyboardHeight = keyboardHeight()
+        // Only the keyboard area paints its background; the head-room stays
+        // transparent so the app behind shows around the menu panel.
+        rect.set(0f, headroom.toFloat(), width.toFloat(), (headroom + keyboardHeight).toFloat())
+        fillPaint.color = palette.background
+        canvas.drawRect(rect, fillPaint)
+        // Keyboard drawing keeps its local coordinates below the head-room.
+        canvas.save()
+        canvas.translate(0f, headroom.toFloat())
         drawSuggestionStrip(canvas)
         ensureKeys()
         for (positioned in keys) drawKey(canvas, positioned)
         val currentPopup = popup
         if (currentPopup != null) drawPopup(canvas, currentPopup)
+        canvas.restore()
         val menu = wordMenu
         if (menu != null && wordMenuUi.open) {
             val layout = wordMenuLayout()
-            if (layout != null) drawWordMenu(canvas, layout, menu, wordMenuUi)
+            if (layout == null || !WordMenuGeometry.isUsable(layout)) {
+                resetWordMenu()
+            } else {
+                drawWordMenu(canvas, layout, menu, wordMenuUi)
+            }
         }
     }
 
@@ -1502,9 +1573,9 @@ class BloodKeyboardView(
     }
 
     /**
-     * Draws the unknown-word menu overlay after the keyboard: rounded panel, truncated
-     * word title with the wavy underline, page indicator, visible rows (ADD_WORD accented,
-     * DISMISS muted, pressed row highlighted) and pagination buttons when present.
+     * Draws the unknown-word menu overlay after the keyboard: rounded panel, fixed
+     * truncated word title with the wavy underline and the rows scrolled and clipped to
+     * the viewport (ADD_WORD accented, DISMISS muted, pressed row highlighted).
      */
     private fun drawWordMenu(
         canvas: Canvas,
@@ -1524,8 +1595,6 @@ class BloodKeyboardView(
         updateMenuLabelCache(layout, menu)
         drawWordMenuTitle(canvas, layout)
         drawWordMenuRows(canvas, layout, menu, ui)
-        drawMenuNavButton(canvas, layout.prevPage, "\u2039", ui.pressedNav == WordMenuNav.PREV)
-        drawMenuNavButton(canvas, layout.nextPage, "\u203a", ui.pressedNav == WordMenuNav.NEXT)
     }
 
     private fun drawWordMenuTitle(canvas: Canvas, layout: WordMenuLayout) {
@@ -1547,16 +1616,6 @@ class BloodKeyboardView(
                 (WordUnderline.AMPLITUDE_DP + 0.5f) * density
             drawWaveUnderline(canvas, textLeft, waveEnd, waveY, palette.wordUnderline)
         }
-        if (menuPageLabel.isNotEmpty()) {
-            menuTextPaint.typeface = typefaces.bodyMedium
-            menuTextPaint.textSize = menuPageTextSize
-            menuTextPaint.textAlign = Paint.Align.RIGHT
-            menuTextPaint.color = palette.stripMutedText
-            val pageBaseline = title.top + title.height / 2f -
-                (menuTextPaint.ascent() + menuTextPaint.descent()) / 2f
-            canvas.drawText(menuPageLabel, title.right - titlePadX, pageBaseline, menuTextPaint)
-            menuTextPaint.textAlign = Paint.Align.LEFT
-        }
     }
 
     private fun drawWordMenuRows(
@@ -1565,11 +1624,16 @@ class BloodKeyboardView(
         menu: UnknownWordState,
         ui: WordMenuUiState,
     ) {
+        val viewport = layout.viewport
+        if (viewport.width <= 0f || viewport.height <= 0f) return
         menuTextPaint.typeface = typefaces.bodyMedium
         menuTextPaint.textSize = menuRowTextSize
         menuTextPaint.textAlign = Paint.Align.LEFT
         val rowPadX = 4f * density
         val separatorGap = WordMenuGeometry.GAP_DP * density
+        // Partially scrolled rows keep their full-height rects; clip them to the viewport.
+        val save = canvas.save()
+        canvas.clipRect(viewport.left, viewport.top, viewport.right, viewport.bottom)
         var rowIndex = 0
         while (rowIndex < layout.rows.size) {
             val row = layout.rows[rowIndex]
@@ -1610,33 +1674,7 @@ class BloodKeyboardView(
             }
             rowIndex++
         }
-    }
-
-    private fun drawMenuNavButton(
-        canvas: Canvas,
-        button: KeyRect?,
-        label: String,
-        pressed: Boolean,
-    ) {
-        if (button == null || button.width <= 0f || button.height <= 0f) return
-        if (pressed) {
-            rect.set(
-                button.left + strokeWidth,
-                button.top + strokeWidth,
-                button.right - strokeWidth,
-                button.bottom - strokeWidth,
-            )
-            fillPaint.color = palette.popupSelectedFill
-            canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
-        }
-        menuTextPaint.typeface = typefaces.bodyMedium
-        menuTextPaint.textSize = menuTitleTextSize
-        menuTextPaint.textAlign = Paint.Align.CENTER
-        menuTextPaint.color = if (pressed) palette.popupSelectedText else palette.popupText
-        val baseline = button.top + button.height / 2f -
-            (menuTextPaint.ascent() + menuTextPaint.descent()) / 2f
-        canvas.drawText(label, button.centerX, baseline, menuTextPaint)
-        menuTextPaint.textAlign = Paint.Align.LEFT
+        canvas.restoreToCount(save)
     }
 
     private fun updateMenuLabelCache(layout: WordMenuLayout, menu: UnknownWordState) {
@@ -1645,22 +1683,12 @@ class BloodKeyboardView(
         menuCacheKey = key
         val firstRowWidth = key.rowWidth
         val measure: (String) -> Float = { candidate -> menuTextPaint.measureText(candidate) }
-        val pageText = if (layout.pageCount > 1) "${layout.page + 1}/${layout.pageCount}" else ""
-        menuPageLabel = pageText
         val titlePadX = 2f * density
         val titleAvailable = (layout.title.width - 2f * titlePadX).coerceAtLeast(0f)
-        val pageWidth = if (pageText.isEmpty()) {
-            0f
-        } else {
-            menuTextPaint.typeface = typefaces.bodyMedium
-            menuTextPaint.textSize = menuPageTextSize
-            menuTextPaint.measureText(pageText) + 6f * density
-        }
         menuTextPaint.typeface = typefaces.bodyBold
         menuTextPaint.textSize = menuTitleTextSize
-        val wordAvailable = (titleAvailable - pageWidth).coerceAtLeast(0f)
         menuTitleLabel = if (layout.title.width > 0f) {
-            WordTextFit.fit(menu.word, wordAvailable, measure)
+            WordTextFit.fit(menu.word, titleAvailable, measure)
         } else {
             ""
         }
