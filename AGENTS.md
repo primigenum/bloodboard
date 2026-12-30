@@ -630,8 +630,8 @@ por epoch, sin cruzar epochs). El replay `scripts/replay_traces.ts --recorded` e
 v2 usa solo chips de `RESULT` con `outcome=ok` (v1 conserva los de `LETTER`).
 
 Identidad: `primigenum.blood.keyboard`, servicio
-`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.32-blood`,
-`versionCode 33`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
+`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.33-blood`,
+`versionCode 34`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
 
 ## Estructura
 
@@ -702,7 +702,7 @@ Desde la raiz del repo (el wrapper de Gradle 8.9 esta incluido):
 ```
 
 El rebuild limpio en una copia sin `build/`, `app/build/`, `.gradle/` ni `.kotlin/` debe dar
-APKs y `mapping.txt` byte-identicos (0.1.30-blood, 0.1.31-blood y 0.1.32-blood verificados).
+APKs y `mapping.txt` byte-identicos (0.1.30-blood, 0.1.31-blood, 0.1.32-blood y 0.1.33-blood verificados).
 
 - La primera build necesita red para bajar AGP 8.7.3, Kotlin 2.4.0 y JUnit; despues
   `--offline` funciona.
@@ -713,34 +713,33 @@ APKs y `mapping.txt` byte-identicos (0.1.30-blood, 0.1.31-blood y 0.1.32-blood v
 - SDK Android: `ANDROID_HOME`/`ANDROID_SDK_ROOT` o `local.properties` (ignorado por
   git). El CI usa JDK 17, `platforms;android-35` y `build-tools;35.0.0`.
 - Emulador/debug: instala
-  `app/build/outputs/apk/debug/bloodboard-0.1.32-blood-debug.apk`, activa
+  `app/build/outputs/apk/debug/bloodboard-0.1.33-blood-debug.apk`, activa
   `primigenum.blood.keyboard/.TecladoBloodService` con `ime enable`/`ime set` y abre
   `DebugActivity` (`am start -n primigenum.blood.keyboard/.DebugActivity`). El
   stub x86_64 no ejecuta prediccion real.
 - `libblood_jni.so` arm64: sigue la receta comentada en `jni/Android.mk` (NDK r28c;
   `NDK_LIBS_OUT` en un directorio temporal y copiar solo `libblood_jni.so` a
   `app/src/main/jniLibs/arm64-v8a/`, conservando el prebuilt `libteclado_blood.so`).
-- Verificacion del APK liberado 0.1.32 (`bloodboard-0.1.32-blood.apk`, 1264337 B, sha256
-  `05a3aacb4273b4e49ff7dde131527ad18de53b42651c64a468f44791ee86ef2c`): `aapt2
+- Verificacion del APK liberado 0.1.33 (`bloodboard-0.1.33-blood.apk`, 1270289 B, sha256
+  `1ddeafc8c29b974ff8998efce335e83e0167775fd808b7295fe9726b52751cde`): `aapt2
   dump permissions` (solo `package: primigenum.blood.keyboard`, 0 permisos),
-  `aapt2 dump badging` (`versionCode='33' versionName='0.1.32-blood'`, minSdk 28,
+  `aapt2 dump badging` (`versionCode='34' versionName='0.1.33-blood'`, minSdk 28,
   `targetSdk 35`, `ime`, `arm64-v8a`), `apksigner verify --min-sdk-version 26
   --verbose --print-certs` (v2/v3, certificado release `10dd1213…256f`, huella
   completa `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
   `zipalign -c -P 16 4` (release y debug OK), `unzip -l` (42 ficheros, 1 dex
-  `classes.dex` 389368 B sha256
-  `cd87a7f2f1d72c3fc536e14df5443abc563ecb8423c97cefa6262ebf6358e856`, sin packs
-  ni `DebugActivity`; debug `bloodboard-0.1.32-blood-debug.apk` 4705296 B sha256
-  `ed8df74afbd9d2bd3e6a1bf791cf7e18f4d8fb8df216a55b521cbbc9a2b691a8` con 45
-  ficheros, 3 dex `2626000`/`9476`/`1006680` B y stub x86_64) y libs/catalog con
-  hashes exactos (`libteclado_blood.so` `0f2a27a4…` 459312 B, el del APK publicado
-  anterior al wire con origen; la lib actual del repo usa 465264 B `5de21481…`,
+  `classes.dex` 391896 B sha256
+  `2e2bb1ed1938a028ec874e0ef35c4b79a394d314abd4a9c692dc8051b7ac0c75`, sin packs
+  ni `DebugActivity`; debug `bloodboard-0.1.33-blood-debug.apk` 4721680 B sha256
+  `4a285a1d8cb4aa3eafb913562c5b08950159fcdd7c9a3219232e1a3bf254b7bd` con 45
+  ficheros, 3 dex `2626000`/`9476`/`1019040` B y stub x86_64) y libs/catalog con
+  hashes exactos (`libteclado_blood.so` `5de21481…` 465264 B,
   `libblood_jni.so` `5c163372…` 13568 B, stub `19f7f14a…`/`0ff4d5a1…`,
-  `catalog.json` `240d2af2…` 1848 B); `mapping.txt` 2989308 B sha256
-  `0331a88377ad5f2a1972e0482fcd07ac65bf0092be97a4cfcd64b5bdf69af590`. Rebuild
+  `catalog.json` `240d2af2…` 1848 B); `mapping.txt` 3005711 B sha256
+  `c36bf50a21bb4d9eee31b01b4b8fd6f783f3edb688b8ca150285e8e7f970d448`. Rebuild
   limpio byte-identico (APKs release/debug y mapping) verificado en copia limpia
-  (evidencia en `~/.cache/tmp/opencode/release-0132/clean`); copia firmada en
-  `artifacts/bloodboard-0.1.32-blood.apk`.
+  (evidencia en `~/.cache/tmp/opencode/tarea-15b/`); copia firmada en
+  `artifacts/bloodboard-0.1.33-blood.apk`.
 - El repo core se valida con Bun: `bun scripts/validate_packs.ts` (manifiestos,
   hashes de payloads y zips publicados).
 
