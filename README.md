@@ -14,14 +14,14 @@ la app no tiene permiso `INTERNET` ni codigo de red.
 |---|---|
 | Paquete | `primigenum.blood.keyboard` |
 | Servicio IME | `primigenum.blood.keyboard/.TecladoBloodService` |
-| Version | `0.1.31-blood` (versionCode `32`) |
+| Version | `0.1.32-blood` (versionCode `33`) |
 | ABI de la release | `arm64-v8a` |
 | Android | minSdk 28 (Android 9), targetSdk 35, compileSdk 35 |
 | Permisos | ninguno (sin `INTERNET`) |
-| APK release | `bloodboard-0.1.31-blood.apk`, 1314545 bytes |
-| SHA-256 del APK | `0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb` |
-| APK debug | `bloodboard-0.1.31-blood-debug.apk`, 4720644 bytes, SHA-256 `5eaf2c448e8ebca36045be94bb89d678ec956968bc7dd24ce2e65ba9cb349b0f` |
-| `mapping.txt` release | 2853008 bytes, SHA-256 `728b4de70654dfa4c0a5edd64471a21968a6b60802bf0dd36789fe0a3684841a` |
+| APK release | `bloodboard-0.1.32-blood.apk`, 1264337 bytes |
+| SHA-256 del APK | `05a3aacb4273b4e49ff7dde131527ad18de53b42651c64a468f44791ee86ef2c` |
+| APK debug | `bloodboard-0.1.32-blood-debug.apk`, 4705296 bytes, SHA-256 `ed8df74afbd9d2bd3e6a1bf791cf7e18f4d8fb8df216a55b521cbbc9a2b691a8` |
+| `mapping.txt` release | 2989308 bytes, SHA-256 `0331a88377ad5f2a1972e0482fcd07ac65bf0092be97a4cfcd64b5bdf69af590` |
 | Pack ES del catalogo | `0.2.3` (`es-0.2.3.zip`, 727687 bytes) |
 | Licencia | MIT-0 (ver `LICENSE` y `NOTICE`) |
 
@@ -31,7 +31,7 @@ La distribucion son releases de GitHub en `primigenum/bloodboard`. Hacen falta
 varias porque las URLs de los packs llevan la version del pack y estan fijadas
 dentro del catalogo embebido en el APK:
 
-- `v0.1.0`: APK release `0.1.31-blood`, packs EN/RU 0.1.0, `catalog.json` y `SHA256SUMS`; `0.1.30-blood` queda como historico.
+- `v0.1.0`: APK release `0.1.32-blood`, packs EN/RU 0.1.0, `catalog.json` y `SHA256SUMS`; `0.1.31-blood` queda como historico.
 - `v0.2.1`: historico, pack ES 0.2.1, `catalog.json` y `SHA256SUMS`.
 - `v0.2.2`: historico, pack ES 0.2.2, `catalog.json` y `SHA256SUMS`.
 - `v0.2.3`: pack ES 0.2.3, `catalog.json` y `SHA256SUMS`.
@@ -47,14 +47,14 @@ Paginas de release:
 
 | Fichero | Bytes | SHA-256 | URL |
 |---|---|---|---|
-| `bloodboard-0.1.31-blood.apk` | 1314545 | `0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.31-blood.apk` |
+| `bloodboard-0.1.32-blood.apk` | 1264337 | `05a3aacb4273b4e49ff7dde131527ad18de53b42651c64a468f44791ee86ef2c` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.32-blood.apk` |
 | `en-0.1.0.zip` | 273436 | `725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip` |
 | `ru-0.1.0.zip` | 307024 | `ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip` |
 | `catalog.json` | 1848 | `240d2af26446bea2c6a4c8608388c931d8e31571d9855a42a3c8f8f2c97c1d28` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/catalog.json` |
-| `SHA256SUMS` | 331 | `b71d3af5faf93efe9c957a13fbea423a834ae25895c1f767c990fa1cdc91a3e3` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/SHA256SUMS` |
+| `SHA256SUMS` | 331 | `d0436de1e5e1162bb7cf35a779548fa39601e0a636d97ba402aa64e764a9e6a2` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/SHA256SUMS` |
 
-La APK anterior `bloodboard-0.1.30-blood.apk` (1314541 bytes, SHA-256
-`902f992dde2a4d51bbe3aafc074f2e350e409db4e557f6a7cbec8b15b333597d`) queda como
+La APK anterior `bloodboard-0.1.31-blood.apk` (1314545 bytes, SHA-256
+`0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb`) queda como
 historico y ya no es el asset activo de `v0.1.0`.
 
 ### Assets de `v0.2.2` (historico)
@@ -77,12 +77,13 @@ embebido en el APK): lista los tres packs con id, version, layout, tamano,
 SHA-256, licencia y URL de descarga; el pack ES vigente es `0.2.3` (lexico de
 25509 palabras, 135081 n-gramas, 2096687 bytes de `ngrams.txt`). La app no
 descarga nada: los zips se bajan con el navegador o con `gh`/`curl` y se importan
-desde Ajustes. Los assets de `v0.1.0` y `v0.2.3` ya estan publicados en los
-releases de GitHub `v0.1.0` y `v0.2.3`; las filas de `v0.2.1`/`v0.2.2` son
+desde Ajustes. Los assets de `v0.2.3` ya estan publicados en el release `v0.2.3`;
+la fila de `v0.1.0` publica la APK `0.1.32-blood` en el release `v0.1.0` (sustituye
+como asset activo a `0.1.31-blood`); las filas de `v0.2.1`/`v0.2.2` son
 historicas, no se publicaron y se conservan como referencia. Copias locales para
 desarrollo en `teclado_blood_core/build/packs/es-0.2.3.zip`,
-`teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.1.31-blood.apk` y
-`teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.1.31-blood-debug.apk`.
+`teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.1.32-blood.apk` y
+`teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.1.32-blood-debug.apk`.
 
 ### Verificar integridad
 
@@ -102,7 +103,7 @@ Salida esperada: todas las lineas indican coincidencia (en locale ingles
 `OK`; en espanol `La suma coincide`):
 
 ```text
-bloodboard-0.1.31-blood.apk: OK
+bloodboard-0.1.32-blood.apk: OK
 catalog.json: OK
 en-0.1.0.zip: OK
 ru-0.1.0.zip: OK
@@ -113,8 +114,8 @@ es-0.2.3.zip: OK
 Alternativa con `curl` para un fichero concreto:
 
 ```sh
-curl -fL -O https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.31-blood.apk
-sha256sum bloodboard-0.1.31-blood.apk
+curl -fL -O https://github.com/primigenum/bloodboard/releases/download/v0.1.0/bloodboard-0.1.32-blood.apk
+sha256sum bloodboard-0.1.32-blood.apk
 ```
 
 El SHA-256 debe ser exactamente el de la tabla. Si no coincide, borra el fichero y
@@ -126,7 +127,7 @@ Requisito: Android 9 o superior en un dispositivo `arm64-v8a` y `adb` con el
 dispositivo autorizado (`adb devices` debe mostrar `<serial> device`).
 
 ```sh
-adb install -r bloodboard-0.1.31-blood.apk
+adb install -r bloodboard-0.1.32-blood.apk
 # Success
 adb shell ime enable primigenum.blood.keyboard/.TecladoBloodService
 adb shell ime set primigenum.blood.keyboard/.TecladoBloodService
@@ -150,7 +151,7 @@ en un dispositivo limpio.
 
 ## Instalacion manual (personas)
 
-1. Descarga `bloodboard-0.1.31-blood.apk` desde la pagina del release `v0.1.0`
+1. Descarga `bloodboard-0.1.32-blood.apk` desde la pagina del release `v0.1.0`
    (`https://github.com/primigenum/bloodboard/releases/tag/v0.1.0`) en el navegador
    del movil.
 2. Toca el `.apk` descargado. Si Android pide permiso para instalar apps
@@ -299,7 +300,8 @@ en un dispositivo limpio.
   (2 a 32 letras, motor listo y pack activo, fuera de campos de contraseña o
   restringidos), el hueco izquierdo de la franja muestra la palabra con subrayado
   rojo ondulado en lugar de `+ Añadir`, y centro/derecha muestran hasta dos chips
-  rápidos (sin `+ Añadir`). Tocar ese chip abre sobre el teclado un menú con el
+  rápidos del motor y, si queda hueco (0-1 chips del motor), el chip
+  `+ Añadir «palabra»`. Tocar ese chip abre sobre el teclado un menú con el
   título subrayado, todas las correcciones, splits y prefijos del motor sin
   duplicados, la fila «Añadir «palabra» al diccionario» (con el mismo gating que
   `+ Añadir`, aunque no quede hueco en la franja) y «Desistir»; se cierra al tocar
@@ -429,29 +431,38 @@ en un dispositivo limpio.
   **DIAGNÓSTICO** reúne el registro técnico local y las trazas de escritura:
   explica que nada se envía y que se pueden exportar o borrar, y muestra el resumen
   (`Diagnóstico: N eventos / B` y `Trazas: activadas|desactivadas · N eventos / B`).
-  **Exportar diagnóstico** pide aceptar el aviso de texto plano sin cifrar (solo
-  códigos e importes técnicos, sin tu texto) y abre el selector SAF
-  (`bloodboard-diagnostico.txt`, cabecera `bloodboard-diag-v1`). El interruptor
-  **Grabar trazas de escritura (incluye lo que escribes)** está desactivado por
-  defecto; al activarlo pide confirmación de que se guardarán en el móvil, en texto
-  plano sin cifrar, los caracteres, palabras, composiciones, sugerencias y
-  predicciones (en campos de contraseña no se graba), y se aplica al instante en el
-  teclado; desactivarlo detiene la grabación sin confirmación. **Exportar trazas**
-  pide el mismo aviso (cualquiera podrá leer lo escrito) y, si no hay eventos, avisa
-  sin crear fichero; si hay, abre SAF (`bloodboard-trazas.jsonl`, JSONL
-  `bloodboard-traces-v2`). **Borrar** pide confirmación y borra el diagnóstico y las
-  trazas guardados en el móvil (también la memoria del teclado) sin tocar
-  diccionarios, aprendizaje ni ajustes. Los datos viven solo en
-  `filesDir/teclado_blood/diag/events.tsv` (diagnóstico: códigos `DiagEvent` e
-  enteros, máximo 500 eventos / 64 KiB) y
+  En la cabecera, siempre visible, el botón **Compartir diagnóstico y trazas** pide
+  confirmación de texto plano que avisa si se envían trazas (cancelar no escribe ni
+  abre selector); prepara fuera del hilo principal los textos en `cacheDir/share/`
+  (`bloodboard-diagnostico.txt` y, solo si hay trazas con eventos >0,
+  `bloodboard-trazas.jsonl`), limpia solo esos dos ficheros y abre el selector del
+  sistema (`ACTION_SEND_MULTIPLE` con ambos, o `ACTION_SEND` si solo va el
+  diagnóstico) con el proveedor propio `ShareExportProvider` (authority
+  `primigenum.blood.keyboard.share`, `exported=false`, `grantUriPermissions=true`,
+  `type=text/plain`, solo lectura de esos dos nombres). **Exportar diagnóstico** pide
+  aceptar el aviso de texto plano sin cifrar (solo códigos e importes técnicos, sin
+  tu texto) y abre el selector SAF (`bloodboard-diagnostico.txt`, cabecera
+  `bloodboard-diag-v1`). **Exportar trazas** pide el mismo aviso (cualquiera podrá
+  leer lo escrito) y, si no hay eventos, avisa sin crear fichero; si hay, abre SAF
+  (`bloodboard-trazas.jsonl`, JSONL `bloodboard-traces-v2`). **Borrar** pide
+  confirmación y borra el diagnóstico y las trazas guardados en el móvil (también la
+  memoria del teclado) sin tocar diccionarios, aprendizaje ni ajustes. Al final, el
+  interruptor **Grabar trazas de escritura (incluye lo que escribes)** está
+  desactivado por defecto; al activarlo pide confirmación de que se guardarán en el
+  móvil, en texto plano sin cifrar, los caracteres, palabras, composiciones,
+  sugerencias y predicciones (en campos de contraseña no se graba), y se aplica al
+  instante en el teclado; desactivarlo detiene la grabación sin confirmación. Los
+  datos viven solo en `filesDir/teclado_blood/diag/events.tsv` (diagnóstico: códigos
+  `DiagEvent` e enteros, máximo 500 eventos / 64 KiB) y
   `filesDir/teclado_blood/traces/traces.jsonl` (trazas opt-in: máximo 20 000
   eventos / 8 MiB, campos de texto truncados). El formato v2 mantiene `START`,
   `LETTER`, `BOUNDARY`, `BACKSPACE`, `CHIP`, `ADD_WORD`, `COMMIT`, `SELECTION` y
-  `STOP` (con `reason` `field_end` al cerrar campo o `disabled` al desactivar las
-  trazas) y añade `RESULT` (fin de petición al motor con `request`, `request_id`,
-  `latency_ms`, `outcome` `ok`/`stale`/`error`/`cancelled`, palabra, composición y
-  chips mostrados) y `HOST` (resultado de operaciones al host: `chip_apply`,
-  `sync_composition` o `reset_composition`, con `ok`, fallo e importe). `RESULT`,
+  `STOP` (con `reason` `field_end` al cerrar campo, `disabled` al desactivar las
+  trazas o `destroy` al destruir el servicio) y añade `RESULT` (fin de petición al
+  motor con `request`, `request_id`, `latency_ms`, `outcome`
+  `ok`/`stale`/`error`/`cancelled`, palabra, composición y chips mostrados) y
+  `HOST` (resultado de operaciones al host: `chip_apply`, `sync_composition` o
+  `reset_composition`, con `ok`, fallo e importe). `RESULT`,
   `HOST` y `STOP` no releen el campo ni guardan texto nuevo. Un fichero
   `bloodboard-traces-v1` se sigue leyendo y se reescribe como v2 en el siguiente
   volcado; el volcado es diferido (750 ms) y en segundo plano, con escritura
@@ -523,11 +534,11 @@ en un dispositivo limpio.
 - **Ajustes**: se abre solo desde el popup de **Intro** (mantener pulsado); la
   franja de sugerencias no tiene boton de engranaje y los chips usan todo el ancho.
 
-### Prueba en movil (0.1.31-blood)
+### Prueba en movil (0.1.32-blood)
 
 Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+):
 
-1. Instala `bloodboard-0.1.31-blood.apk` (con ADB o manualmente) y activa
+1. Instala `bloodboard-0.1.32-blood.apk` (con ADB o manualmente) y activa
    BloodBoard como teclado. En Ajustes -> pack ES debe aparecer `Instalado 0.2.3`.
 2. Escribe `hol` en un campo de texto y comprueba que la franja muestra `hola` en
    el hueco central; escribe `hola q` y `hola que t` para ver los prefijos de la
@@ -716,8 +727,9 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
 44. Abre Ajustes y comprueba que tras **APRENDIZAJE LOCAL** y antes de **CREDITOS**
     aparece la tarjeta **DIAGNÓSTICO** con su introducción, el resumen
     `Diagnóstico: N eventos / B` y `Trazas: desactivadas · N eventos / B`, el botón
-    **Exportar diagnóstico**, el interruptor **Grabar trazas de escritura (incluye
-    lo que escribes)** desactivado, y los botones **Exportar trazas** y **Borrar**.
+    de cabecera **Compartir diagnóstico y trazas** siempre visible, los botones
+    **Exportar diagnóstico**, **Exportar trazas** y **Borrar**, y al final el
+    interruptor **Grabar trazas de escritura (incluye lo que escribes)** desactivado.
 45. Pulsa **Exportar diagnóstico**, acepta el aviso de texto plano y elige Descargas
     en el selector SAF: debe guardarse `bloodboard-diagnostico.txt` con cabecera
     `bloodboard-diag-v1` (líneas de versión/API/ABI/pack/motor y eventos TSV con
@@ -734,13 +746,14 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
     `bloodboard-traces-v2` y eventos con `START`, `LETTER`, `CHIP`, `COMMIT`,
     `RESULT` (latencia y resultado de cada petición, con chips mostrados) y `HOST`
     (resultado de aplicar chips o sincronizar composición); al salir del campo debe
-    aparecer `STOP` con `reason` `field_end` y al desactivar el interruptor `STOP`
-    con `reason` `disabled`; el texto del campo normal aparece en las trazas, pero
-    nada escrito en el campo de contraseña debe aparecer (en campos de contraseña
-    o con `IME_FLAG_NO_PERSONALIZED_LEARNING` no se graba ni se emite
-    `START`/`STOP`). Si ya existía un `traces.jsonl` v1, se carga y se reescribe
-    como v2 en el siguiente volcado. Desactiva el interruptor y comprueba que la
-    grabación se detiene sin confirmación.
+    aparecer `STOP` con `reason` `field_end`, al desactivar el interruptor `STOP`
+    con `reason` `disabled` y al destruir el servicio (`onDestroy`, tras
+    `SERVICE_DESTROY`) `STOP` con `reason` `destroy`; el texto del campo normal
+    aparece en las trazas, pero nada escrito en el campo de contraseña debe aparecer
+    (en campos de contraseña o con `IME_FLAG_NO_PERSONALIZED_LEARNING` no se graba
+    ni se emite `START`/`STOP`). Si ya existía un `traces.jsonl` v1, se carga y se
+    reescribe como v2 en el siguiente volcado. Desactiva el interruptor y comprueba
+    que la grabación se detiene sin confirmación.
 48. Pulsa **Borrar**, cancela y comprueba que los resúmenes no cambian; repite
     aceptando: deben quedar a cero `events.tsv`/`traces.jsonl` sin tocar
     diccionarios, aprendizaje ni ajustes, y tras teclear de nuevo los resúmenes
@@ -776,8 +789,10 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   `package: primigenum.blood.keyboard`. No existe `INTERNET`, asi que el sandbox de
   Android impide cualquier conexion de red de la app.
 - No hay telemetria, analitica, informes de fallos ni subida automatica de datos:
-  todo lo que sale del dispositivo (packs, exportaciones) lo decides tu por el
-  navegador o el selector SAF. BloodBoard no usa red.
+  todo lo que sale del dispositivo (packs desde el navegador, exportaciones por el
+  selector SAF y el diagnóstico y las trazas compartidos por el selector del sistema
+  tras el aviso de texto plano) lo decides tu; nada sale sin tu accion. BloodBoard
+  no usa red.
 - El diagnóstico técnico local está siempre activo y **no guarda tu texto**: solo
   códigos de evento (`DiagEvent`: inicio de app, motor no disponible, fallo de
   callback del editor, fallo de importación/exportación, etc.) e importes enteros,
@@ -793,9 +808,12 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   20 000 eventos / 8 MiB, truncado de campos; un fichero v1 se lee y se reescribe
   como v2). En campos de contraseña o con
   `IME_FLAG_NO_PERSONALIZED_LEARNING` la grabación se suprime por completo (sin
-  eventos ni flush mientras el campo siga enfocado). Las trazas se exportan solo a
-  mano por el selector SAF (`bloodboard-trazas.jsonl`, con aviso de texto plano),
-  se borran desde Ajustes (también la memoria del teclado) y nunca se suben.
+  eventos ni flush mientras el campo siga enfocado). Las trazas se exportan o
+  comparten solo a mano: **Exportar trazas** por el selector SAF
+  (`bloodboard-trazas.jsonl`, con aviso de texto plano) o
+  **Compartir diagnóstico y trazas** por el selector del sistema desde
+  `cacheDir/share/`; se borran desde Ajustes (también la memoria del teclado) y
+  nunca se suben.
 - El aprendizaje local y la personalizacion del motor solo se activan con
   **Aprender de cómo escribes** (`learning_enabled`, activado por defecto). En
   campos de contraseña (`password`, `visible_password`, `web_password`,
@@ -816,10 +834,13 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   `WRITE_USER_DICTIONARY` ni ningun ContentProvider ajeno. El diccionario de
   usuario, el aprendizaje, la lista negra y las promociones se borran desde Ajustes
   (por palabra o por completo) y al desinstalar la app; no se comparten entre packs.
-- Exportar diccionario, aprendizaje, diagnóstico o trazas escribe texto plano sin
-  cifrar en la ubicacion que elijas con el selector SAF del sistema (puede estar en
-  una nube o en otro dispositivo); la app muestra un aviso antes y solo escribe tras
-  confirmar, sin usar red propia. La lista negra y las promociones no se exportan.
+- Exportar diccionario, aprendizaje, diagnóstico o trazas (e importar diccionario o
+  aprendizaje) usa el selector SAF del sistema y escribe texto plano sin cifrar en
+  la ubicacion que elijas (puede estar en una nube o en otro dispositivo), con
+  aviso y solo tras confirmar. **Compartir diagnóstico y trazas** escribe antes una
+  copia en `cacheDir/share/` (privado) y la envia por el selector del sistema tras
+  el aviso de texto plano. La app no usa red propia; la lista negra y las
+  promociones no se exportan.
 - La app solo abre URLs en el navegador cuando tu tocas **Pagina** o **Abrir web** en
   Ajustes. Las descargas de packs y las actualizaciones las hace tu navegador o
   Obtainium, nunca BloodBoard.
@@ -861,24 +882,24 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   un chip de prefijo sobre una palabra confirmada la reemplaza (no la duplica) y
   la readopcion de la palabra completa evita perder el contexto tras un callback
   atrasado del campo. Si ves `deberdeberías`, comprueba que la version instalada
-  es `0.1.31-blood` (`versionCode 32`).
+  es `0.1.32-blood` (`versionCode 33`).
 - **Chip que duplicaba texto o dejaba restos de composición en WhatsApp**: corregido
   en `0.1.28-blood`; el chip cierra la composición del host, comprueba cuánto borra
   y que el texto escrito coincide con lo esperado, restaura lo perdido si el campo
   borra de menos o de más y retira lo insertado si el host conservó una región más
   ancha. Si ves `Por cuertocierto` o restos al tocar un chip, comprueba que la
-  versión instalada es `0.1.31-blood` (`versionCode 32`).
+  versión instalada es `0.1.32-blood` (`versionCode 33`).
 - **Tecleo con bloqueos o letras perdidas**: corregido en `0.1.28-blood`; la
   promoción al diccionario se hace en segundo plano (el hilo del teclado no espera
   al motor ni al disco) y los callbacks atrasados u offsets obsoletos del campo ya
   no descartan la composición válida. Si notas pausas o letras perdidas, comprueba
-  que la versión instalada es `0.1.31-blood` (`versionCode 32`).
+  que la versión instalada es `0.1.32-blood` (`versionCode 33`).
 - **Tecleo con pausas con trazas activas o al borrar**: mejorado en `0.1.29-blood`;
   las lecturas del campo se reutilizan por accion (sin lecturas extra con trazas),
   la selección se pide acotada (sin ventanas de 1 M), el ack de selección propio es
   fast path y el aprendizaje/diagnóstico/trazas escriben en segundo plano sin
   bloquear el hilo del teclado. Si notas pausas al escribir, comprueba que la
-  versión instalada es `0.1.31-blood` (`versionCode 32`).
+  versión instalada es `0.1.32-blood` (`versionCode 33`).
 - **Chip de prefijo igual a la palabra escrita**: corregido en `0.1.30-blood`; la
   franja ya no muestra ningun chip `PREFIX` igual a la palabra tecleada (el motor
   puede repetir la palabra exacta en `P`) y, con composicion activa, un `PREFIX`
@@ -887,8 +908,8 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   predicciones `PREFIX` (incluidas tildes o erratas que no extienden la palabra)
   siguen insertando con composicion activa como en `0.1.29`, y sin composicion solo
   se reemplaza la palabra si el chip la extiende estrictamente. Si ves un chip que
-  repite el texto, comprueba que la version instalada es `0.1.31-blood`
-  (`versionCode 32`).
+  repite el texto, comprueba que la version instalada es `0.1.32-blood`
+  (`versionCode 33`).
 - **Subrayado rojo en el texto de otra app**: solo está garantizado en la franja
   del teclado (ondulado rojo). En el texto del host la app envía `UnderlineSpan` y
   `ForegroundColorSpan` con el color de peligro del tema, pero Android no da a un
@@ -938,8 +959,8 @@ export ANDROID_HOME=/opt/android-sdk   # o crea local.properties con sdk.dir=...
 
 La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 4.13.2; despues puedes anadir `--offline`. Resultado esperado: `BUILD SUCCESSFUL`,
-38 suites y 855 tests por variante (los mismos en Debug y Release), y
-`app/build/outputs/apk/debug/bloodboard-0.1.31-blood-debug.apk` (incluye
+41 suites y 931 tests por variante (los mismos en Debug y Release), y
+`app/build/outputs/apk/debug/bloodboard-0.1.32-blood-debug.apk` (incluye
 `arm64-v8a` y un stub x86_64 para emulador).
 
 `assembleRelease` aplica R8 y shrink de recursos y exige la configuracion de firma
@@ -947,7 +968,7 @@ La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 `app/build.gradle.kts`; los valores viven fuera del repositorio). Sin ellas la
 tarea falla a proposito para no publicar un APK sin firmar. La APK release se firma
 con v2/v3 por el mantenimiento del proyecto; no se incluye keystore ni contrasena
-en el repositorio. El APK 0.1.31-blood (`versionCode 32`) se verifico reproducible
+en el repositorio. El APK 0.1.32-blood (`versionCode 33`) se verifico reproducible
 byte a byte en una copia limpia (`./gradlew clean :app:assembleDebug
 :app:assembleRelease --offline --no-build-cache --rerun-tasks`) y se publico como
 asset del release `v0.1.0`.
@@ -992,12 +1013,16 @@ app/src/main/java/primigenum/blood/keyboard/   IME, vista del teclado, modelo de
                                                DialogLayout.kt)
                                                diagnostico y trazas v1/v2 (DiagnosticLog.kt,
                                                TypingTrace.kt, TracePrivacy.kt)
+                                               ventana del IME (ImeWindowGeometry.kt),
+                                               personalizacion incremental (PersonalizationSync.kt)
+                                               y compartir diagnostico/trazas (ShareExport.kt,
+                                               ShareExportProvider.kt)
 app/src/main/res/                               recursos, fuentes OFL, method.xml
 app/src/main/assets/catalog.json                catalogo de packs embebido
 app/src/main/assets/licenses/                   textos OFL y CC BY 2.0 FR
 app/src/main/jniLibs/arm64-v8a/                 libteclado_blood.so (motor) y libblood_jni.so
 app/src/debug/                                  DebugActivity y stub x86_64 para emulador
-app/src/test/                                   tests JVM (JUnit 4), 38 suites / 855 tests
+app/src/test/                                   tests JVM (JUnit 4), 41 suites / 931 tests
                                                 (incluye EditorSessionTest.kt,
                                                 SentenceTypingTest.kt,
                                                 SuggestionPolicyTest.kt,
@@ -1016,6 +1041,9 @@ app/src/test/                                   tests JVM (JUnit 4), 38 suites /
                                                 K31ReadCacheTest.kt,
                                                 K31ExtractSelectionTest.kt,
                                                 K31LearningPersistenceTest.kt,
+                                                ImeWindowGeometryTest.kt,
+                                                PersonalizationSyncTest.kt,
+                                                ShareExportTest.kt,
                                                 ColorWheelMathTest.kt,
                                                 BorderColorUiTest.kt,
                                                 DialogLayoutTest.kt)
@@ -1059,13 +1087,13 @@ almacenamiento.
    (salida esperada: las cuatro lineas `OK`) y en `../bloodboard-v0.2.3` las dos
    lineas `OK`. Si algun hash falla, detente y reporta el fichero; no instales.
 3. **Comprobar metadatos del APK** (opcional, sin dispositivo):
-   `aapt2 dump permissions bloodboard-0.1.31-blood.apk` debe imprimir solo
+   `aapt2 dump permissions bloodboard-0.1.32-blood.apk` debe imprimir solo
    `package: primigenum.blood.keyboard`;
-   `aapt2 dump badging bloodboard-0.1.31-blood.apk` debe contener
-   `versionCode='32' versionName='0.1.31-blood'`, `minSdkVersion:'28'`,
+   `aapt2 dump badging bloodboard-0.1.32-blood.apk` debe contener
+   `versionCode='33' versionName='0.1.32-blood'`, `minSdkVersion:'28'`,
    `targetSdkVersion:'35'` y `native-code: 'arm64-v8a'`.
 4. **Si hay ADB y dispositivo arm64 autorizado** (`adb devices` muestra
-   `<serial> device`): instala con `adb install -r bloodboard-0.1.31-blood.apk`
+   `<serial> device`): instala con `adb install -r bloodboard-0.1.32-blood.apk`
    (esperado `Success`), activa y selecciona el IME con `adb shell ime enable
    primigenum.blood.keyboard/.TecladoBloodService` y `adb shell ime set
    primigenum.blood.keyboard/.TecladoBloodService`, y confirma con
@@ -1174,7 +1202,9 @@ promocion automatica a los 3 usos confirmados corre en un hilo de fondo FIFO
 los consume mediante `is_known`/`user_add`/`user_clear`/`learn`/`learn_clear`/
 `set_personalization` (ver `PACK_FORMAT.md`). Las trazas opt-in
 (`bloodboard-traces-v2`, con `RESULT`/`HOST`/`STOP reason` y lectura compatible de
-v1) y el diagnostico tecnico se exportan por SAF desde DIAGNOSTICO. Los packs se
+v1) y el diagnostico tecnico se exportan por SAF y se comparten con
+`ShareExport`/`ShareExportProvider` (selector del sistema desde `cacheDir/share/`)
+desde DIAGNOSTICO. Los packs se
 descargan fuera de la
 app (navegador/`gh`/`curl`), se validan por tamano y
 SHA-256 contra el catalogo y se instalan atomicamente mediante el selector SAF;
@@ -1207,28 +1237,25 @@ logica, gates de build (tests debug/release, R8, `aapt2`, `apksigner`,
 temporales. El motor Blood se construyo con su toolchain y se valido con pruebas
 propias de carga de packs, evaluacion y latencia host.
 
-### Mediciones reales (2026-12-29)
+### Mediciones reales (2026-12-30)
 
-- APK release 0.1.31-blood: **1314545 bytes** (objetivo <= 2 MB, sin diccionarios
-  dentro), 42 entradas en el zip, 1 dex (`classes.dex` 373816 bytes, SHA-256
-  `a2144dbea54e27c07148d731a267a526c8487fcf73bcf9058c2601f62f6b964d`), firmada
+- APK release 0.1.32-blood: **1264337 bytes** (objetivo <= 2 MB, sin diccionarios
+  dentro), 42 entradas en el zip, 1 dex (`classes.dex` 389368 bytes, SHA-256
+  `cd87a7f2f1d72c3fc536e14df5443abc563ecb8423c97cefa6262ebf6358e856`), firmada
   v2/v3 (certificado release `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
   `zipalign -c -P 16 4` correcto, 0 permisos, `classes.dex` sin `DebugActivity`;
   rebuild limpio reproducible byte a byte (APK release/debug y mapping) en copia
   limpia; SHA-256
-  `0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb` (publicado en
-  el release `v0.1.0`; copia en `artifacts/bloodboard-0.1.31-blood.apk`). `mapping.txt`: 2853008 bytes, SHA-256
-  `728b4de70654dfa4c0a5edd64471a21968a6b60802bf0dd36789fe0a3684841a`.
-- `libteclado_blood.so` arm64: **526944 bytes**
-  (`bd99dacc8c3832d449eec0c5afcac3fb494ad609d608f1ed076236fc9f6580df`, motor Blood
-  K25b+K25d: `next_words` con ranking suavizado/interpolado trigrama+bigrama+unigram
-  y fallback unigrama determinista, calibracion de personalizacion,
-  `teclado_blood_suggest_ex_ctx`, correccion contextual de palabras cortas, split
-  tolerante a 1 errata y las 6 funciones K14 de usuario/aprendizaje; header
-  `teclado_blood.h` 3444 B `6ac566d1…` y 19 simbolos ABI sin cambios; compilado
-  dos veces byte-identico con Blood 0.0.21 + NDK r28c y contraste host
-  `b2de77345fc841f7a8d5b54e3f4f328385d9178bd686317b38a3e5262d6cc1a4` 596512 bytes
-  con Blood 0.0.23); `libblood_jni.so` arm64: **13568 bytes**
+  `05a3aacb4273b4e49ff7dde131527ad18de53b42651c64a468f44791ee86ef2c` (publicado en
+  el release `v0.1.0`; copia en `artifacts/bloodboard-0.1.32-blood.apk`). `mapping.txt`: 2989308 bytes, SHA-256
+  `0331a88377ad5f2a1972e0482fcd07ac65bf0092be97a4cfcd64b5bdf69af590`.
+- `libteclado_blood.so` arm64: **459312 bytes**
+  (`0f2a27a46e54e7e62f712e711081e882a2366ad365200a688cd20ed72bd7d5ba`, motor Blood
+  0.0.27: `next_words` con ranking suavizado/interpolado trigrama+bigrama+unigram y
+  fallback unigrama determinista, calibracion de personalizacion, correccion
+  contextual de palabras cortas, split de 1 errata y prefijos de usuario antes que
+  el pack; header `teclado_blood.h` 3444 B `6ac566d1…` y 19 simbolos ABI sin
+  cambios); `libblood_jni.so` arm64: **13568 bytes**
   (`5c1633721edecb384d7914e82bbfe37c6bd1b667e58288d5d808bddba165fb75`, 14 funciones
   JNI); stub debug x86_64: `libteclado_blood.so` 5160 bytes
   (`19f7f14aa131e272115952a9ea77605394cfa035bdfa600a29bc8dab0d3fd155`) y
@@ -1239,15 +1266,14 @@ propias de carga de packs, evaluacion y latencia host.
   **273436 bytes**, RU 0.1.0 **307024 bytes**; lexicos de 25509, 26207 y 26152
   palabras; 135081, 30049 y 30043 n-gramas (ES: 81 curados + 135000 minados;
   `ngrams.txt` 2096687 bytes).
-- Tests JVM: **38 suites, 855 tests por variante** (Debug y Release, 0 fallos,
-  0 omitidos; desglose por suite en `AGENTS.md`). Tests
-  del core Blood: **65/65** (45 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d), lint 0.
+- Tests JVM: **41 suites, 931 tests por variante** (Debug y Release, 0 fallos,
+  0 omitidos; desglose por suite en los XML de `app/build/test-results/`). Tests
+  del core Blood: **77/77** (49 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d + 1 allocation budget + 7 properties), lint 0.
 - Evaluacion del motor: **285/285** casos (ES **182/182** con `prefix` 20/20,
   `next_words` 18/18, `autocorrect` 24/24, `segment` 5/5, `suggest_ex` 71/71,
   `suggest_ex_ctx` 28/28 y `phrases` 16/16; EN 55, RU 48); 13 casos K21a del split
   de 1 errata, 15 casos K22a de correccion contextual corta y 16 de frases;
-  revalidada con las toolchains Blood 0.0.21 y 0.0.23 (arm64 K25f con 0.0.21 +
-  NDK r28c y host con 0.0.23).
+  revalidada con Blood 0.0.27 (arm64 con NDK r28c y host).
 - Latencia host x86_64 (snapshot historico K21a, 2026-12-27, Blood 0.0.23, 20000
   peticiones, calentamiento 2000, ES 0.2.3; no re-medida para K25): split de 1
   errata `suggest_ex holanque` p95 **644.179 us** y `suggest_ex_ctx holanque
@@ -1256,10 +1282,11 @@ propias de carga de packs, evaluacion y latencia host.
   513.755 us y `suggest_ex porejemplo` 462.418 us; mediciones historicas
   2026-12-26 RU 2.323 ms y EN 1.563 ms no re-medidas; no medida en dispositivo
   arm64.
-- APK debug (desarrollo/emulador): 4720644 bytes, SHA-256
-  `5eaf2c448e8ebca36045be94bb89d678ec956968bc7dd24ce2e65ba9cb349b0f` (45 entradas,
-  3 dex: `classes.dex` 2626000, `classes2.dex` 9180, `classes3.dex` 953140 bytes;
-  incluye `arm64-v8a` y stub x86_64).
+- APK debug (desarrollo/emulador): 4705296 bytes, SHA-256
+  `ed8df74afbd9d2bd3e6a1bf791cf7e18f4d8fb8df216a55b521cbbc9a2b691a8` (45 entradas,
+  3 dex: `classes.dex` 2626000 bytes `82fb36ab…`, `classes2.dex` 9476 bytes
+  `eeccb6dd…`, `classes3.dex` 1006680 bytes `861ae9fc…`; incluye `arm64-v8a` y
+  stub x86_64).
 - Limites: CJK y RTL fuera de alcance; sin medicion de latencia en movil arm64; el
   emulador x86_64 no ejecuta prediccion real (stub); el subrayado ondulado rojo
   solo esta garantizado en la franja del teclado (en el texto del host el subrayado
@@ -1288,6 +1315,6 @@ propias de carga de packs, evaluacion y latencia host.
   interruptor `learning_enabled` (default on; apagado no borra datos), undo
   conservador de chip (resta 4) y export/import limitados a
   4 MiB / 20 000 lineas; el motor core necesita la
-  toolchain Blood (no publica; 0.0.23 es la version actual por defecto) para
+  toolchain Blood (no publica; 0.0.27 es la version actual por defecto) para
   recompilarse, y regenerar los packs requiere los exports de Tatoeba (CC BY 2.0
   FR).

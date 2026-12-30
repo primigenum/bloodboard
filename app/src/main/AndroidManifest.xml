@@ -13,6 +13,12 @@
             android:label="@string/settings_title"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
+        <provider
+            android:name=".ShareExportProvider"
+            android:authorities="primigenum.blood.keyboard.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <service
             android:name=".TecladoBloodService"
             android:label="@string/ime_name"

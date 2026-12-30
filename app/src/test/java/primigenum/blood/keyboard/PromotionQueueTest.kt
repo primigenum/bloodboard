@@ -55,7 +55,7 @@ class PromotionQueueTest {
                     confirmed.countDown()
                     result(lexiconChanged = false)
                 },
-                onLexiconChanged = {},
+                onLexiconChanged = { _, _ -> },
             )
             callerReturned.countDown()
         }
@@ -117,7 +117,7 @@ class PromotionQueueTest {
                         confirmed.countDown()
                         result(lexiconChanged = changedLexicon)
                     },
-                    onLexiconChanged = { packId -> changed.add(packId) },
+                    onLexiconChanged = { packId, _ -> changed.add(packId) },
                 )
             )
         }
@@ -162,7 +162,7 @@ class PromotionQueueTest {
                 touched.add("confirm:$word")
                 result(lexiconChanged = true)
             },
-            onLexiconChanged = { packId -> touched.add("changed:$packId") },
+            onLexiconChanged = { packId, _ -> touched.add("changed:$packId") },
         )
         assertFalse(enqueued)
         // A sentinel on the same single-thread executor proves nothing was queued ahead.
@@ -193,7 +193,7 @@ class PromotionQueueTest {
                 todayEpochDay = 100L,
                 queryKnown = { false },
                 confirm = { _, _, _, _, _ -> throw RuntimeException("disk full") },
-                onLexiconChanged = { packId -> changed.add(packId) },
+                onLexiconChanged = { packId, _ -> changed.add(packId) },
             )
         )
         val sentinel = CountDownLatch(1)

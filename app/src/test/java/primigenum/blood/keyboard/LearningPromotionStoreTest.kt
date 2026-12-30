@@ -45,7 +45,9 @@ class LearningPromotionStoreTest {
         known: Boolean = false,
         packId: String = "es",
         onDiag: (DiagEvent, Int, Int) -> Unit = { _, _, _ -> },
-    ): PromotionConfirmResult = LearningPromotionStore.confirm(root, packId, word, day, known, onDiag)
+        rules: PackRules? = null,
+    ): PromotionConfirmResult =
+        LearningPromotionStore.confirm(root, packId, word, day, known, onDiag, rules)
 
     private fun blockingTemp(filesDir: File, packId: String, fileName: String) {
         val tmp = File(File(File(File(filesDir, PackStore.ROOT_DIR), "user"), packId), "$fileName.tmp")
@@ -72,7 +74,10 @@ class LearningPromotionStoreTest {
         assertEquals(listOf(entry("Nueva", 2, today + 1)), rows(root))
 
         val third = confirm(root, "NUEVA", day = today + 2)
-        assertEquals(PromotionConfirmResult(true, null, PromotionStatus.PROMOTED, true), third)
+        assertEquals(
+            PromotionConfirmResult(true, null, PromotionStatus.PROMOTED, true, "Nueva"),
+            third,
+        )
         assertEquals(listOf("Nueva"), UserLexiconStore.load(root, "es"))
         assertEquals(
             listOf(entry("Nueva", 3, today + 2, PromotionState.AUTO)),
@@ -265,7 +270,10 @@ class LearningPromotionStoreTest {
             confirm(root, "nueva", day = today),
         )
         val promoted = confirm(root, "nueva", day = today)
-        assertEquals(PromotionConfirmResult(true, "zautoac", PromotionStatus.PROMOTED, true), promoted)
+        assertEquals(
+            PromotionConfirmResult(true, "zautoac", PromotionStatus.PROMOTED, true, "nueva"),
+            promoted,
+        )
 
         val lexicon = UserLexiconStore.load(root, "es")
         assertEquals(UserLexiconStore.MAX_WORDS, lexicon.size)
@@ -295,7 +303,10 @@ class LearningPromotionStoreTest {
         confirm(root, "nueva", day = today)
         confirm(root, "nueva", day = today)
         val promoted = confirm(root, "nueva", day = today)
-        assertEquals(PromotionConfirmResult(true, "zautoaa", PromotionStatus.PROMOTED, true), promoted)
+        assertEquals(
+            PromotionConfirmResult(true, "zautoaa", PromotionStatus.PROMOTED, true, "nueva"),
+            promoted,
+        )
 
         val lexicon = UserLexiconStore.load(root, "es")
         assertFalse(lexicon.contains("zautoaa"))
@@ -720,5 +731,63 @@ class LearningPromotionStoreTest {
             confirm(root, "nueva", onDiag = throwing),
         )
         assertEquals(listOf("Casa"), UserLexiconStore.load(root, "es"))
+    }
+
+    @Test
+    fun confirmPromotesCompoundsAndAppliesPackApostropheRules() {
+        val es = PackRules.load(repoFile("teclado_blood_core/packs/es/rules.json"))!!
+        val en = PackRules.load(repoFile("teclado_blood_core/packs/en/rules.json"))!!
+        val compoundRoot = temp.newFolder("compound")
+        assertEquals(
+            PromotionStatus.TRACKED,
+            confirm(compoundRoot, "deep-research", day = today, rules = es).status,
+        )
+        assertEquals(
+            PromotionStatus.TRACKED,
+            confirm(compoundRoot, "deep-research", day = today + 1, rules = es).status,
+        )
+        val promoted = confirm(compoundRoot, "DEEP-RESEARCH", day = today + 2, rules = es)
+        assertTrue(promoted.promoted)
+        assertEquals(PromotionStatus.PROMOTED, promoted.status)
+        assertEquals(listOf("deep-research"), UserLexiconStore.load(compoundRoot, "es"))
+        assertEquals(
+            listOf(entry("deep-research", 3, today + 2, PromotionState.AUTO)),
+            rows(compoundRoot, today + 2),
+        )
+
+        val invalidRoot = temp.newFolder("invalid")
+        for (word in listOf("deep-", "-deep", "deep--research", "2024-2025")) {
+            assertEquals(word, PromotionStatus.NOOP, confirm(invalidRoot, word, rules = es).status)
+        }
+        assertTrue(rows(invalidRoot).isEmpty())
+
+        val esApostrophe = temp.newFolder("apostrophe-es")
+        assertEquals(PromotionStatus.NOOP, confirm(esApostrophe, "O'Connor", rules = es).status)
+        assertTrue(rows(esApostrophe).isEmpty())
+
+        val fallbackApostrophe = temp.newFolder("apostrophe-fallback")
+        assertEquals(PromotionStatus.NOOP, confirm(fallbackApostrophe, "O'Connor").status)
+        assertTrue(rows(fallbackApostrophe).isEmpty())
+
+        val enApostrophe = temp.newFolder("apostrophe-en")
+        for (day in 0..2) {
+            confirm(enApostrophe, "O'Connor", day = today + day, packId = "en", rules = en)
+        }
+        assertEquals(listOf("O'Connor"), UserLexiconStore.load(enApostrophe, "en"))
+        assertEquals(
+            listOf(entry("O'Connor", 3, today + 2, PromotionState.AUTO)),
+            LearningPromotionStore.load(enApostrophe, "en", today + 2),
+        )
+    }
+
+    @Test
+    fun isValidWordCountsScalarsForSupplementaryLetters() {
+        val deseret = "\uD801\uDC00"
+        assertFalse(LearningPromotionStore.isValidWord(deseret))
+        assertTrue(LearningPromotionStore.isValidWord(deseret.repeat(2)))
+        assertTrue(LearningPromotionStore.isValidWord(deseret.repeat(32)))
+        assertFalse(LearningPromotionStore.isValidWord(deseret.repeat(33)))
+        assertTrue(LearningPromotionStore.isValidWord("a".repeat(32)))
+        assertFalse(LearningPromotionStore.isValidWord("a".repeat(33)))
     }
 }

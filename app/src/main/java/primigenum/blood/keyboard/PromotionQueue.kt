@@ -33,7 +33,7 @@ class PromotionQueue(
             knownInPack: Boolean,
             onDiag: (DiagEvent, Int, Int) -> Unit,
         ) -> PromotionConfirmResult,
-        onLexiconChanged: (packId: String) -> Unit,
+        onLexiconChanged: (packId: String, result: PromotionConfirmResult) -> Unit,
     ): Boolean {
         if (!learningEnabled) return false
         val task = Runnable {
@@ -43,7 +43,7 @@ class PromotionQueue(
                     postToMain { onDiag(event, value, detail) }
                 }
                 if (result.lexiconChanged) {
-                    postToMain { onLexiconChanged(packId) }
+                    postToMain { onLexiconChanged(packId, result) }
                 }
             } catch (_: Throwable) {
                 postToMain { onDiag(DiagEvent.LEARNING_FLUSH_FAILED, 0, 0) }

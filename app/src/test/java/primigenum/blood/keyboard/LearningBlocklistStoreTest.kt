@@ -51,13 +51,19 @@ class LearningBlocklistStoreTest {
             append("hola\n")
             append("hola1\n")
             append("dos palabras\n")
-            append("a-b\n")
+            append("-ab\n")
+            append("a--b\n")
             append("😀\n")
             append("\n")
             append("a".repeat(33)).append('\n')
             append("mundo\n")
+            append("deep-research\n")
         }
-        assertEquals(listOf("hola", "mundo"), LearningBlocklistStore.parse(text))
+        // Stored rows tolerate internal hyphens, so deep-research survives.
+        assertEquals(
+            listOf("hola", "mundo", "deep-research"),
+            LearningBlocklistStore.parse(text),
+        )
 
         val oversized = buildString {
             append(LearningBlocklistStore.HEADER).append('\n')
@@ -103,6 +109,45 @@ class LearningBlocklistStoreTest {
 
         assertEquals(normalized, LearningBlocklistStore.add(full, word(10)))
         assertEquals(normalized, LearningBlocklistStore.add(full, "bad1"))
+    }
+
+    @Test
+    fun addFollowsPackRulesForCompoundsAndApostrophes() {
+        val es = PackRules.load(repoFile("teclado_blood_core/packs/es/rules.json"))!!
+        val en = PackRules.load(repoFile("teclado_blood_core/packs/en/rules.json"))!!
+        assertEquals(
+            listOf("deep-research"),
+            LearningBlocklistStore.add(emptyList(), "Deep-Research", es),
+        )
+        assertEquals(
+            listOf("hola"),
+            LearningBlocklistStore.add(listOf("hola"), "-ab", es),
+        )
+        assertEquals(
+            listOf("hola"),
+            LearningBlocklistStore.add(listOf("hola"), "a--b", es),
+        )
+        assertEquals(
+            listOf("hola"),
+            LearningBlocklistStore.add(listOf("hola"), "O'Connor", es),
+        )
+        assertEquals(
+            listOf("o'connor"),
+            LearningBlocklistStore.add(emptyList(), "O'Connor", en),
+        )
+        assertEquals(
+            listOf("hola"),
+            LearningBlocklistStore.add(listOf("hola"), "O'Connor"),
+        )
+        assertEquals(
+            listOf("hola", "deep-research"),
+            LearningBlocklistStore.add(listOf("hola"), "deep-research"),
+        )
+        // Stored rows survive normalize even if the current pack would reject them.
+        assertEquals(
+            listOf("hola", "o'connor", "deep-research"),
+            LearningBlocklistStore.normalize(listOf("HOLA", "O'Connor", "deep-research")),
+        )
     }
 
     @Test

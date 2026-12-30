@@ -127,15 +127,15 @@ class LearningPolicyTest {
 
     @Test
     fun policyRejectsNonAlphabeticTokensForWordPrev1AndPrev2() {
-        for (word in listOf("hola1", "1", "a-b", "a_b", "a@b", "😀", "a😀", "½")) {
+        for (word in listOf("hola1", "1", "a--b", "-ab", "ab-", "a_b", "a@b", "😀", "a😀", "½")) {
             assertEquals("word=$word", emptyList<LearningPolicy.LearningUpdate>(), LearningPolicy.commitUpdates(word, "hola", "que"))
             assertEquals("word=$word", emptyList<LearningPolicy.LearningUpdate>(), LearningPolicy.tapUpdates(word, "hola", "que"))
         }
-        for (prev1 in listOf("hola1", "a-b", "😀", "½")) {
+        for (prev1 in listOf("hola1", "a--b", "😀", "½")) {
             assertEquals("prev1=$prev1", emptyList<LearningPolicy.LearningUpdate>(), LearningPolicy.commitUpdates("mundo", prev1, "que"))
             assertEquals("prev1=$prev1", emptyList<LearningPolicy.LearningUpdate>(), LearningPolicy.tapUpdates("mundo", prev1, "que"))
         }
-        for (prev2 in listOf("que2", "a-b", "a@b", "😀")) {
+        for (prev2 in listOf("que2", "a--b", "a@b", "😀")) {
             assertEquals(
                 "prev2=$prev2",
                 listOf(LearningPolicy.LearningUpdate("", "hola", "mundo", 1)),
@@ -198,6 +198,39 @@ class LearningPolicyTest {
         assertEquals(
             listOf(LearningPolicy.LearningUpdate("", "hola", "mundo", 3)),
             LearningPolicy.commitUpdates("mundo", "hola", "", 3),
+        )
+    }
+
+    @Test
+    fun policyAcceptsCompoundsAndPackApostrophes() {
+        val es = PackRules.load(repoFile("teclado_blood_core/packs/es/rules.json"))!!
+        val en = PackRules.load(repoFile("teclado_blood_core/packs/en/rules.json"))!!
+        assertEquals(
+            listOf(
+                LearningPolicy.LearningUpdate("", "deep", "deep-research", 1),
+                LearningPolicy.LearningUpdate("the", "deep", "deep-research", 1),
+            ),
+            LearningPolicy.commitUpdates("deep-research", prev1 = "deep", prev2 = "the", rules = es),
+        )
+        assertEquals(
+            listOf(LearningPolicy.LearningUpdate("", "I", "don't", 1)),
+            LearningPolicy.commitUpdates("don't", prev1 = "I", prev2 = "", rules = en),
+        )
+        assertEquals(
+            emptyList<LearningPolicy.LearningUpdate>(),
+            LearningPolicy.commitUpdates("don't", prev1 = "I", prev2 = "", rules = es),
+        )
+        assertEquals(
+            emptyList<LearningPolicy.LearningUpdate>(),
+            LearningPolicy.commitUpdates("don't", prev1 = "I", prev2 = ""),
+        )
+        assertEquals(
+            emptyList<LearningPolicy.LearningUpdate>(),
+            LearningPolicy.tapUpdates("O'Connor", prev1 = "deep", prev2 = "", rules = es),
+        )
+        assertEquals(
+            listOf(LearningPolicy.LearningUpdate("", "deep", "O'Connor", 4)),
+            LearningPolicy.tapUpdates("O'Connor", prev1 = "deep", prev2 = "", rules = en),
         )
     }
 

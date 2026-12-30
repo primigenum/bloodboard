@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -34,6 +35,8 @@ import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -204,6 +207,9 @@ class BloodSettingsActivity : Activity() {
 
     private fun addHeader() {
         val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -212,7 +218,7 @@ class BloodSettingsActivity : Activity() {
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = getString(R.string.app_name)
         }
-        header.addView(logo, LinearLayout.LayoutParams(dp(96), dp(96)))
+        row.addView(logo, LinearLayout.LayoutParams(dp(96), dp(96)))
         val titleColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, 0, 0)
@@ -241,7 +247,17 @@ class BloodSettingsActivity : Activity() {
             sealView(getString(themeLabel)),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        header.addView(titleColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(titleColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(
+            row,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        header.addView(
+            actionButton(getString(R.string.settings_share), trackBusy = true) { confirmShare() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12)
+            },
+        )
         content.addView(
             header,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -711,16 +727,6 @@ class BloodSettingsActivity : Activity() {
                 topMargin = dp(12)
             },
         )
-        val traceControl = makeSwitch(preferences.traceRecordingEnabled) { checked ->
-            onTraceSwitchChanged(checked)
-        }
-        traceSwitch = traceControl
-        card.addView(
-            traceSwitchRow(traceControl, preferences.traceRecordingEnabled),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
-            },
-        )
         card.addView(
             actionButton(getString(R.string.settings_trace_export), trackBusy = true) { confirmExportTraces() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -729,6 +735,16 @@ class BloodSettingsActivity : Activity() {
         )
         card.addView(
             actionButton(getString(R.string.settings_diag_clear), trackBusy = true) { confirmClearDiagnostics() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            },
+        )
+        val traceControl = makeSwitch(preferences.traceRecordingEnabled) { checked ->
+            onTraceSwitchChanged(checked)
+        }
+        traceSwitch = traceControl
+        card.addView(
+            traceSwitchRow(traceControl, preferences.traceRecordingEnabled),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(8)
             },
@@ -803,6 +819,177 @@ class BloodSettingsActivity : Activity() {
             // The keyboard service may not be running; the preference is already persisted.
         }
         refreshDiagSummary()
+    }
+
+    // Texts and selection are built once off the UI thread before the
+    // confirmation so the warning describes exactly what shareNow will write.
+    private data class SharePreparation(
+        val diagnosticText: String,
+        val traceText: String?,
+        val selection: List<ShareExport.ShareFile>,
+    )
+
+    private fun prepareShare(): SharePreparation {
+        val log = DiagnosticLog(filesDir)
+        log.load()
+        val diagnosticText = log.render(diagnosticHeader())
+        if (diagnosticText.isBlank()) {
+            return SharePreparation(diagnosticText, null, emptyList())
+        }
+        val traceHeader = traceHeader()
+        val recorder = TraceRecorder(filesDir, header = traceHeader)
+        recorder.load()
+        val traceCount = recorder.eventCount()
+        val traceText = if (traceCount > 0) recorder.exportText(traceHeader) else null
+        val selection = ShareExport.selection(traceCount)
+        if (selection.any { it.name == ShareExport.TRACES_FILE_NAME } && traceText == null) {
+            throw IOException("no hay trazas para compartir")
+        }
+        return SharePreparation(diagnosticText, traceText, selection)
+    }
+
+    private fun confirmShare() {
+        if (isFinishing || isDestroyed || busy) return
+        val executor = worker ?: return
+        beginOperation()
+        executor.execute {
+            var preparation: SharePreparation? = null
+            var failure: String? = null
+            try {
+                preparation = prepareShare()
+            } catch (e: Exception) {
+                recordDiag(DiagEvent.SETTINGS_EXPORT_FAILED, value = 5)
+                failure = getString(R.string.settings_share_error, e.message ?: "error")
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                busy = false
+                updateBusyButtons()
+                if (isFinishing) return@runOnUiThread
+                val error = failure
+                val prepared = preparation
+                if (error != null) {
+                    showToast(error)
+                    return@runOnUiThread
+                }
+                if (prepared == null || prepared.diagnosticText.isBlank()) {
+                    showToast(getString(R.string.settings_share_empty))
+                    return@runOnUiThread
+                }
+                val hasTraces = prepared.selection.any { it.name == ShareExport.TRACES_FILE_NAME }
+                showConfirmDialog(
+                    getString(R.string.settings_share_title),
+                    getString(
+                        if (hasTraces) {
+                            R.string.settings_share_warning_both
+                        } else {
+                            R.string.settings_share_warning_diag
+                        },
+                    ),
+                    getString(R.string.settings_share_confirm),
+                ) {
+                    shareNow(prepared)
+                }
+            }
+        }
+    }
+
+    private fun shareNow(prepared: SharePreparation) {
+        if (isFinishing || isDestroyed || busy) return
+        val executor = worker ?: return
+        beginOperation()
+        executor.execute {
+            val shareDir = ShareExport.shareDir(cacheDir)
+            var shared: List<ShareExport.ShareFile> = emptyList()
+            var failure: String? = null
+            try {
+                if (!shareDir.isDirectory && !shareDir.mkdirs()) {
+                    throw IOException("no se pudo crear la carpeta para compartir")
+                }
+                // Drop earlier exports (including symlinks, without following
+                // them) so a previous traces file is never left behind or
+                // writable through.
+                shareDir.listFiles()?.forEach { file ->
+                    if (ShareExport.isAllowedName(file.name) &&
+                        (Files.isSymbolicLink(file.toPath()) || file.isFile)
+                    ) {
+                        Files.deleteIfExists(file.toPath())
+                    }
+                }
+                for (shareFile in prepared.selection) {
+                    val text = if (shareFile.name == ShareExport.DIAGNOSTIC_FILE_NAME) {
+                        prepared.diagnosticText
+                    } else {
+                        prepared.traceText ?: throw IOException("no hay trazas para compartir")
+                    }
+                    val target = ShareExport.resolveInShareDir(shareDir, shareFile.name)
+                        ?: throw IOException("nombre de archivo no permitido")
+                    val targetPath = target.toPath()
+                    if (Files.isSymbolicLink(targetPath)) {
+                        throw IOException("nombre de archivo no permitido")
+                    }
+                    Files.deleteIfExists(targetPath)
+                    // CREATE_NEW refuses to follow or overwrite an entry
+                    // recreated between the checks above and the write.
+                    Files.write(
+                        targetPath,
+                        text.toByteArray(Charsets.UTF_8),
+                        StandardOpenOption.CREATE_NEW,
+                        StandardOpenOption.WRITE,
+                    )
+                }
+                shared = prepared.selection
+            } catch (e: Exception) {
+                recordDiag(DiagEvent.SETTINGS_EXPORT_FAILED, value = 5)
+                failure = getString(R.string.settings_share_error, e.message ?: "error")
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                busy = false
+                updateBusyButtons()
+                val error = failure
+                if (error != null) {
+                    showToast(error)
+                } else if (!isFinishing) {
+                    launchShare(shared)
+                }
+            }
+        }
+    }
+
+    private fun launchShare(files: List<ShareExport.ShareFile>) {
+        if (files.isEmpty() || isFinishing || isDestroyed) return
+        val uris = files.map { file ->
+            Uri.Builder()
+                .scheme("content")
+                .authority(ShareExport.AUTHORITY)
+                .appendPath(file.name)
+                .build()
+        }
+        val clip = ClipData.newUri(contentResolver, files[0].name, uris[0])
+        for (index in 1 until uris.size) {
+            clip.addItem(ClipData.Item(uris[index]))
+        }
+        val multiple = files.size > 1
+        val send = Intent().apply {
+            action = if (multiple) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND
+            type = ShareExport.MIME_TYPE
+            clipData = clip
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (multiple) {
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            } else {
+                putExtra(Intent.EXTRA_STREAM, uris[0])
+            }
+        }
+        try {
+            val chooser = Intent.createChooser(send, getString(R.string.settings_share_title)).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(chooser)
+        } catch (e: ActivityNotFoundException) {
+            showToast(getString(R.string.settings_no_picker))
+        }
     }
 
     private fun confirmExportDiagnostics() {
@@ -1505,7 +1692,13 @@ class BloodSettingsActivity : Activity() {
 
     private fun deleteLearningWord(packId: String, word: String) {
         if (isFinishing || isDestroyed) return
-        UserDataManager.deleteLearningWord(filesDir, packId, word, onDiag = ::diagSink)
+        UserDataManager.deleteLearningWord(
+            filesDir,
+            packId,
+            word,
+            onDiag = ::diagSink,
+            rules = PackRules.forPack(filesDir, packId),
+        )
         notifyUserDataChanged()
         renderUserDataCards()
     }
@@ -1729,9 +1922,10 @@ class BloodSettingsActivity : Activity() {
                     val stream = contentResolver.openInputStream(uri)
                         ?: throw IOException("no se pudo abrir el archivo")
                     val text = stream.use { UserDataTransfer.readBoundedUtf8(it) }
+                    val rules = PackRules.forPack(filesDir, packId)
                     if (lexicon) {
                         val current = UserLexiconStore.load(filesDir, packId)
-                        val parsed = UserDataTransfer.importLexicon(current, text)
+                        val parsed = UserDataTransfer.importLexicon(current, text, rules)
                         val error = parsed.error
                         if (error != null) {
                             recordDiag(DiagEvent.SETTINGS_IMPORT_FAILED, value = 1, detail = 1)
@@ -1746,7 +1940,8 @@ class BloodSettingsActivity : Activity() {
                                 LearningBlocklistStore.load(filesDir, packId).toSet()
                             loadedBlocked to LearningStore.load(filesDir, packId, now, loadedBlocked)
                         }
-                        val parsed = UserDataTransfer.importLearning(current, text, now, blocked)
+                        val parsed =
+                            UserDataTransfer.importLearning(current, text, now, blocked, rules)
                         val error = parsed.error
                         if (error != null) {
                             recordDiag(DiagEvent.SETTINGS_IMPORT_FAILED, value = 2, detail = 1)

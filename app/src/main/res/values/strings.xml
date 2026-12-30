@@ -147,4 +147,11 @@
     <string name="settings_diag_clear_message">Se borrarán el registro de diagnóstico y las trazas de escritura guardados en este móvil. No se modifican tus diccionarios, el aprendizaje ni los ajustes.</string>
     <string name="settings_diag_clear_success">Diagnóstico y trazas borrados</string>
     <string name="settings_diag_clear_error">No se pudo borrar todo el diagnóstico o las trazas</string>
+    <string name="settings_share">Compartir diagnóstico y trazas</string>
+    <string name="settings_share_title">Compartir diagnóstico y trazas</string>
+    <string name="settings_share_confirm">Compartir</string>
+    <string name="settings_share_warning_diag">Se compartirá el diagnóstico en texto plano sin cifrar: solo códigos e importes técnicos, sin tu texto. El destinatario podrá leerlo. ¿Quieres continuar?</string>
+    <string name="settings_share_warning_both">Se compartirán en texto plano sin cifrar el diagnóstico (códigos e importes técnicos, sin tu texto) y las trazas de escritura (incluyen lo que has escrito y las predicciones). El destinatario podrá leerlos. ¿Quieres continuar?</string>
+    <string name="settings_share_empty">No hay diagnóstico que compartir</string>
+    <string name="settings_share_error">Error al preparar el contenido para compartir: %1$s</string>
 </resources>

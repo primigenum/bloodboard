@@ -200,12 +200,15 @@ class BloodEngine(
     private val clockNanos: () -> Long = { System.nanoTime() },
     // Diagnostic sink: event code plus two integers, never text. Best effort only.
     private val onDiag: (DiagEvent, Int, Int) -> Unit = { _, _, _ -> },
-) {
+) : PersonalizationSync.Engine {
     enum class Status { IDLE, LOADING, READY, UNAVAILABLE }
 
     @Volatile
     var status: Status = Status.IDLE
         private set
+
+    override val ready: Boolean
+        get() = status == Status.READY
 
     @Volatile
     private var handle: Long = 0L
@@ -430,7 +433,7 @@ class BloodEngine(
         }
     }
 
-    fun userAdd(word: String, onDone: (Boolean) -> Unit = {}) {
+    override fun userAdd(word: String, onDone: (Boolean) -> Unit) {
         mutate(onDone) { backend.userAdd(it, word) }
     }
 
@@ -438,12 +441,12 @@ class BloodEngine(
         mutate(onDone) { backend.userClear(it) }
     }
 
-    fun learn(
+    override fun learn(
         prev2: String,
         prev1: String,
         next: String,
-        delta: Int = 1,
-        onDone: (Boolean) -> Unit = {},
+        delta: Int,
+        onDone: (Boolean) -> Unit,
     ) {
         mutate(onDone) { backend.learn(it, prev2, prev1, next, delta) }
     }
@@ -459,10 +462,10 @@ class BloodEngine(
      * cache is cleared once at the end. Callback receives false without touching the
      * backend when the engine is closed or not READY, or when either clear throws.
      */
-    fun replayPersonal(
+    override fun replayPersonal(
         words: List<String>,
         entries: List<LearningEntry>,
-        onDone: (Boolean) -> Unit = {},
+        onDone: (Boolean) -> Unit,
     ) {
         if (closed) {
             postToMain { onDone(false) }
@@ -526,11 +529,11 @@ class BloodEngine(
         } catch (t: Throwable) {
             false
         }
-        if (ok) {
-            clearCacheInternal()
-        } else if (!enabled) {
+        // Every personalization transition (field boundary or settings switch) clears
+        // the result cache, so callers never need a separate cache-clearing task.
+        clearCacheInternal()
+        if (!ok && !enabled) {
             status = Status.UNAVAILABLE
-            clearCacheInternal()
             emitDiag(DiagEvent.ENGINE_UNAVAILABLE_PERSONALIZATION)
         }
         return ok

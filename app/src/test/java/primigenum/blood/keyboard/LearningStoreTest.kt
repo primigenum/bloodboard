@@ -200,6 +200,10 @@ class LearningStoreTest {
             "A",
             "Z",
             "über",
+            "a-b",
+            "deep-research",
+            "Jean-Luc",
+            "a-b-c",
             "a".repeat(32),
         )) {
             assertTrue("word=$word", LearningStore.isLearnableWord(word))
@@ -208,7 +212,10 @@ class LearningStoreTest {
             "",
             "hola1",
             "1",
-            "a-b",
+            "-ab",
+            "ab-",
+            "a--b",
+            "2024-2025",
             "a_b",
             "a b",
             "a.b",
@@ -287,7 +294,9 @@ class LearningStoreTest {
             Triple("dos palabras", "hola", "mundo"),
             Triple("", "hola", " "),
             Triple("", "hola", "mundo1"),
-            Triple("", "hola", "a-b"),
+            Triple("", "hola", "a--b"),
+            Triple("", "hola", "-ab"),
+            Triple("", "hola", "ab-"),
             Triple("", "hola", "😀"),
             Triple("", "a1", "mundo"),
             Triple("123", "hola", "mundo"),
@@ -898,5 +907,156 @@ class LearningStoreTest {
         assertTrue(LearningStore.entriesForReplay(entries, inactive).isEmpty())
         assertTrue(LearningStore.save(temp.root, "es", entries, inactive))
         assertEquals("${LearningStore.HEADER}\n", file.readText())
+    }
+
+    @Test
+    fun isStoredTokenIsTolerantAndRejectsNonTokenShapes() {
+        for (word in listOf(
+            "hola",
+            "uno-dos",
+            "deep-research",
+            "O'Connor",
+            "don\u2019t",
+            "Jean-Luc",
+            "a-b-c",
+            "\uD801\uDC00",
+        )) {
+            assertTrue("stored valido: $word", LearningStore.isStoredToken(word))
+        }
+        for (word in listOf(
+            "",
+            "-",
+            "-ab",
+            "ab-",
+            "a--b",
+            "2024-2025",
+            "hola1",
+            "dos palabras",
+            "a_b",
+            "casa!",
+            "😀",
+            "a".repeat(33),
+        )) {
+            assertFalse("stored invalido: $word", LearningStore.isStoredToken(word))
+        }
+    }
+
+    @Test
+    fun learnableWordFollowsPackRulesForApostrophesWithFallbackWithoutRules() {
+        val es = PackRules.load(repoFile("teclado_blood_core/packs/es/rules.json"))!!
+        val en = PackRules.load(repoFile("teclado_blood_core/packs/en/rules.json"))!!
+        for (word in listOf("hola", "deep-research", "Jean-Luc")) {
+            assertTrue("es: $word", LearningStore.isLearnableWord(word, es))
+            assertTrue("en: $word", LearningStore.isLearnableWord(word, en))
+            assertTrue("fallback: $word", LearningStore.isLearnableWord(word))
+        }
+        assertTrue("es: canción", LearningStore.isLearnableWord("canción", es))
+        assertTrue("fallback: canción", LearningStore.isLearnableWord("canción"))
+        assertFalse("en sin tildes: canción", LearningStore.isLearnableWord("canción", en))
+        assertTrue(LearningStore.isLearnableWord("O'Connor", en))
+        assertTrue(LearningStore.isLearnableWord("don't", en))
+        assertFalse(LearningStore.isLearnableWord("O'Connor", es))
+        assertFalse(LearningStore.isLearnableWord("don't", es))
+        assertFalse(LearningStore.isLearnableWord("O'Connor"))
+        for (word in listOf("-ab", "ab-", "a--b", "mundo1", "a_b", "😀")) {
+            assertFalse("es invalido: $word", LearningStore.isLearnableWord(word, es))
+            assertFalse("en invalido: $word", LearningStore.isLearnableWord(word, en))
+        }
+    }
+
+    @Test
+    fun parseWithoutRulesKeepsStoredCompoundsButStrictRulesFilterThem() {
+        val text = buildString {
+            append(LearningStore.HEADER).append('\n')
+            append("\tdeep\tdeep-research\t2\t").append(now).append('\n')
+            append("\tO'Connor\tdos\t1\t").append(now).append('\n')
+            append("\t-hola\tmundo\t1\t").append(now).append('\n')
+            append("\ta--b\tmundo\t1\t").append(now).append('\n')
+            append("\thola\tmundo1\t1\t").append(now).append('\n')
+        }
+        // Loading existing rows is tolerant: internal hyphens and stored apostrophes survive.
+        assertEquals(
+            listOf(
+                entry("", "deep", "deep-research", 2),
+                entry("", "O'Connor", "dos", 1),
+            ),
+            LearningStore.parse(text, nowEpochDay = now),
+        )
+        // With pack rules only tokens valid for that pack survive.
+        val es = PackRules.load(repoFile("teclado_blood_core/packs/es/rules.json"))!!
+        val en = PackRules.load(repoFile("teclado_blood_core/packs/en/rules.json"))!!
+        assertEquals(
+            listOf(entry("", "deep", "deep-research", 2)),
+            LearningStore.parse(text, nowEpochDay = now, rules = es),
+        )
+        assertEquals(
+            listOf(
+                entry("", "deep", "deep-research", 2),
+                entry("", "O'Connor", "dos", 1),
+            ),
+            LearningStore.parse(text, nowEpochDay = now, rules = en),
+        )
+    }
+
+    @Test
+    fun recordWithRulesLearnsCompoundsAndPackApostrophes() {
+        val es = PackRules.load(repoFile("teclado_blood_core/packs/es/rules.json"))!!
+        val en = PackRules.load(repoFile("teclado_blood_core/packs/en/rules.json"))!!
+        val compound = LearningStore.record(
+            emptyList(),
+            "deep",
+            "research",
+            "deep-research",
+            1,
+            nowEpochDay = now,
+            rules = es,
+        )
+        assertEquals(listOf(entry("deep", "research", "deep-research", 1)), compound)
+        val apostrophe = LearningStore.record(
+            emptyList(),
+            "",
+            "I",
+            "don't",
+            1,
+            nowEpochDay = now,
+            rules = en,
+        )
+        assertEquals(listOf(entry("", "I", "don't", 1)), apostrophe)
+        assertEquals(
+            emptyList<LearningEntry>(),
+            LearningStore.record(
+                emptyList(),
+                "",
+                "I",
+                "don't",
+                1,
+                nowEpochDay = now,
+                rules = es,
+            ),
+        )
+        assertEquals(
+            emptyList<LearningEntry>(),
+            LearningStore.record(emptyList(), "", "I", "don't", 1, nowEpochDay = now),
+        )
+        assertEquals(
+            listOf(entry("deep", "research", "deep-research", 2, now + 1)),
+            LearningStore.record(
+                compound,
+                "deep",
+                "research",
+                "deep-research",
+                1,
+                nowEpochDay = now + 1,
+                rules = es,
+            ),
+        )
+        // Boundary hyphens are never learned even when the fallback rule applies.
+        for (bad in listOf("-deep", "deep-", "deep--research")) {
+            assertEquals(
+                "bad=$bad",
+                emptyList<LearningEntry>(),
+                LearningStore.record(emptyList(), "", "the", bad, 1, nowEpochDay = now, rules = es),
+            )
+        }
     }
 }

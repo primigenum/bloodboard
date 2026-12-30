@@ -74,8 +74,32 @@ class UserLexiconStoreTest {
         )) {
             assertFalse("expected invalid: $invalid", UserLexiconStore.isValidWord(invalid))
         }
-        for (valid in listOf("hola", "O'Connor", "Jean-Luc", "canción", "ñandú", "привет", "Xkopr")) {
+        for (valid in listOf("hola", "Jean-Luc", "canción", "ñandú", "привет", "Xkopr")) {
             assertTrue("expected valid: $valid", UserLexiconStore.isValidWord(valid))
+        }
+        // Without pack rules there is no apostrophe support, so apostrophes stay out.
+        assertFalse(UserLexiconStore.isValidWord("O'Connor"))
+        assertFalse(UserLexiconStore.isValidWord("don't"))
+    }
+
+    @Test
+    fun isValidWordFollowsPackRulesForHyphensAndApostrophes() {
+        val es = PackRules.load(repoFile("teclado_blood_core/packs/es/rules.json"))!!
+        val en = PackRules.load(repoFile("teclado_blood_core/packs/en/rules.json"))!!
+        for (word in listOf("deep-research", "Jean-Luc", "a-b-c")) {
+            assertTrue("es valido: $word", UserLexiconStore.isValidWord(word, es))
+            assertTrue("en valido: $word", UserLexiconStore.isValidWord(word, en))
+        }
+        assertTrue("es valido: canción", UserLexiconStore.isValidWord("canción", es))
+        assertFalse("en sin tildes: canción", UserLexiconStore.isValidWord("canción", en))
+        assertTrue(UserLexiconStore.isValidWord("O'Connor", en))
+        assertTrue(UserLexiconStore.isValidWord("don't", en))
+        assertTrue(UserLexiconStore.isValidWord("don\u2019t", en))
+        assertFalse(UserLexiconStore.isValidWord("O'Connor", es))
+        assertFalse(UserLexiconStore.isValidWord("don't", es))
+        for (word in listOf("-ab", "ab-", "a--b", "2024-2025", "a_b", "a1", "casa!")) {
+            assertFalse("es invalido: $word", UserLexiconStore.isValidWord(word, es))
+            assertFalse("en invalido: $word", UserLexiconStore.isValidWord(word, en))
         }
     }
 
@@ -87,8 +111,11 @@ class UserLexiconStoreTest {
         val emoji = "\uD83D\uDE00"
         val thirtyTwoEmoji = emoji.repeat(UserLexiconStore.MAX_WORD_SCALARS)
         assertEquals(UserLexiconStore.MAX_WORD_BYTES, thirtyTwoEmoji.toByteArray(Charsets.UTF_8).size)
-        assertTrue(UserLexiconStore.isValidWord(thirtyTwoEmoji))
-        assertFalse(UserLexiconStore.isValidWord(thirtyTwoEmoji + emoji))
+        // Emoji rows stay storable, but they are not valid new tokens.
+        assertTrue(UserLexiconStore.isStorableWord(thirtyTwoEmoji))
+        assertFalse(UserLexiconStore.isValidWord(thirtyTwoEmoji))
+        assertFalse(UserLexiconStore.isStorableWord(thirtyTwoEmoji + emoji))
+        assertFalse(UserLexiconStore.isStorableWord("a".repeat(UserLexiconStore.MAX_WORD_BYTES + 1)))
         assertFalse(UserLexiconStore.isValidWord("a".repeat(UserLexiconStore.MAX_WORD_BYTES + 1)))
     }
 
@@ -98,6 +125,49 @@ class UserLexiconStoreTest {
             listOf("Hola", "hola", "HOLA", "  ", "Mundo", "dos palabras", "mundo"),
         )
         assertEquals(listOf("Hola", "Mundo"), normalized)
+    }
+
+    @Test
+    fun normalizeKeepsStoredLegacyTokensAndCompounds() {
+        val normalized = UserLexiconStore.normalize(
+            listOf("O'Connor", "nueva frase", "deep-research", "a--b", "emoji", "\uD83D\uDE00", "Jean-Luc"),
+        )
+        // Stored rows are only structurally valid: legacy apostrophes, emoji and
+        // even non-token shapes survive a reload; whitespace never does.
+        assertEquals(
+            listOf("O'Connor", "deep-research", "a--b", "emoji", "\uD83D\uDE00", "Jean-Luc"),
+            normalized,
+        )
+        assertEquals(
+            emptyList<String>(),
+            UserLexiconStore.normalize(listOf("  ", "dos palabras", "a\tb", "")),
+        )
+    }
+
+    @Test
+    fun withWordAppliesPackRulesWhenProvided() {
+        val es = PackRules.load(repoFile("teclado_blood_core/packs/es/rules.json"))!!
+        val en = PackRules.load(repoFile("teclado_blood_core/packs/en/rules.json"))!!
+        assertEquals(
+            listOf("hola", "deep-research"),
+            UserLexiconStore.withWord(listOf("hola"), "deep-research", es),
+        )
+        assertEquals(
+            listOf("hola", "O'Connor"),
+            UserLexiconStore.withWord(listOf("hola"), "O'Connor", en),
+        )
+        assertEquals(
+            listOf("hola"),
+            UserLexiconStore.withWord(listOf("hola"), "O'Connor", es),
+        )
+        assertEquals(
+            listOf("hola"),
+            UserLexiconStore.withWord(listOf("hola"), "-ab", es),
+        )
+        assertEquals(
+            listOf("hola", "O'Connor", "deep-research"),
+            UserLexiconStore.withWord(listOf("hola", "O'Connor"), "deep-research", es),
+        )
     }
 
     @Test

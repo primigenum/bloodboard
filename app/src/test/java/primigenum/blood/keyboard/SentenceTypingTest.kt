@@ -364,6 +364,85 @@ class SentenceTypingTest {
     }
 
     @Test
+    fun unknownWordShowsAddChipInFreeStripSlotAndKeepsMenu() {
+        // No engine chips: UnknownWord + "Añadir" share the strip, menu keeps Add/Dismiss.
+        val h = SentenceHarness()
+        h.typeLetters("tsl")
+        val state = h.session.unknownWord ?: error("unknown word expected")
+        val add = h.session.chips.single { it.kind == SuggestionKind.ADD_WORD }
+        assertEquals("+ A\u00f1adir \u00abtsl\u00bb", SuggestionPolicy.chipLabel(add))
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("tsl"),
+                SuggestionSlot.Chip(add),
+                SuggestionSlot.Empty,
+            ),
+            visibleStripSlots(h.session.chips, state, true),
+        )
+        assertTrue(WordMenuInteraction.open(state, true).open)
+        assertEquals(WordMenuItemKind.DISMISS, state.menu.last().kind)
+        assertTrue(state.menu.any { it.kind == WordMenuItemKind.ADD_WORD })
+        // The add chip never edits text from the session; the service runs the add flow.
+        assertEquals(ChipApplyOutcome.Ignored, h.session.tapChip(add))
+        assertEquals("tsl", h.editor.text)
+        assertEquals("tsl", h.session.composition)
+
+        // One engine chip: the correction keeps centre and ADD_WORD fills the right slot.
+        val withCorrection = SentenceHarness()
+        withCorrection.typeLetters("Hola")
+        withCorrection.session.commitBoundary(" ")
+        withCorrection.typeLetters("que")
+        withCorrection.session.commitBoundary(" ")
+        withCorrection.typeLetters("tsl")
+        val correction = withCorrection.session.chips
+            .single { it.kind == SuggestionKind.CORRECTION }
+        val addRight = withCorrection.session.chips
+            .single { it.kind == SuggestionKind.ADD_WORD }
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("tsl"),
+                SuggestionSlot.Chip(correction),
+                SuggestionSlot.Chip(addRight),
+            ),
+            visibleStripSlots(withCorrection.session.chips, withCorrection.session.unknownWord, true),
+        )
+        // The correction tap still wins and clears the strip.
+        assertEquals(ChipApplyOutcome.Inserted("tal "), withCorrection.session.tapChip(correction))
+        assertEquals("Hola que tal ", withCorrection.editor.text)
+        assertTrue(withCorrection.session.chips.isEmpty())
+    }
+
+    @Test
+    fun restrictedFieldsAndDisabledSuggestionsShowNoAddChip() {
+        val flags = listOf(
+            EditorFlags(noSuggestions = true),
+            EditorFlags(noPersonalizedLearning = true),
+            EditorFlags.from(0, 0x00000081), // TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_PASSWORD
+            EditorFlags.from(0, 0x00000012), // TYPE_CLASS_NUMBER | TYPE_NUMBER_VARIATION_PASSWORD
+        )
+        for (flag in flags) {
+            val h = SentenceHarness()
+            h.session.resetField(flag)
+            h.typeLetters("tsl")
+            assertTrue("flags=$flag", h.session.unknownWord == null)
+            assertTrue("flags=$flag", h.session.chips.none { it.kind == SuggestionKind.ADD_WORD })
+            assertTrue(
+                "flags=$flag",
+                visibleStripSlots(h.session.chips, h.session.unknownWord, true)
+                    .all { it == SuggestionSlot.Empty },
+            )
+        }
+        val off = SentenceHarness()
+        off.session.suggestionsEnabled = false
+        off.typeLetters("tsl")
+        assertTrue(off.session.unknownWord == null)
+        assertTrue(off.session.chips.none { it.kind == SuggestionKind.ADD_WORD })
+        assertTrue(
+            visibleStripSlots(off.session.chips, null, false).all { it == SuggestionSlot.Empty },
+        )
+    }
+
+    @Test
     fun cursorInsideWordClearsChipsAndReturningToEndCorrects() {
         val h = SentenceHarness()
         h.typeLetters("Hola")

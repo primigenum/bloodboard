@@ -21,7 +21,9 @@ object UserLexiconStore {
     fun fileFor(filesDir: File, packId: String): File? =
         userDataFile(filesDir, packId, FILE_NAME)
 
-    fun isValidWord(word: String): Boolean {
+    // Structural validation used by storage and display paths: existing entries
+    // (legacy words, emoji, apostrophes) must survive stricter token rules.
+    fun isStorableWord(word: String): Boolean {
         if (word.isEmpty()) return false
         if (word.codePointCount(0, word.length) > MAX_WORD_SCALARS) return false
         if (word.toByteArray(Charsets.UTF_8).size > MAX_WORD_BYTES) return false
@@ -39,11 +41,18 @@ object UserLexiconStore {
         return true
     }
 
+    // Strict token rule for new words: the pack token (word chars with internal
+    // hyphens) or the pack-free fallback (Unicode letters with internal hyphens).
+    fun isValidWord(word: String, rules: PackRules? = null): Boolean {
+        if (!isStorableWord(word)) return false
+        return if (rules != null) rules.isValidToken(word) else PackRules.isValidFallbackToken(word)
+    }
+
     fun normalize(words: List<String>): List<String> {
         val seen = HashSet<String>()
         val result = ArrayList<String>()
         for (word in words) {
-            if (!isValidWord(word)) continue
+            if (!isStorableWord(word)) continue
             if (!seen.add(word.lowercase(Locale.ROOT))) continue
             result.add(word)
             if (result.size >= MAX_WORDS) break
@@ -65,9 +74,9 @@ object UserLexiconStore {
         return builder.toString()
     }
 
-    fun withWord(words: List<String>, word: String): List<String> {
+    fun withWord(words: List<String>, word: String, rules: PackRules? = null): List<String> {
         val current = normalize(words)
-        if (!isValidWord(word)) return current
+        if (!isValidWord(word, rules)) return current
         if (current.size >= MAX_WORDS) return current
         val key = word.lowercase(Locale.ROOT)
         if (current.any { it.lowercase(Locale.ROOT) == key }) return current

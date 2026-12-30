@@ -127,6 +127,35 @@ object TextContextParser {
 
     fun isSentenceBreak(c: Char): Boolean = c in SENTENCE_BREAKS
 
+    /**
+     * True when the character at [index] belongs to a token: a word char, or a hyphen
+     * flanked by word chars on both sides (internal compound hyphen).
+     */
+    fun isTokenCharAt(text: CharSequence, index: Int, rules: PackRules? = null): Boolean {
+        if (index !in text.indices) return false
+        val c = text[index]
+        if (isWordChar(c, rules)) return true
+        if (c != PackRules.HYPHEN) return false
+        return index > 0 && index + 1 < text.length &&
+            isWordChar(text[index - 1], rules) && isWordChar(text[index + 1], rules)
+    }
+
+    /**
+     * True when [text] continues the current token at [index]: a word char, or a hyphen
+     * followed by a word char (a compound hyphen typed at the caret).
+     */
+    fun isTokenContinuation(text: CharSequence?, index: Int = 0, rules: PackRules? = null): Boolean {
+        if (text == null || index !in text.indices) return false
+        if (isWordChar(text[index], rules)) return true
+        return text[index] == PackRules.HYPHEN &&
+            index + 1 < text.length &&
+            isWordChar(text[index + 1], rules)
+    }
+
+    /** True when a hyphen after the active composition joins it as an internal hyphen. */
+    fun joinsCompositionWithHyphen(composition: String, rules: PackRules? = null): Boolean =
+        composition.isNotEmpty() && isWordChar(composition[composition.length - 1], rules)
+
     fun parse(beforeCursor: String, rules: PackRules? = null): TextContext {
         val bounded = if (beforeCursor.length > LOOKBEHIND_CHARS) {
             beforeCursor.takeLast(LOOKBEHIND_CHARS)
@@ -134,7 +163,7 @@ object TextContextParser {
             beforeCursor
         }
         var start = bounded.length
-        while (start > 0 && isWordChar(bounded[start - 1], rules)) start--
+        while (start > 0 && isTokenCharAt(bounded, start - 1, rules)) start--
         val rawCurrent = bounded.substring(start)
         val overflow = rawCurrent.codePointCount(0, rawCurrent.length) > MAX_WORD_CHARS
         val current = if (rawCurrent.length > MAX_WORD_CHARS) {
@@ -155,10 +184,9 @@ object TextContextParser {
         )
     }
 
-    /** True when the character after the cursor continues the current word. */
+    /** True when the text after the cursor continues the current word. */
     fun isMidWord(textAfterCursor: String?, rules: PackRules? = null): Boolean =
-        textAfterCursor != null && textAfterCursor.isNotEmpty() &&
-            isWordChar(textAfterCursor[0], rules)
+        isTokenContinuation(textAfterCursor, 0, rules)
 
     private fun lastSentenceBreak(text: String): Int {
         for (i in text.length - 1 downTo 0) {
@@ -172,10 +200,10 @@ object TextContextParser {
         val result = ArrayList<String>(limit)
         var i = text.length
         while (i > 0 && result.size < limit) {
-            while (i > 0 && !isWordChar(text[i - 1], rules)) i--
+            while (i > 0 && !isTokenCharAt(text, i - 1, rules)) i--
             if (i == 0) break
             val end = i
-            while (i > 0 && isWordChar(text[i - 1], rules)) i--
+            while (i > 0 && isTokenCharAt(text, i - 1, rules)) i--
             var word = text.substring(i, end)
             if (word.length > MAX_WORD_CHARS) word = word.takeLast(MAX_WORD_CHARS)
             result.add(word)
@@ -307,6 +335,7 @@ object SuggestionPolicy {
         flags: EditorFlags = EditorFlags(),
         suggestionsEnabled: Boolean = true,
         allowAddWord: Boolean = true,
+        rules: PackRules? = null,
     ): List<SuggestionChip> =
         when (request) {
             SuggestionRequest.None -> emptyList()
@@ -316,7 +345,7 @@ object SuggestionPolicy {
                     !flags.noSuggestions &&
                     !flags.noPersonalizedLearning &&
                     !result.known &&
-                    UserLexiconStore.isValidWord(request.word) &&
+                    UserLexiconStore.isValidWord(request.word, rules) &&
                     request.word.codePointCount(0, request.word.length) >= MIN_ADD_WORD_SCALARS
                 val chips = buildWordChips(request, result, MAX_SUGGESTIONS)
                 if (wantsAdd && chips.size < MAX_SUGGESTIONS && chips.none { it.text == request.word }) {
@@ -375,6 +404,7 @@ object SuggestionPolicy {
         flags: EditorFlags = EditorFlags(),
         suggestionsEnabled: Boolean = true,
         allowAddWord: Boolean = true,
+        rules: PackRules? = null,
     ): List<WordMenuItem> {
         if (request !is SuggestionRequest.ForWord) return emptyList()
         if (!suggestionsEnabled || flags.noSuggestions || flags.noPersonalizedLearning) return emptyList()
@@ -382,7 +412,7 @@ object SuggestionPolicy {
         if (!result.complete || result.known) return emptyList()
         val scalars = request.word.codePointCount(0, request.word.length)
         if (scalars < MIN_ADD_WORD_SCALARS || scalars > TextContextParser.MAX_WORD_CHARS) return emptyList()
-        if (!UserLexiconStore.isValidWord(request.word)) return emptyList()
+        if (!UserLexiconStore.isValidWord(request.word, rules)) return emptyList()
         val menu = ArrayList<WordMenuItem>()
         val seen = HashSet<String>()
         fun addCandidate(item: SuggestExItem, kind: WordMenuItemKind) {
@@ -578,7 +608,7 @@ object ChipCommit {
     fun isCursorAtWordEnd(textAfterCursor: String?, rules: PackRules? = null): Boolean {
         if (textAfterCursor == null) return false
         if (textAfterCursor.isEmpty()) return true
-        return !TextContextParser.isWordChar(textAfterCursor[0], rules)
+        return !TextContextParser.isTokenContinuation(textAfterCursor, 0, rules)
     }
 
     /** Removes the chip's trailing space when the cursor is already before a separator. */
@@ -609,7 +639,7 @@ object ChipCommit {
         if (!textBeforeCursor.endsWith(word)) return false
         val prefixLength = textBeforeCursor.length - word.length
         if (prefixLength == 0) return true
-        return !TextContextParser.isWordChar(textBeforeCursor[prefixLength - 1], rules)
+        return !TextContextParser.isTokenCharAt(textBeforeCursor, prefixLength - 1, rules)
     }
 }
 
@@ -645,7 +675,7 @@ object ConfirmedWordTap {
     fun suffixBefore(beforeCursor: String?, rules: PackRules? = null): String? {
         if (beforeCursor == null) return null
         var start = beforeCursor.length
-        while (start > 0 && TextContextParser.isWordChar(beforeCursor[start - 1], rules)) start--
+        while (start > 0 && TextContextParser.isTokenCharAt(beforeCursor, start - 1, rules)) start--
         if (start == 0 && beforeCursor.length >= LOOKBEHIND_CHARS) return null
         val suffix = beforeCursor.substring(start)
         if (suffix.isEmpty()) return null
@@ -672,16 +702,17 @@ object ConfirmedWordTap {
         markedFragmentMatches(fragment, marked).isNotEmpty()
 
     /**
-     * Characters needed after the caret to complete the matching marked word plus one to
-     * prove the word boundary; zero when the suffix cannot belong to any marked word.
+     * Characters needed after the caret to complete the matching marked word plus two to
+     * prove the word boundary (a compound hyphen needs the following char too); zero
+     * when the suffix cannot belong to any marked word.
      */
     fun afterReadLimit(fragment: String, marked: Collection<String>): Int {
         val matches = markedFragmentMatches(fragment, marked)
         if (matches.isEmpty()) return 0
         val missing = matches.maxOf { it.length - fragment.length }
-        // +1 confirms the character after the completed word is not part of it; a word
-        // within the scalar cap spans at most two UTF-16 units per scalar.
-        return minOf(missing + 1, MAX_WORD_SCALARS * 2 + 1)
+        // +2 confirms the character after the completed word is not a word char nor a
+        // hyphen glued to one; a word within the scalar cap spans two UTF-16 units/scalar.
+        return minOf(missing + 2, MAX_WORD_SCALARS * 2 + 2)
     }
 
     /**
@@ -708,8 +739,8 @@ object ConfirmedWordTap {
                 continue
             }
             if (full.codePointCount(0, full.length) > MAX_WORD_SCALARS) continue
-            val boundaryOk = after.length == missing ||
-                !TextContextParser.isWordChar(after[missing], rules)
+            val boundaryOk = after.length <= missing ||
+                !TextContextParser.isTokenContinuation(after, missing, rules)
             if (!boundaryOk) continue
             return full
         }
@@ -1015,6 +1046,7 @@ class WordSession {
         request: SuggestionRequest,
         result: EngineResult,
         allowAddWord: Boolean = true,
+        rules: PackRules? = null,
     ): List<SuggestionChip> {
         if (!suggestionsEnabled) {
             chips = emptyList()
@@ -1023,7 +1055,14 @@ class WordSession {
         }
         if (token != currentToken) return chips
         val menu = if (request is SuggestionRequest.ForWord && request.word == composition) {
-            SuggestionPolicy.buildWordMenu(request, result, flags, suggestionsEnabled, allowAddWord)
+            SuggestionPolicy.buildWordMenu(
+                request,
+                result,
+                flags,
+                suggestionsEnabled,
+                allowAddWord,
+                rules,
+            )
         } else {
             emptyList()
         }
@@ -1042,7 +1081,14 @@ class WordSession {
             cachedPrev = request.prev
             cachedPrev2 = request.prev2
         }
-        chips = SuggestionPolicy.buildChips(request, result, flags, suggestionsEnabled, allowAddWord)
+        chips = SuggestionPolicy.buildChips(
+            request,
+            result,
+            flags,
+            suggestionsEnabled,
+            allowAddWord,
+            rules,
+        )
         return chips
     }
 

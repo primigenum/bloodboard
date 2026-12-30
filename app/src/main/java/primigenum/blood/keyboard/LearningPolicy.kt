@@ -49,23 +49,29 @@ object LearningPolicy {
         prev1: String,
         prev2: String,
         delta: Int = COMMIT_DELTA,
-    ): List<LearningUpdate> = buildUpdates(word, prev1, prev2, delta)
+        rules: PackRules? = null,
+    ): List<LearningUpdate> = buildUpdates(word, prev1, prev2, delta, rules)
 
-    fun tapUpdates(word: String, prev1: String, prev2: String): List<LearningUpdate> =
-        buildUpdates(word, prev1, prev2, TAP_DELTA)
+    fun tapUpdates(
+        word: String,
+        prev1: String,
+        prev2: String,
+        rules: PackRules? = null,
+    ): List<LearningUpdate> = buildUpdates(word, prev1, prev2, TAP_DELTA, rules)
 
     private fun buildUpdates(
         word: String,
         prev1: String,
         prev2: String,
         delta: Int,
+        rules: PackRules?,
     ): List<LearningUpdate> {
         if (delta !in MIN_DELTA..MAX_DELTA) return emptyList()
-        if (!LearningStore.isLearnableWord(word)) return emptyList()
-        if (!LearningStore.isLearnableWord(prev1)) return emptyList()
+        if (!LearningStore.isLearnableWord(word, rules)) return emptyList()
+        if (!LearningStore.isLearnableWord(prev1, rules)) return emptyList()
         val updates = ArrayList<LearningUpdate>(2)
         updates.add(LearningUpdate("", prev1, word, delta))
-        if (LearningStore.isLearnableWord(prev2)) {
+        if (LearningStore.isLearnableWord(prev2, rules)) {
             updates.add(LearningUpdate(prev2, prev1, word, delta))
         }
         return updates

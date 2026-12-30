@@ -40,10 +40,10 @@ la palabra en composicion es desconocida y accionable (`buildWordMenu`: peticion
 `ForWord` con `wantCorrections`, completa sin excepcion, el motor no la conoce,
 2..32 escalares, `isValidWord`, gating de sugerencias/personalizacion y
 `allowAddWord`, y `WordSession.onResult` exige `request.word == composition`; nunca
-en password/restringidos), la franja sustituye el `+ Añadir` por un chip de palabra
-desconocida con subrayado rojo ondulado en el hueco izquierdo y hasta 2 chips
-rapidos (sin `ADD_WORD`, textos deduplicados) en centro y derecha; sin palabra
-desconocida `stripSlots` replica `placeInSlots`. Tocar el chip abre un menu modal
+en password/restringidos), la franja coloca un chip de palabra desconocida con subrayado rojo ondulado en
+el hueco izquierdo, hasta 2 chips rapidos del motor (textos deduplicados) y, si
+queda hueco libre tras ellos (0-1 chips del motor), el chip `+ Añadir «palabra»`
+(`ADD_WORD`); sin palabra desconocida `stripSlots` replica `placeInSlots`. Tocar el chip abre un menu modal
 dibujado en la ventana del teclado (sin cambiar `stripHeight`, `desiredHeight` ni
 las teclas) con titulo subrayado, todos los candidatos `C`/`S`/`P` sin duplicar en
 orden del motor, la fila «Añadir «palabra» al diccionario» (mismo gating de
@@ -493,13 +493,17 @@ Diagnostico tecnico y trazas de escritura (`DiagnosticLog.kt`, `TypingTrace.kt`,
 `TracePrivacy.kt`, `EditorSession`, `BloodSettingsActivity`, `TecladoBloodService`).
 El servicio mantiene siempre activo un diagnostico tecnico local (sin preferencia
 para apagarlo): `DiagnosticLog` (logica pura) guarda solo `DiagEvent` (enum cerrado
-de 19 codigos: `APP_START`, `ENGINE_READY`, `ENGINE_UNAVAILABLE_LOAD`/`_PACK`/
+de 20 codigos: `APP_START`, `ENGINE_READY`, `ENGINE_UNAVAILABLE_LOAD`/`_PACK`/
 `_INIT`/`_PERSONALIZATION`/`_EXCEPTION`, `EDITOR_CALLBACK_FAILED`,
 `CATALOG_LOAD_FAILED`, `RECEIVER_REGISTER_FAILED`, `ADD_WORD_FAILED`,
 `LEARNING_FLUSH_FAILED`, `USER_DATA_LOAD_FAILED`/`_SAVE_FAILED`/`_DELETE_FAILED`,
-`PACK_IMPORT_FAILED`, `SETTINGS_EXPORT_FAILED`/`_IMPORT_FAILED`/`_CLEAR_FAILED`) con
-`epochMs`, `value` y `detail` enteros, nunca texto del usuario, rutas ni mensajes de
-excepcion; formato `bloodboard-diag-v1` en `filesDir/teclado_blood/diag/events.tsv`,
+`PACK_IMPORT_FAILED`, `SETTINGS_EXPORT_FAILED`/`_IMPORT_FAILED`/`_CLEAR_FAILED`,
+`SERVICE_DESTROY`) con `epochMs`, `value` y `detail` enteros, nunca texto del
+usuario, rutas ni mensajes de excepcion; `SERVICE_DESTROY` lleva
+`value=appVersionCode()` y `detail=bitmask` `ServiceDestroyReason`
+(1 `FIELD_ACTIVE`, 2 `TRACE_ACTIVE`, 4 `TRACE_SUPPRESSED`), y la carga salta
+codigos desconocidos por nombre; formato `bloodboard-diag-v1` en
+`filesDir/teclado_blood/diag/events.tsv`,
 tope 500 eventos y 64 KiB (poda los mas antiguos), escritura atomica
 `.tmp`+`fsync`+rename y lectura que tolera lineas corruptas o truncadas;
 `recordDiag` agrupa escrituras con flush diferido de 750 ms y `onDestroy` hace
@@ -518,10 +522,11 @@ aplicado, `stale` descartado por token/texto, `error` motor `complete=false`,
 `chip_apply`/`sync_composition`/`reset_composition`, `ok` y `failed` con
 `finish_composing`/`delete_surrounding`/`commit_text`/`set_composing`/
 `set_composing_region`; en `chip_apply` ademas `decision` `Replace`/`Insert`/`Ignore`
-y `delete_count`) y `STOP` con `reason` `field_end` (al cerrar campo, `endField`) o
-`disabled` (al desactivar trazas). `RESULT`/`HOST`/`STOP` no leen el editor ni llevan
-snapshot de texto (`RESULT` pasa `word`/`composition`/`chips` ya calculados, `HOST`
-claves de texto vacias y `STOP` solo `t`/`action`/`reason`); `STOP` nunca se emite en
+y `delete_count`) y `STOP` con `reason` `field_end` (al cerrar campo, `endField`),
+`disabled` (al desactivar trazas) o `destroy` (en `onDestroy`).
+`RESULT`/`HOST`/`STOP` no leen el editor ni llevan snapshot de texto (`RESULT` pasa
+`word`/`composition`/`chips` ya calculados, `HOST` claves de texto vacias y `STOP`
+solo `t`/`action`/`reason`); `STOP` nunca se emite en
 campo privado. Estado en acciones de texto: `textBefore` 256 escalares, `textAfter`
 64, campos 64, max 8 chips, `char` 8, truncado por code points sin partir surrogados;
 topes 20 000 eventos y 8 MiB. Carga compatible: acepta cabecera
@@ -541,12 +546,17 @@ con debounce de 750 ms, primera escritura/compactacion atomica
 lee el fichero fuera del hilo principal y fusiona los eventos previos; `clear()` y los
 cambios de epoca invalidan cargas y flushes pendientes; `onDestroy` hace flush y apaga
 el ejecutor (sin bloquear el hilo principal). Formato v2, acciones, topes, privacidad
-y compatibilidad v1 no cambian. El sink `EditorSession.traceSink`
+y compatibilidad v1 no cambian; el unico cambio es el nuevo valor `destroy` de
+`STOP` `reason` (compatible). El sink `EditorSession.traceSink`
 (`EditorTraceEvent`) solo se conecta con trazas activas y campo no privado;
 `TraceStateBuilder` arma el estado (texto, palabra, composicion, `prev1`/`prev2`,
-peticion, chips, pack, motor, autocorreccion/sugerencias). El servicio registra
-`START` al activar las trazas o entrar en un campo normal y `STOP` con `reason` al
-cerrar campo (`field_end`) o desactivar (`disabled`). `TracePrivacy.isPasswordField`
+peticion, chips, pack, motor, autocorreccion/sugerencias). El servicio emite un unico
+`START` por servicio/campo (`FieldStartTracker` no reinicia con la misma conexion
+activa; al entrar en campo privado cierra antes el segmento con `STOP` `field_end`) y
+`STOP` con `reason` al cerrar campo (`field_end`), desactivar (`disabled`) o destruir
+(`destroy`, tras el `SERVICE_DESTROY`); `BOUNDARY enter` se emite tras el commit
+con el snapshot posterior y `ADD_WORD` con el `text_before` de la accion; la franja y
+la traza comparten `visibleStripSlots`. `TracePrivacy.isPasswordField`
 (logica pura) considera privados los campos con `IME_FLAG_NO_PERSONALIZED_LEARNING`
 y las variaciones password de texto (`password`/`visible_password`/`web_password`) y
 numero (`number_password`): en ellos se suprime toda traza (se quita el sink, se
@@ -556,21 +566,44 @@ enfocado). Acciones de broadcast del servicio: `ACTION_USER_DATA_CHANGED`,
 receptor existente registrado con `RECEIVER_NOT_EXPORTED` en API 33+;
 `onTraceSettingChanged` aplica el cambio en vivo (`onTraceEnabledChanged`) y
 `onDiagnosticCleared()` cancela los flushes diferidos y limpia memoria y fichero de
-ambos registros sin tocar la preferencia ni el campo. En Ajustes, la tarjeta
+ambos registros sin tocar la preferencia ni el campo.
+En Ajustes, la cabecera muestra un boton Compartir diagnostico y trazas
+(`settings_share`, siempre visible): prepara fuera del hilo principal los textos
+de diagnostico (`DiagnosticLog.render`) y, solo si hay trazas con eventos >0,
+de trazas (`TraceRecorder.exportText`) en `cacheDir/share/`
+(`bloodboard-diagnostico.txt` y `bloodboard-trazas.jsonl`), tras confirmacion de
+texto plano que avisa si se envian trazas (cancelar no escribe la cache ni abre
+el selector); escribe sin seguir symlinks (`CREATE_NEW`) y borra solo los dos
+nombres permitidos de `cacheDir/share`, sin tocar `filesDir`; envia con
+`ACTION_SEND_MULTIPLE` (`ClipData` + `EXTRA_STREAM`, `type=text/plain`,
+`FLAG_GRANT_READ_URI_PERMISSION`, chooser) o `ACTION_SEND` si solo va el
+diagnostico. `ShareExportProvider` es un `ContentProvider` propio minimo (sin
+AndroidX; authority `primigenum.blood.keyboard.share`, `exported=false`,
+`grantUriPermissions=true`, `openFile` solo lectura y solo para los dos nombres
+permitidos directamente en `cacheDir/share`, rechazando symlinks y rutas fuera;
+`getType` `text/plain`, `query` con `DISPLAY_NAME`/`SIZE`). La tarjeta
 DIAGNÓSTICO (tras APRENDIZAJE LOCAL y antes de CREDITOS) muestra introduccion,
 resumen (`Diagnóstico: N eventos / B` y
 `Trazas: activadas|desactivadas · N eventos / B`), boton Exportar diagnóstico
 (confirmacion de texto plano; SAF 4106,
-`bloodboard-diagnostico.txt`), interruptor «Grabar trazas de escritura (incluye lo
-que escribes)» con confirmacion de texto plano al activar (al desactivar aplica
-directo) que persiste la preferencia y emite `ACTION_TRACE_SETTING_CHANGED`, boton
-Exportar trazas (confirmacion; si no hay eventos avisa y no crea fichero; SAF 4107,
-`bloodboard-trazas.jsonl`) y boton Borrar con confirmacion (borra ambos ficheros y
-emite `ACTION_DIAGNOSTIC_CLEARED`, sin tocar diccionarios, aprendizaje ni ajustes).
+`bloodboard-diagnostico.txt`), boton Exportar trazas (confirmacion; si no hay
+eventos avisa y no crea fichero; SAF 4107, `bloodboard-trazas.jsonl`), boton
+Borrar con confirmacion (borra ambos ficheros y
+emite `ACTION_DIAGNOSTIC_CLEARED`, sin tocar diccionarios, aprendizaje ni ajustes)
+e interruptor «Grabar trazas de escritura (incluye lo que escribes)» al final
+(con confirmacion de texto plano al activar; al desactivar aplica directo; persiste
+la preferencia y emite `ACTION_TRACE_SETTING_CHANGED`). La personalizacion aplica
+`PersonalizationSync` (sin replay completo si motor/pack/lexico/aprendizaje no
+cambian; promocion con `userAdd` incremental; cambios externos/de pack/motor
+fuerzan replay completo; cache: `clearCacheInternal()` se invoca en `start`, `close`, `replayPersonal`, `applyPersonalization` y `mutate`; `clearCache()` no tiene llamadas de produccion) y
+`EditorSession` no reenvia `setComposingText` cuando texto y spans ya son la
+presentacion actual, ni envia `setComposingText("")` con composicion vacia. El
+analizador core (`scripts/analyze_traces_lib.ts`) separa epochs por retroceso de
+`t`/`request_id` y reporta metricas por epoch.
 
 Identidad: `primigenum.blood.keyboard`, servicio
-`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.31-blood`,
-`versionCode 32`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
+`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.32-blood`,
+`versionCode 33`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
 
 ## Estructura
 
@@ -579,7 +612,7 @@ Identidad: `primigenum.blood.keyboard`, servicio
   `BloodKeyboardView` (dibujo y gestos), `KeyboardModel` (layouts, acciones,
   popups), `BloodTheme`/`KeyboardSettings`, `BloodSettingsActivity`,
   `PackCatalog`/`PackImporter`/`PackStore`, `BloodEngine`/JNI, `PromotionQueue`
-  (hilo de promocion asincrona), `SuggestionPolicy`
+  (hilo de promocion asincrona), `PersonalizationSync` (sin replay redundante), `SuggestionPolicy`
   (incluye `SuggestionKind.ADD_WORD`, `allowAddWord`, `placeInSlots`,
   `buildWordMenu`, `MIN_CORRECTION_SCALARS`, `MIN_AUTOCORRECT_LENGTH` y
   `CompositionSync`/`SelectionReconcile`),
@@ -595,14 +628,14 @@ Identidad: `primigenum.blood.keyboard`, servicio
   `BorderColorUi`/`ColorTarget`, `BorderPreviewView`, `ColorWheelMath`, `ColorWheelView`,
   `DialogLayout` (colores de acento/letra por tema y dialogos), `DiagnosticLog` (eventos
   tecnicos sin texto), `TypingTrace`/`TraceRecorder` (trazas opt-in v1/v2), `TracePrivacy`
-  (deteccion de campos privados).
+  (deteccion de campos privados), `ShareExport`/`ShareExportProvider` (compartir diagnostico/trazas con provider propio de solo lectura).
 - `app/src/main/res/`: recursos, fuentes OFL y `xml/method.xml`.
 - `app/src/main/jniLibs/`: binarios prebuilt para `arm64-v8a`:
-  `libteclado_blood.so` (motor Blood K25b+K25d: `next_words` con ranking
+  `libteclado_blood.so` (motor Blood 0.0.27: `next_words` con ranking
   suavizado/interpolado trigrama+bigrama+unigram y fallback unigrama determinista,
-  calibracion de personalizacion, correccion contextual de palabras cortas y
-  split de 1 errata; 526944 B, sha256
-  `bd99dacc8c3832d449eec0c5afcac3fb494ad609d608f1ed076236fc9f6580df`) y
+  calibracion de personalizacion, correccion contextual de palabras cortas,
+  split de 1 errata y prefijos de usuario antes que el pack; 459312 B, sha256
+  `0f2a27a46e54e7e62f712e711081e882a2366ad365200a688cd20ed72bd7d5ba`) y
   `libblood_jni.so` (14 funciones JNI, 13568 B, sha256
   `5c1633721edecb384d7914e82bbfe37c6bd1b667e58288d5d808bddba165fb75`); el stub
   `x86_64` de debug vive en `app/src/debug/jniLibs/` (`libteclado_blood.so` 5160 B,
@@ -612,18 +645,9 @@ Identidad: `primigenum.blood.keyboard`, servicio
 - `app/src/main/assets/`: `catalog.json` (packs ES 0.2.3, EN 0.1.0, RU 0.1.0) y
   `licenses/`.
 - `app/src/debug/`: `DebugActivity` y stub x86_64 del motor (solo debug).
-- `app/src/test/`: tests JVM (JUnit 4); 38 suites, 855 tests por variante
-  (`EditorSessionTest` (163), `SentenceTypingTest` (8), `UserDataManagerTest` (23),
-  `UserDataTransferTest` (21), `LearningBlocklistStoreTest` (8),
-  `LearningPromotionStoreTest` (21), `LearningStoreTest` (37),
-  `LearningPolicyTest` (10), `LearningUndoTest` (4), `DiagnosticLogTest` (18),
-  `TypingTraceTest` (45), `TracePrivacyTest` (6), `BloodEngineTest` (59),
-  `PromotionQueueTest` (4), `SuggestionPolicyTest` (60), `WordSessionTest` (46),
-  `K31ReadCacheTest` (21), `K31ExtractSelectionTest` (3),
-  `K31LearningPersistenceTest` (18), `ColorWheelMathTest` (18),
-  `BorderColorUiTest` (19), `DialogLayoutTest` (6)
-  incluidas; ampliados `KeyboardSettingsTest` (23), `BloodThemeTest` (25) y
-  `WordMenuUiStateTest` (17)).
+- `app/src/test/`: tests JVM (JUnit 4); 41 suites, 931 tests por variante
+  (ultima ejecucion de gates; detalle por suite en los XML de
+  `app/build/test-results/`).
 - `jni/`: `blood_jni.c`, `teclado_blood.h` (header con
   `teclado_blood_suggest_ex_ctx` y las 6 funciones K14 `is_known`, `user_add`,
   `user_clear`, `learn`, `learn_clear`, `set_personalization`; 3444 B, sha256
@@ -647,7 +671,7 @@ Desde la raiz del repo (el wrapper de Gradle 8.9 esta incluido):
 ```
 
 El rebuild limpio en una copia sin `build/`, `app/build/`, `.gradle/` ni `.kotlin/` debe dar
-APKs y `mapping.txt` byte-identicos (0.1.30-blood verificado; 0.1.31-blood verificado).
+APKs y `mapping.txt` byte-identicos (0.1.30-blood, 0.1.31-blood y 0.1.32-blood verificados).
 
 - La primera build necesita red para bajar AGP 8.7.3, Kotlin 2.4.0 y JUnit; despues
   `--offline` funciona.
@@ -658,34 +682,33 @@ APKs y `mapping.txt` byte-identicos (0.1.30-blood verificado; 0.1.31-blood verif
 - SDK Android: `ANDROID_HOME`/`ANDROID_SDK_ROOT` o `local.properties` (ignorado por
   git). El CI usa JDK 17, `platforms;android-35` y `build-tools;35.0.0`.
 - Emulador/debug: instala
-  `app/build/outputs/apk/debug/bloodboard-0.1.31-blood-debug.apk`, activa
+  `app/build/outputs/apk/debug/bloodboard-0.1.32-blood-debug.apk`, activa
   `primigenum.blood.keyboard/.TecladoBloodService` con `ime enable`/`ime set` y abre
   `DebugActivity` (`am start -n primigenum.blood.keyboard/.DebugActivity`). El
   stub x86_64 no ejecuta prediccion real.
 - `libblood_jni.so` arm64: sigue la receta comentada en `jni/Android.mk` (NDK r28c;
   `NDK_LIBS_OUT` en un directorio temporal y copiar solo `libblood_jni.so` a
   `app/src/main/jniLibs/arm64-v8a/`, conservando el prebuilt `libteclado_blood.so`).
-- Verificacion de APK (`bloodboard-0.1.31-blood.apk`, 1314545 B, sha256
-  `0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb`): `aapt2
+- Verificacion del APK liberado 0.1.32 (`bloodboard-0.1.32-blood.apk`, 1264337 B, sha256
+  `05a3aacb4273b4e49ff7dde131527ad18de53b42651c64a468f44791ee86ef2c`): `aapt2
   dump permissions` (solo `package: primigenum.blood.keyboard`, 0 permisos),
-  `aapt2 dump badging` (`versionCode='32' versionName='0.1.31-blood'`, minSdk 28,
+  `aapt2 dump badging` (`versionCode='33' versionName='0.1.32-blood'`, minSdk 28,
   `targetSdk 35`, `ime`, `arm64-v8a`), `apksigner verify --min-sdk-version 26
   --verbose --print-certs` (v2/v3, certificado release `10dd1213…256f`, huella
   completa `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
   `zipalign -c -P 16 4` (release y debug OK), `unzip -l` (42 ficheros, 1 dex
-  `classes.dex` 373816 B sha256
-  `a2144dbea54e27c07148d731a267a526c8487fcf73bcf9058c2601f62f6b964d`, sin packs
-  ni `DebugActivity`; debug `bloodboard-0.1.31-blood-debug.apk` 4720644 B sha256
-  `5eaf2c448e8ebca36045be94bb89d678ec956968bc7dd24ce2e65ba9cb349b0f` con 45
-  ficheros, 3 dex `2626000`/`9180`/`953140` B y stub x86_64) y libs/catalog con
-  hashes exactos (`libteclado_blood.so` `bd99dacc…` 526944 B, `libblood_jni.so`
+  `classes.dex` 389368 B sha256
+  `cd87a7f2f1d72c3fc536e14df5443abc563ecb8423c97cefa6262ebf6358e856`, sin packs
+  ni `DebugActivity`; debug `bloodboard-0.1.32-blood-debug.apk` 4705296 B sha256
+  `ed8df74afbd9d2bd3e6a1bf791cf7e18f4d8fb8df216a55b521cbbc9a2b691a8` con 45
+  ficheros, 3 dex `2626000`/`9476`/`1006680` B y stub x86_64) y libs/catalog con
+  hashes exactos (`libteclado_blood.so` `0f2a27a4…` 459312 B, `libblood_jni.so`
   `5c163372…` 13568 B, stub `19f7f14a…`/`0ff4d5a1…`, `catalog.json` `240d2af2…`
-  1848 B); `mapping.txt` 2853008 B sha256
-  `728b4de70654dfa4c0a5edd64471a21968a6b60802bf0dd36789fe0a3684841a`. Rebuild
-  limpio byte-identico (APKs release/debug y mapping) verificado en
-  `tb-rojo/r5/clean-rebuild` (R5); evidencia en `tb-rojo/r5/` (y copia firmada en
-  `artifacts/bloodboard-0.1.31-blood.apk`); libs/catalog sin cambios respecto a
-  0.1.30.
+  1848 B); `mapping.txt` 2989308 B sha256
+  `0331a88377ad5f2a1972e0482fcd07ac65bf0092be97a4cfcd64b5bdf69af590`. Rebuild
+  limpio byte-identico (APKs release/debug y mapping) verificado en copia limpia
+  (evidencia en `~/.cache/tmp/opencode/release-0132/clean`); copia firmada en
+  `artifacts/bloodboard-0.1.32-blood.apk`.
 - El repo core se valida con Bun: `bun scripts/validate_packs.ts` (manifiestos,
   hashes de payloads y zips publicados).
 
@@ -699,8 +722,10 @@ APKs y `mapping.txt` byte-identicos (0.1.30-blood verificado; 0.1.31-blood verif
   (apagadas por defecto, `diag_traces_enabled`), guardan texto y predicciones en
   texto plano sin cifrar (`bloodboard-traces-v2`, carga v1 y la reescribe, `RESULT`/
   `HOST`/`STOP`, 20 000 eventos / 8 MiB en `filesDir/teclado_blood/traces/traces.jsonl`),
-  solo en `filesDir` privado,
-  exportables a mano por SAF con aviso de texto plano y borrables desde Ajustes;
+  solo en `filesDir` privado, exportables a mano por SAF o compartibles con el
+  selector del sistema con aviso de texto plano (provider propio no exportado y
+  grant de solo lectura, solo los ficheros de `cacheDir/share`), y borrables desde
+  Ajustes;
   nunca se graban en campos de contraseña ni con `IME_FLAG_NO_PERSONALIZED_LEARNING`.
   El aprendizaje local y la personalizacion del motor solo se activan con
   `learning_enabled` on. En campos de contraseña (`TracePrivacy.isPasswordField`:

@@ -53,18 +53,36 @@ object LearningStore {
         return count ushr blocks.toInt()
     }
 
-    // Stricter than UserLexiconStore.isValidWord: learning only keeps pure letter
-    // tokens so numbers, symbols, emoji and control characters never enter rows.
-    fun isLearnableWord(word: String): Boolean {
-        if (!UserLexiconStore.isValidWord(word)) return false
+    // Strict token rule for new learning rows: same pack token rule as the user
+    // lexicon (internal hyphens, and internal apostrophes where the pack allows them).
+    fun isLearnableWord(word: String, rules: PackRules? = null): Boolean =
+        UserLexiconStore.isValidWord(word, rules)
+
+    // Tolerant read of stored rows: Unicode letters and apostrophes joined by internal
+    // hyphens, independent of the pack rules, so rows written under other rules survive.
+    fun isStoredToken(word: String): Boolean {
+        if (!UserLexiconStore.isStorableWord(word)) return false
         var index = 0
+        var previousWasWord = false
         while (index < word.length) {
             val codePoint = word.codePointAt(index)
-            if (!Character.isLetter(codePoint)) return false
-            index += Character.charCount(codePoint)
+            val step = Character.charCount(codePoint)
+            if (codePoint == PackRules.HYPHEN.code) {
+                if (!previousWasWord || index + step >= word.length) return false
+                if (!isStoredWordCodePoint(word.codePointAt(index + step))) return false
+                previousWasWord = false
+            } else if (isStoredWordCodePoint(codePoint)) {
+                previousWasWord = true
+            } else {
+                return false
+            }
+            index += step
         }
-        return true
+        return previousWasWord
     }
+
+    private fun isStoredWordCodePoint(codePoint: Int): Boolean =
+        Character.isLetter(codePoint) || codePoint == '\''.code || codePoint == '\u2019'.code
 
     fun isBlocked(
         prev2: String,
@@ -76,10 +94,13 @@ object LearningStore {
     fun fileFor(filesDir: File, packId: String): File? =
         userDataFile(filesDir, packId, FILE_NAME)
 
+    // With [rules] every row must also be a valid token for that pack (imports); without
+    // it only the tolerant stored-token check applies so existing files still load.
     fun parse(
         text: String,
         nowEpochDay: Long = currentEpochDay(),
         blockedWords: Set<String> = emptySet(),
+        rules: PackRules? = null,
     ): List<LearningEntry> {
         val lines = text.split('\n')
         if (lines.isEmpty()) return emptyList()
@@ -91,10 +112,16 @@ object LearningStore {
         val parsed = ArrayList<LearningEntry>(lines.size)
         for (line in lines.drop(1)) {
             val entry = parseLine(line, nowEpochDay, legacy) ?: continue
+            if (rules != null && !matchesRules(entry, rules)) continue
             parsed.add(entry)
         }
         return canonical(parsed, nowEpochDay, blockedSet(blockedWords))
     }
+
+    private fun matchesRules(entry: LearningEntry, rules: PackRules): Boolean =
+        (entry.prev2.isEmpty() || rules.isValidToken(entry.prev2)) &&
+            rules.isValidToken(entry.prev1) &&
+            rules.isValidToken(entry.next)
 
     fun format(entries: List<LearningEntry>): String {
         val builder = StringBuilder()
@@ -117,13 +144,14 @@ object LearningStore {
         delta: Int,
         nowEpochDay: Long = currentEpochDay(),
         blockedWords: Set<String> = emptySet(),
+        rules: PackRules? = null,
     ): List<LearningEntry> {
         val blocked = blockedSet(blockedWords)
         val base = canonical(entries, nowEpochDay, blocked)
         if (delta !in 1..MAX_COUNT) return base
-        if (!isLearnableWord(next)) return base
-        if (!isLearnableWord(prev1)) return base
-        if (prev2.isNotEmpty() && !isLearnableWord(prev2)) return base
+        if (!isLearnableWord(next, rules)) return base
+        if (!isLearnableWord(prev1, rules)) return base
+        if (prev2.isNotEmpty() && !isLearnableWord(prev2, rules)) return base
         if (isBlockedRow(prev2, prev1, next, blocked)) return base
         val key = keyOf(prev2, prev1, next)
         val index = base.indexOfFirst { keyOf(it.prev2, it.prev1, it.next) == key }
@@ -300,9 +328,9 @@ object LearningStore {
     }
 
     private fun isValidEntry(entry: LearningEntry): Boolean =
-        (entry.prev2.isEmpty() || isLearnableWord(entry.prev2)) &&
-            isLearnableWord(entry.prev1) &&
-            isLearnableWord(entry.next) &&
+        (entry.prev2.isEmpty() || isStoredToken(entry.prev2)) &&
+            isStoredToken(entry.prev1) &&
+            isStoredToken(entry.next) &&
             entry.count in 1..MAX_COUNT &&
             entry.lastSeenEpochDay >= 0L
 
