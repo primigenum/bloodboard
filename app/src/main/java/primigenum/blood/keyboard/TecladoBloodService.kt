@@ -1,5 +1,8 @@
 package primigenum.blood.keyboard
 
+import android.annotation.TargetApi
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -9,6 +12,7 @@ import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -238,8 +242,11 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     private var fieldInputType = 0
     private var fieldImeOptions = 0
     private var pendingUndo: LearningUndo.Pending? = null
+    private var addWordNotice: AddWordNotice? = null
+    private var addWordNoticeRunnable: Runnable? = null
     private val learningSaveRunnable = Runnable { flushLearning() }
     private var userDataReceiver: BroadcastReceiver? = null
+    private var lifecycleMarker: LifecycleMarker? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -248,7 +255,14 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         val diag = DiagnosticLog(filesDir, ioExecutor = diagExecutor)
         diag.load()
         diagnosticLog = diag
-        recordDiag(DiagEvent.APP_START, value = appVersionCode())
+        val lifecycle = LifecycleMarker(filesDir)
+        lifecycleMarker = lifecycle
+        val dirtySession = lifecycle.beginSession()
+        recordDiag(
+            DiagEvent.APP_START,
+            value = appVersionCode(),
+            detail = AppStartInfo.encode(dirtySession, lastExitReason()),
+        )
         val learnExecutor = newDaemonExecutor("blood-learning")
         learningExecutor = learnExecutor
         learning = LearningPersistence(
@@ -359,6 +373,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             keyboardView?.setHasDictionary(installed != null)
             return
         }
+        clearAddWordNotice()
         flushLearning()
         learning?.resetForPackChange()
         pendingUndo = null
@@ -386,6 +401,8 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             value = appVersionCode(),
             detail = ServiceDestroyReason.code(fieldActive, traceActive, traceSuppressed),
         )
+        lifecycleMarker?.endSessionClean()
+        lifecycleMarker = null
         if (traceActive && traceEnabled && !traceSuppressed) {
             recordTrace(EditorTraceEvent(TraceAction.STOP, stopReason = "destroy"))
         }
@@ -399,6 +416,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         learningExecutor = null
         unregisterUserDataReceiver()
         shownChips = emptyList()
+        clearAddWordNotice()
         preferences?.sharedPreferences?.unregisterOnSharedPreferenceChangeListener(preferencesListener)
         preferences = null
         promotionQueue?.shutdown()
@@ -437,6 +455,42 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         log.record(event, value, detail)
         mainHandler.removeCallbacks(diagnosticFlushRunnable)
         mainHandler.postDelayed(diagnosticFlushRunnable, DIAG_FLUSH_DEBOUNCE_MS)
+    }
+
+    // API 30+ only: the latest recorded process exit reason collapsed to a closed
+    // token; unknown API level, missing history or any platform failure yields UNKNOWN.
+    @TargetApi(30)
+    private fun lastExitReason(): String {
+        if (Build.VERSION.SDK_INT < 30) return "UNKNOWN"
+        return try {
+            val manager = getSystemService(ActivityManager::class.java) ?: return "UNKNOWN"
+            val latest = manager.getHistoricalProcessExitReasons(packageName, 0, 1)
+                .maxByOrNull { it.timestamp } ?: return "UNKNOWN"
+            exitReasonName(latest.reason)
+        } catch (_: Throwable) {
+            "UNKNOWN"
+        }
+    }
+
+    @TargetApi(30)
+    private fun exitReasonName(reason: Int): String = when (reason) {
+        ApplicationExitInfo.REASON_CRASH -> "CRASH"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+        ApplicationExitInfo.REASON_ANR -> "ANR"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+        ApplicationExitInfo.REASON_USER_STOPPED -> "USER_STOPPED"
+        ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+        ApplicationExitInfo.REASON_PACKAGE_UPDATED -> "PACKAGE_UPDATED"
+        ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE -> "PACKAGE_STATE_CHANGE"
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "PERMISSION_CHANGE"
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INITIALIZATION_FAILURE"
+        ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "DEPENDENCY_DIED"
+        ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+        ApplicationExitInfo.REASON_FREEZER -> "FREEZER"
+        ApplicationExitInfo.REASON_OTHER -> "OTHER"
+        else -> "UNKNOWN"
     }
 
     private fun appVersionCode(): Int = try {
@@ -508,6 +562,8 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
                 engine = engineName,
                 autocorrect = settings.autocorrect,
                 suggestions = settings.suggestions,
+                stripKinds = event.stripKinds.orEmpty(),
+                unknownWord = event.unknownWord ?: false,
             )
         }
         if (event.action == TraceAction.START) {
@@ -559,6 +615,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
                 decision = event.decision,
                 deleteCount = event.deleteCount,
                 stopReason = event.stopReason,
+                cancelReason = event.cancelReason,
             )
             mainHandler.removeCallbacks(traceFlushRunnable)
             mainHandler.postDelayed(traceFlushRunnable, TRACE_FLUSH_DEBOUNCE_MS)
@@ -698,11 +755,11 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
 
     // Full replay is gated by the applied snapshot: an unchanged field only flushes
     // pending rows and skips the lexicon read, learning reload and engine replay.
-    private fun applyPersonalData() {
-        val packId = activePack?.id ?: return
-        val bloodEngine = engine ?: return
-        if (bloodEngine.status != BloodEngine.Status.READY) return
-        if (!personalizationAllowed()) return
+    private fun applyPersonalData(onDone: (() -> Unit)? = null): Boolean {
+        val packId = activePack?.id ?: return false
+        val bloodEngine = engine ?: return false
+        if (bloodEngine.status != BloodEngine.Status.READY) return false
+        if (!personalizationAllowed()) return false
         // Persist pending learning before a reload so a field change never drops dirty rows.
         flushLearning()
         mainHandler.removeCallbacks(learningSaveRunnable)
@@ -717,14 +774,16 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
                     personalizationAllowed()
             },
             onCacheInvalidated = { session.invalidateRequestCache() },
-            onDone = { requestSuggestions() },
+            onDone = onDone ?: { requestSuggestions() },
         )
+        return true
     }
 
     // The live learning switch: turning it off persists dirty rows without deleting
     // anything and disables engine personalization; turning it on restores
     // personalization for a normal field and replays the stored data.
     private fun onLearningEnabledChanged(enabled: Boolean) {
+        clearAddWordNotice()
         pendingUndo = null
         if (!enabled) {
             flushLearning()
@@ -772,6 +831,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         }
         view.requestApplyInsets()
         renderSuggestions()
+        view.setAddWordNotice(addWordNotice)
         return view
     }
 
@@ -807,6 +867,83 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
 
     override fun onWordMenuVisibilityChanged(open: Boolean) {
         keyboardView?.requestLayout()
+    }
+
+    override fun onKeyboardModeChanged() {
+        clearAddWordNotice()
+    }
+
+    override fun onAddWordNoticeUndo() {
+        val notice = AddWordNoticeLogic.consumeUndo(addWordNotice, SystemClock.uptimeMillis())
+        clearAddWordNotice()
+        if (notice == null) return
+        undoAddedWord(notice)
+    }
+
+    // Shows the transient add notice and arms its self-clear; only the current notice
+    // instance can clear itself so a superseded timer never removes a newer notice.
+    private fun showAddWordNotice(notice: AddWordNotice) {
+        clearAddWordNotice()
+        addWordNotice = notice
+        keyboardView?.setAddWordNotice(notice)
+        val delay = (notice.expiresAtMs - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+        val runnable = Runnable { clearAddWordNoticeIf(notice) }
+        addWordNoticeRunnable = runnable
+        mainHandler.postDelayed(runnable, delay)
+    }
+
+    private fun clearAddWordNoticeIf(notice: AddWordNotice) {
+        if (addWordNotice !== notice) return
+        addWordNoticeRunnable = null
+        addWordNotice = null
+        keyboardView?.setAddWordNotice(null)
+    }
+
+    private fun clearAddWordNotice() {
+        addWordNoticeRunnable?.let { mainHandler.removeCallbacks(it) }
+        addWordNoticeRunnable = null
+        if (addWordNotice == null) return
+        addWordNotice = null
+        keyboardView?.setAddWordNotice(null)
+    }
+
+    // Undo removes the notice's word from the user lexicon and promotion rows, then
+    // replays personalization so the engine forgets it again and the strip can return to
+    // the unknown-word state for that word.
+    private fun undoAddedWord(notice: AddWordNotice) {
+        if (destroyed) return
+        if (activePack?.id != notice.packId) return
+        val packId = notice.packId
+        val word = notice.word
+        val current = UserLexiconStore.load(filesDir, packId)
+        val remaining = UserLexiconStore.withoutWord(current, word)
+        if (remaining != current && !UserLexiconStore.save(filesDir, packId, remaining)) {
+            recordDiag(
+                DiagEvent.USER_DATA_SAVE_FAILED,
+                value = UserDataManager.DIAG_VALUE_LEXICON_DELETE,
+            )
+        }
+        if (!LearningPromotionStore.removeWord(
+                filesDir,
+                packId,
+                word,
+                LearningStore.currentEpochDay(),
+            )
+        ) {
+            recordDiag(
+                DiagEvent.USER_DATA_DELETE_FAILED,
+                value = UserDataManager.DIAG_VALUE_LEXICON_DELETE,
+            )
+        }
+        personalizationSync.invalidateLexicon()
+        if (!applyPersonalData { restoreAfterUndo(word) }) restoreAfterUndo(word)
+    }
+
+    private fun restoreAfterUndo(word: String) {
+        if (destroyed) return
+        session.invalidateRequestCache()
+        if (session.composition.isEmpty() && session.restoreUnknownWord(word)) return
+        requestSuggestions()
     }
 
     override fun onWindowShown() {
@@ -876,6 +1013,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
 
     private fun beginField(info: EditorInfo?, restarting: Boolean) {
         if (!fieldStart.shouldReset(currentInputConnection, restarting)) return
+        clearAddWordNotice()
         fieldActive = true
         pendingUndo = null
         fieldInputType = info?.inputType ?: 0
@@ -952,6 +1090,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             keyboardView?.setSettings(settings)
             return
         }
+        clearAddWordNotice()
         val previous = settings
         settings = loaded
         session.autocorrectEnabled = loaded.autocorrect
@@ -973,6 +1112,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     }
 
     private fun endField() {
+        clearAddWordNotice()
         finishHostComposition()
         flushLearning()
         if (traceActive && traceEnabled && !traceSuppressed) {
@@ -993,6 +1133,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     }
 
     override fun onCommitText(text: String) {
+        clearAddWordNotice()
         val connection = currentInputConnection ?: return
         pendingUndo = null
         if (session.flags.noSuggestions || !settings.suggestions) {
@@ -1065,6 +1206,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     }
 
     override fun onDeleteBackward() {
+        clearAddWordNotice()
         val connection = currentInputConnection ?: return
         val pending = pendingUndo
         pendingUndo = null
@@ -1116,6 +1258,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
      * selection or rejected edits fall back to DPAD key events and resync afterwards.
      */
     override fun onCursorMove(steps: Int) {
+        clearAddWordNotice()
         if (steps == 0) return
         if (currentInputConnection == null) return
         pendingUndo = null
@@ -1124,6 +1267,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     }
 
     override fun onEditorAction() {
+        clearAddWordNotice()
         val connection = currentInputConnection
         pendingUndo = null
         val hadSelection = session.hasSelection()
@@ -1173,6 +1317,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     override fun onSuggestionSelected(index: Int) {
         val connection = currentInputConnection ?: return
         val chip = shownChips.getOrNull(index) ?: return
+        clearAddWordNotice()
         if (!session.isCurrentChip(chip)) return
         pendingUndo = null
         if (chip.kind == SuggestionKind.ADD_WORD) {
@@ -1201,6 +1346,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     override fun onWordMenuItemSelected(index: Int) {
         val item = session.wordMenu.getOrNull(index) ?: return
         if (!session.isCurrentMenuItem(item)) return
+        clearAddWordNotice()
         // The view closes the menu locally on dismiss; nothing to apply here.
         if (item.kind == WordMenuItemKind.DISMISS) return
         if (item.kind == WordMenuItemKind.ADD_WORD) {
@@ -1326,6 +1472,17 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             }
             if (destroyed || engine !== bloodEngine) return@addWord
             if (activePack?.id != packId) return@addWord
+            if (result == AddWordResult.ADDED) {
+                // Re-check the add gating on delivery: a field/pack/settings change while
+                // the add was in flight must not surface a notice or an undo for it.
+                AddWordNoticeLogic.noticeForOutcome(
+                    canAddWord(),
+                    AddWordOutcome.ADDED,
+                    word,
+                    packId,
+                    SystemClock.uptimeMillis(),
+                )?.let { showAddWordNotice(it) }
+            }
             session.invalidateRequestCache()
             requestSuggestions()
         }
@@ -1441,7 +1598,11 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     // of the same pack), normalizes/migrates the file when it exists, and invokes
     // onLoaded on main only if the result is still current for this pack and token.
     private fun reloadLearning(packId: String, onLoaded: () -> Unit = {}) {
-        val helper = learning ?: return
+        val helper = learning
+        if (helper == null) {
+            onLoaded()
+            return
+        }
         helper.reload(packId, onLoaded)
     }
 
@@ -1504,6 +1665,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     }
 
     override fun onSwitchLanguage() {
+        clearAddWordNotice()
         val currentCatalog = catalog ?: return
         val currentId = activePack?.id ?: settings.activePack
         val nextId = PackStore.nextActiveId(filesDir, currentCatalog, currentId) ?: return

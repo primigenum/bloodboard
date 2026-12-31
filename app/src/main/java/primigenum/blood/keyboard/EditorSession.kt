@@ -55,6 +55,11 @@ data class EditorTraceEvent(
     val prev2: String? = null,
     val request: String? = null,
     val chips: List<TraceChip>? = null,
+    // Additive v2 tokens (no user text): closed strip kind per visible slot, whether
+    // the current word is unknown, and the cancellation reason of a cancelled RESULT.
+    val stripKinds: List<String>? = null,
+    val unknownWord: Boolean? = null,
+    val cancelReason: String? = null,
 )
 
 private fun boundaryKind(text: String): String = when (text) {
@@ -211,6 +216,7 @@ class EditorSession(
         val word: String,
         val cursor: Int,
         val revision: Long,
+        val openMenu: Boolean,
     )
     private var pendingConfirmed: PendingConfirmed? = null
     private var confirmedWord: String? = null
@@ -1091,12 +1097,17 @@ class EditorSession(
             }
             .take(TraceRecorder.MAX_CHIPS)
 
+    /** Closed token per visible strip slot, derived from the shared [visibleStripSlots]. */
+    private fun traceStripKinds(): List<String> =
+        visibleStripSlots(word.chips, word.unknownWord, word.suggestionsEnabled).map(::stripKindOf)
+
     private fun emitTraceResult(
         pending: PendingTrace,
         outcome: String,
         latencyMs: Long,
         chips: List<TraceChip>,
         composition: String,
+        cancelReason: String? = null,
     ) {
         val request = pending.request
         val wordText: String
@@ -1131,6 +1142,9 @@ class EditorSession(
                 prev2 = prev2,
                 request = requestNameOf(request),
                 chips = chips,
+                stripKinds = traceStripKinds(),
+                unknownWord = word.unknownWord != null,
+                cancelReason = cancelReason,
             ),
         )
     }
@@ -1140,7 +1154,14 @@ class EditorSession(
         val now = traceClockMs()
         pendingTrace?.let { previous ->
             val latency = (now - previous.sentAtMs).coerceAtLeast(0L)
-            emitTraceResult(previous, "cancelled", latency, emptyList(), word.composition)
+            emitTraceResult(
+                previous,
+                "cancelled",
+                latency,
+                emptyList(),
+                word.composition,
+                cancelReason = "newer_request",
+            )
         }
         val fresh = PendingTrace(++traceRequestSeq, token, request, now)
         pendingTrace = fresh
@@ -1191,6 +1212,8 @@ class EditorSession(
                 prev2 = "",
                 request = request,
                 chips = emptyList(),
+                stripKinds = traceStripKinds(),
+                unknownWord = word.unknownWord != null,
             ),
         )
     }
@@ -1595,7 +1618,7 @@ class EditorSession(
      * remembers a pending confirmation so the result can open the menu for the committed
      * word without a live composition.
      */
-    private fun requestConfirmedWord(fullWord: String): Boolean {
+    private fun requestConfirmedWord(fullWord: String, openMenu: Boolean = true): Boolean {
         if (word.composition.isNotEmpty()) return false
         if (selectionNonEmpty()) return false
         if (!confirmedTapAllowed()) return false
@@ -1622,7 +1645,7 @@ class EditorSession(
             word.cancelPending()
             return false
         }
-        val pending = PendingConfirmed(token, fullWord, selEnd, stateRevision)
+        val pending = PendingConfirmed(token, fullWord, selEnd, stateRevision, openMenu)
         pendingConfirmed = pending
         confirmedWord = null
         menuOpenRequested = false
@@ -1697,10 +1720,37 @@ class EditorSession(
         }
         confirmedWord = pending.word
         word.setConfirmedUnknownWord(requestOut.word, menu)
-        menuOpenRequested = true
+        menuOpenRequested = pending.openMenu
         finishTracedRequest(traced, token, result)
         syncUnderlinedComposition()
         onChipsChanged()
+    }
+
+    /**
+     * Restores the unknown-word state for a committed word after undoing a manual add:
+     * re-marks the word and requests ForWord with corrections without auto-opening the
+     * modal menu. Requires a collapsed caret at the end of [target], no composition and no
+     * selection, and returns false when the host no longer shows that word so the caller
+     * can fall back to a regular request.
+     */
+    fun restoreUnknownWord(target: String): Boolean {
+        if (target.isEmpty()) return false
+        if (applyingChip) return false
+        if (word.composition.isNotEmpty()) return false
+        clearConfirmedWord()
+        syncSelection()
+        if (selectionNonEmpty()) return false
+        if (!confirmedTapAllowed()) return false
+        if (selStart < 0 || selEnd < 0 || selStart != selEnd) return false
+        if (hostCompositionUncertain) return false
+        val rules = rulesProvider()
+        invalidateTextCache()
+        val after = readAfter(2) ?: return false
+        if (!ChipCommit.isCursorAtWordEnd(after, rules)) return false
+        val before = readBefore(target.length + 1) ?: return false
+        if (!ChipCommit.previousWordMatches(before, target, rules)) return false
+        rememberMarkedUnknownWord(target)
+        return requestConfirmedWord(target, openMenu = false)
     }
 
     /** The confirmed request only applies while the caret/text still show the same word. */
@@ -3088,7 +3138,8 @@ object TraceStateBuilder {
             is SuggestionRequest.ForNextWord -> request.prev
             SuggestionRequest.None -> ""
         }
-        val chips = visibleStripSlots(session.chips, session.unknownWord, suggestions)
+        val slots = visibleStripSlots(session.chips, session.unknownWord, suggestions)
+        val chips = slots
             .mapIndexedNotNull { slot, cell ->
                 when (cell) {
                     is SuggestionSlot.Chip -> TraceChip(
@@ -3114,6 +3165,8 @@ object TraceStateBuilder {
             engine = engine?.status?.name.orEmpty(),
             autocorrect = autocorrect,
             suggestions = suggestions,
+            stripKinds = slots.map(::stripKindOf),
+            unknownWord = session.unknownWord != null,
         )
     }
 }

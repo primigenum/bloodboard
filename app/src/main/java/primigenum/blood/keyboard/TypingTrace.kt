@@ -50,6 +50,11 @@ data class TraceState(
     val engine: String,
     val autocorrect: Boolean,
     val suggestions: Boolean,
+    // Additive v2 strip snapshot: closed token per visible slot (always three when
+    // captured) and whether the current word is unknown. Empty/false by default so
+    // callers without a strip (legacy constructors) serialize nothing new.
+    val stripKinds: List<String> = emptyList(),
+    val unknownWord: Boolean = false,
 )
 
 /** Bounded editor text captured once per user action and shared by its trace events. */
@@ -82,6 +87,8 @@ data class TraceEvent(
     val decision: String? = null,
     val deleteCount: Long? = null,
     val stopReason: String? = null,
+    // Closed cancellation token, only serialized on RESULT with outcome "cancelled".
+    val cancelReason: String? = null,
 )
 
 class TraceRecorder(
@@ -220,6 +227,7 @@ class TraceRecorder(
         decision: String? = null,
         deleteCount: Long? = null,
         stopReason: String? = null,
+        cancelReason: String? = null,
     ) {
         try {
             synchronized(lock) {
@@ -237,6 +245,13 @@ class TraceRecorder(
                             requestId = requestId,
                             latencyMs = latencyMs.coerceAtLeast(0L),
                             outcome = rawOutcome,
+                            cancelReason = if (rawOutcome == "cancelled") {
+                                cancelReason?.let {
+                                    if (it in TRACE_CANCEL_REASONS) it else "other"
+                                }
+                            } else {
+                                null
+                            },
                         )
                     }
                     TraceAction.HOST -> {
@@ -894,6 +909,8 @@ class TraceRecorder(
             engine = optionalString(obj, "engine") ?: "",
             autocorrect = optionalBoolean(obj, "autocorrect") ?: false,
             suggestions = optionalBoolean(obj, "suggestions") ?: false,
+            stripKinds = parseStripKinds(obj["strip_kind"]) ?: return null,
+            unknownWord = optionalBoolean(obj, "unknown_word") ?: false,
         )
         var requestId: Long? = null
         var latencyMs: Long? = null
@@ -904,6 +921,7 @@ class TraceRecorder(
         var decision: String? = null
         var deleteCount: Long? = null
         var stopReason: String? = null
+        var cancelReason: String? = null
         when (action) {
             TraceAction.RESULT -> {
                 val rawRequestId = obj["request_id"] as? Long ?: return null
@@ -914,6 +932,15 @@ class TraceRecorder(
                 requestId = rawRequestId
                 latencyMs = rawLatency
                 outcome = rawOutcome
+                cancelReason = if (rawOutcome != "cancelled") {
+                    null
+                } else {
+                    when (val rawReason = obj["cancel_reason"]) {
+                        null -> null
+                        is String -> if (rawReason in TRACE_CANCEL_REASONS) rawReason else "other"
+                        else -> return null
+                    }
+                }
             }
             TraceAction.HOST -> {
                 val rawOp = obj["op"] as? String ?: return null
@@ -973,10 +1000,25 @@ class TraceRecorder(
             decision = decision,
             deleteCount = deleteCount,
             stopReason = stopReason,
+            cancelReason = cancelReason,
         )
         Entry(0L, event, sanitizeState(rawState))
     } catch (_: Throwable) {
         null
+    }
+
+    // Absent returns an empty list; a wrong shape (non-list or non-string item) rejects
+    // the entry like the other closed columns; unknown tokens collapse to OTHER.
+    private fun parseStripKinds(value: Any?): List<String>? {
+        if (value == null) return emptyList()
+        val items = value as? List<*> ?: return null
+        val out = ArrayList<String>(minOf(items.size, TraceRecorder.MAX_STRIP_KINDS))
+        for (item in items) {
+            val name = item as? String ?: return null
+            if (out.size >= TraceRecorder.MAX_STRIP_KINDS) break
+            out.add(if (name in TraceRecorder.TRACE_STRIP_KINDS) name else "OTHER")
+        }
+        return out
     }
 
     private fun optionalString(obj: Map<String, Any?>, key: String): String? {
@@ -1055,6 +1097,26 @@ class TraceRecorder(
             "set_composing_region",
         )
         val TRACE_DECISIONS = setOf("Replace", "Insert", "Ignore")
+        const val MAX_STRIP_KINDS = 3
+        val TRACE_STRIP_KINDS = setOf(
+            "EMPTY",
+            "UNKNOWN",
+            "ADD",
+            "NEXT_WORD",
+            "CORRECTION",
+            "SPLIT",
+            "PREFIX",
+            "OTHER",
+        )
+        val TRACE_CANCEL_REASONS = setOf(
+            "newer_request",
+            "composition_changed",
+            "field_changed",
+            "mode_changed",
+            "selection",
+            "close",
+            "other",
+        )
     }
 }
 
@@ -1079,6 +1141,11 @@ private fun sanitizeState(state: TraceState): TraceState = TraceState(
     engine = sanitizeScalars(state.engine, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
     autocorrect = state.autocorrect,
     suggestions = state.suggestions,
+    // Closed tokens only: anything outside the strip enum collapses to OTHER.
+    stripKinds = state.stripKinds.take(TraceRecorder.MAX_STRIP_KINDS).map {
+        if (it in TraceRecorder.TRACE_STRIP_KINDS) it else "OTHER"
+    },
+    unknownWord = state.unknownWord,
 )
 
 private fun normalizeScalars(value: String): List<Int> {
@@ -1166,6 +1233,8 @@ private object TraceJson {
         out.append(",\"engine\":").append(quote(state.engine))
         out.append(",\"autocorrect\":").append(state.autocorrect)
         out.append(",\"suggestions\":").append(state.suggestions)
+        event.cancelReason?.let { out.append(",\"cancel_reason\":").append(quote(it)) }
+        appendStrip(out, state)
         out.append('}')
         return out.toString()
     }
@@ -1196,6 +1265,7 @@ private object TraceJson {
         out.append(",\"autocorrect\":").append(state.autocorrect)
         out.append(",\"suggestions\":").append(state.suggestions)
         out.append(",\"chips\":").append(chipsJson(state.chips))
+        appendStrip(out, state)
         out.append('}')
         return out.toString()
     }
@@ -1220,8 +1290,22 @@ private object TraceJson {
         out.append(",\"autocorrect\":").append(state.autocorrect)
         out.append(",\"suggestions\":").append(state.suggestions)
         out.append(",\"chips\":").append(chipsJson(state.chips))
+        appendStrip(out, state)
         out.append('}')
         return out.toString()
+    }
+
+    // Additive fields stay absent unless the caller filled the strip snapshot, so
+    // older fixtures keep their exact line shape.
+    private fun appendStrip(out: StringBuilder, state: TraceState) {
+        if (state.stripKinds.isEmpty() && !state.unknownWord) return
+        out.append(",\"strip_kind\":[")
+        state.stripKinds.forEachIndexed { index, kind ->
+            if (index > 0) out.append(',')
+            out.append(quote(kind))
+        }
+        out.append(']')
+        out.append(",\"unknown_word\":").append(state.unknownWord)
     }
 
     private fun chipsJson(chips: List<TraceChip>): String {

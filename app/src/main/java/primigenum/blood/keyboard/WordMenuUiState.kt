@@ -380,13 +380,15 @@ object WordTextFit {
 }
 
 /**
- * Geometry of the unknown-word strip chip. The leading `+` marker advertises that the
- * chip opens the menu (engine candidates plus add-to-dictionary), so the affordance
- * stays visible when the strip is full and no add-word chip fits. The marker is
- * reserved before fitting the word; the view only draws the returned pieces.
+ * Geometry of the unknown-word strip chip. The short textual `Nueva` marker states
+ * that the word is unknown and the chip opens the menu (engine candidates plus
+ * add-to-dictionary), so the affordance stays readable beyond color when the strip is
+ * full and no add-word chip fits. Keeping the marker at 5 code points leaves at least
+ * half of the chip width for the word; the marker is never truncated and is reserved
+ * before fitting the word; the view only draws the returned pieces.
  */
 object UnknownWordChipLayout {
-    const val MARKER = "+"
+    const val MARKER = "Nueva"
     const val PADDING_DP = 8f
     const val MARKER_GAP_DP = 3f
 

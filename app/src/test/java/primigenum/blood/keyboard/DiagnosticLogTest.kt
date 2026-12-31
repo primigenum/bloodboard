@@ -661,6 +661,55 @@ class DiagnosticLogTest {
         }
     }
 
+    @Test
+    fun appStartInfoEncodesDirtySessionAndClosedExitReason() {
+        assertEquals(0, AppStartInfo.encode(dirtySession = false, exitReason = "UNKNOWN"))
+        assertFalse(AppStartInfo.dirtySession(0))
+        assertEquals("UNKNOWN", AppStartInfo.exitReason(0))
+        val crash = AppStartInfo.encode(dirtySession = true, exitReason = "CRASH")
+        assertTrue(AppStartInfo.dirtySession(crash))
+        assertEquals("CRASH", AppStartInfo.exitReason(crash))
+        for (reason in AppStartInfo.EXIT_REASONS) {
+            val code = AppStartInfo.encode(dirtySession = true, exitReason = reason)
+            assertTrue(AppStartInfo.dirtySession(code))
+            assertEquals(reason, AppStartInfo.exitReason(code))
+        }
+        assertEquals(
+            AppStartInfo.encode(dirtySession = false, exitReason = "OTHER"),
+            AppStartInfo.encode(dirtySession = false, exitReason = "palabra secreta"),
+        )
+        assertEquals("OTHER", AppStartInfo.exitReason(-1))
+    }
+
+    @Test
+    fun lifecycleMarkerReportsDirtySessionUntilCleanShutdown() {
+        val marker = LifecycleMarker(temp.root)
+        assertFalse(marker.beginSession())
+        assertTrue(markerFile().isFile)
+        val restarted = LifecycleMarker(temp.root)
+        assertTrue(restarted.beginSession())
+        restarted.endSessionClean()
+        assertFalse(markerFile().exists())
+        assertFalse(LifecycleMarker(temp.root).beginSession())
+    }
+
+    @Test
+    fun appStartDetailCarriesDirtySessionAndExitReasonWithoutText() {
+        val base = now
+        val detail = AppStartInfo.encode(dirtySession = true, exitReason = "LOW_MEMORY")
+        val log = DiagnosticLog(temp.root, ::clock)
+        log.record(DiagEvent.APP_START, value = 34, detail = detail)
+        val expected = listOf("$base\tAPP_START\t34\t$detail")
+        assertEquals(expected, eventLines(log.render(header())))
+        log.flush()
+        val reloaded = DiagnosticLog(temp.root, ::clock).also { it.load() }
+        assertEquals(expected, eventLines(reloaded.render(header())))
+        assertEquals("LOW_MEMORY", AppStartInfo.exitReason(detail))
+    }
+
+    private fun markerFile(root: File = temp.root): File =
+        File(File(File(root, "teclado_blood"), "diag"), "session.marker")
+
     private companion object {
         const val HEADER_LINES = 12
     }

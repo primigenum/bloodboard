@@ -2259,4 +2259,69 @@ class KeyboardModelTest {
         assertTrue(short.endsWith("\u2026"))
         assertNoLoneSurrogates(short)
     }
+
+    @Test
+    fun isTopOneRecommendationOnlyMarksCentreEngineChips() {
+        val recommendationKinds = listOf(
+            SuggestionKind.CORRECTION,
+            SuggestionKind.SPLIT,
+            SuggestionKind.PREFIX,
+            SuggestionKind.NEXT_WORD,
+        )
+        for (kind in recommendationKinds) {
+            val chip = stripChip("sug", kind)
+            // Without unknown word: centre chip from placeInSlots is recommended, sides are not.
+            val single = stripSlots(listOf(chip), null)
+            assertTrue(isTopOneRecommendation(single, SuggestionStrip.TOP_ONE_INDEX))
+            assertFalse(isTopOneRecommendation(single, 0))
+            assertFalse(isTopOneRecommendation(single, 2))
+            val side = listOf(
+                SuggestionSlot.Chip(chip),
+                SuggestionSlot.Empty,
+                SuggestionSlot.Chip(chip),
+            )
+            assertFalse(isTopOneRecommendation(side, 0))
+            assertFalse(isTopOneRecommendation(side, SuggestionStrip.TOP_ONE_INDEX))
+            assertFalse(isTopOneRecommendation(side, 2))
+        }
+        // Empty, unknown-word and ADD_WORD never qualify even at the centre.
+        val empty = List(SuggestionStrip.SLOT_COUNT) { SuggestionSlot.Empty }
+        for (index in -1..SuggestionStrip.SLOT_COUNT) {
+            assertFalse(isTopOneRecommendation(empty, index))
+        }
+        val unknownCentre = listOf(
+            SuggestionSlot.Empty,
+            SuggestionSlot.UnknownWord("palabra"),
+            SuggestionSlot.Empty,
+        )
+        assertFalse(isTopOneRecommendation(unknownCentre, SuggestionStrip.TOP_ONE_INDEX))
+        val add = stripChip("palabra", SuggestionKind.ADD_WORD)
+        assertFalse(
+            isTopOneRecommendation(listOf(SuggestionSlot.Empty, SuggestionSlot.Chip(add), SuggestionSlot.Empty), 1),
+        )
+        // Strip slots with unknown word: indicator left, top engine chip centre, second right.
+        val c0 = stripChip("cor", SuggestionKind.CORRECTION)
+        val c1 = stripChip("pre", SuggestionKind.PREFIX)
+        val unknown = UnknownWordState("palabra", menuOnly)
+        val withUnknown = stripSlots(listOf(c0, c1), unknown)
+        assertEquals(SuggestionSlot.UnknownWord("palabra"), withUnknown[0])
+        assertFalse(isTopOneRecommendation(withUnknown, 0))
+        assertTrue(isTopOneRecommendation(withUnknown, 1))
+        assertFalse(isTopOneRecommendation(withUnknown, 2))
+        // Unknown word plus only ADD_WORD: centre holds ADD_WORD and is not highlighted.
+        val addOnly = stripSlots(listOf(add), unknown)
+        assertEquals(SuggestionSlot.Chip(add), addOnly[1])
+        assertFalse(isTopOneRecommendation(addOnly, 1))
+        // Unknown word alone: no recommendation anywhere.
+        val unknownOnly = stripSlots(emptyList(), unknown)
+        for (index in 0 until SuggestionStrip.SLOT_COUNT) {
+            assertFalse(isTopOneRecommendation(unknownOnly, index))
+        }
+        // Single NEXT_WORD goes centre and is recommended; a second one on the right is not.
+        val nextA = stripChip("nw1", SuggestionKind.NEXT_WORD)
+        val nextB = stripChip("nw2", SuggestionKind.NEXT_WORD)
+        val nextSlots = stripSlots(listOf(nextA, nextB), null)
+        assertTrue(isTopOneRecommendation(nextSlots, 1))
+        assertFalse(isTopOneRecommendation(nextSlots, 2))
+    }
 }

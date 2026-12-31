@@ -241,6 +241,34 @@ object HexColor {
     fun format(color: Int): String = String.format(Locale.ROOT, "#%06X", color and 0xFFFFFF)
 }
 
+/** Text/outline emphasis for the centre top-1 suggestion; [bold] keeps a non-color cue. */
+data class StripTopOneStyle(
+    val textColor: Int,
+    val outlineColor: Int,
+    val bold: Boolean,
+)
+
+/**
+ * Style of the highlighted top-1 strip suggestion. The accent (`stripPressedFill`,
+ * tinted by custom accents) is used when it clears WCAG AA on the strip background;
+ * otherwise the theme strip text takes over and bold plus the outline keep the cue.
+ */
+object SuggestionStripHighlight {
+    const val MIN_TEXT_CONTRAST = 4.5
+
+    fun topOne(palette: KeyboardPalette): StripTopOneStyle {
+        val accent = palette.stripPressedFill
+        val color = if (BloodTheme.contrastRatio(accent, palette.stripBackground) >=
+            MIN_TEXT_CONTRAST
+        ) {
+            accent
+        } else {
+            palette.stripText
+        }
+        return StripTopOneStyle(textColor = color, outlineColor = color, bold = true)
+    }
+}
+
 object KeyboardPalettes {
     val BLOOD = KeyboardPalette(
         background = BloodTheme.BACKGROUND,
