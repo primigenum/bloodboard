@@ -1419,6 +1419,74 @@ class TypingTraceTest {
     }
 
     @Test
+    fun chipScoreIsSerializedOnlyWhenPositiveAndOldTracesDefaultToZero() {
+        val root = temp.newFolder("chip-score")
+        val recorder = TraceRecorder(root, { 10L }, header = header())
+        recorder.enabled = true
+        recorder.record(
+            TraceAction.RESULT,
+            state(
+                request = "ForWord",
+                word = "Xko",
+                chips = listOf(
+                    TraceChip("CORRECTION", 1, "Xkora", "pack", 900L),
+                    TraceChip("PREFIX", 0, "Xkorx", "unknown", 0L),
+                ),
+            ),
+            requestId = 1L,
+            latencyMs = 3L,
+            outcome = "ok",
+        )
+        val line = eventLines(recorder.exportText(header())).single()
+        assertTrue(
+            line.contains(
+                "\"chips\":[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"Xkora\"," +
+                    "\"origin\":\"pack\",\"score\":900}," +
+                    "{\"kind\":\"PREFIX\",\"slot\":0,\"label\":\"Xkorx\",\"origin\":\"unknown\"}]",
+            ),
+        )
+        recorder.flush()
+        val reloaded = TraceRecorder(root, { 10L }, header = header()).also { it.load() }
+        assertEquals(recorder.exportText(header()), reloaded.exportText(header()))
+
+        // Legacy trace without score keeps its exact bytes when rewritten (score 0 omitted).
+        val legacyRoot = temp.newFolder("chip-score-legacy")
+        val legacyFile = tracesFile(legacyRoot)
+        legacyFile.parentFile?.mkdirs()
+        val legacyLine = "{\"t\":1,\"action\":\"RESULT\",\"request\":\"ForWord\",\"request_id\":1," +
+            "\"latency_ms\":3,\"outcome\":\"ok\",\"word\":\"Xko\",\"composition\":\"\"," +
+            "\"chips\":[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"Xkora\",\"origin\":\"pack\"}]}"
+        legacyFile.writeText(HEADER_LINE + "\n" + legacyLine + "\n")
+        val legacy = TraceRecorder(legacyRoot, { 10L }, header = header()).also { it.load() }
+        val loaded = eventLines(legacy.exportText(header())).single()
+        assertTrue(loaded.contains("\"chips\":[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"Xkora\",\"origin\":\"pack\"}]"))
+        assertFalse(loaded.contains("\"score\""))
+    }
+
+    @Test
+    fun chipScoreNegativeOrNonNumericRejectsChipOnLoad() {
+        val root = temp.newFolder("chip-score-invalid")
+        val file = tracesFile(root)
+        file.parentFile?.mkdirs()
+        val base = "\"t\":1,\"action\":\"RESULT\",\"request\":\"ForWord\",\"request_id\":1," +
+            "\"latency_ms\":3,\"outcome\":\"ok\",\"word\":\"Xko\",\"composition\":\"\"," +
+            "\"before\":\"\",\"after\":\"\",\"prev1\":\"\",\"prev2\":\"\",\"pack\":\"\"," +
+            "\"engine\":\"READY\",\"autocorrect\":false,\"suggestions\":true,\"chips\":"
+        val negative = "{" + base +
+            "[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"Xkora\",\"origin\":\"pack\",\"score\":-1}]}"
+        val nonNumeric = "{" + base +
+            "[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"Xkora\",\"origin\":\"pack\",\"score\":\"900\"}]}"
+        val valid = "{" + base +
+            "[{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"Xkora\",\"origin\":\"pack\",\"score\":900}]}"
+        file.writeText(HEADER_LINE + "\n" + negative + "\n" + nonNumeric + "\n" + valid + "\n")
+
+        val recorder = TraceRecorder(root, { 10L }, header = header()).also { it.load() }
+        assertEquals(1, recorder.eventCount())
+        val loaded = eventLines(recorder.exportText(header())).single()
+        assertTrue(loaded.contains("\"label\":\"Xkora\",\"origin\":\"pack\",\"score\":900"))
+    }
+
+    @Test
     fun oldTracesWithoutChipOriginLoadAsUnknownAndMerge() {
         val root = temp.newFolder("legacy-chip-origin")
         val file = tracesFile(root)

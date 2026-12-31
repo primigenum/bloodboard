@@ -2108,7 +2108,7 @@ class SuggestionPolicyTest {
     }
 
     @Test
-    fun placeInSlotsKeepsAddWordAndMixedKindsInTheirSides() {
+    fun placeInSlotsKeepsAddWordAndDropsNextWordFromMixedKinds() {
         val c1 = SuggestionChip("cor1", SuggestionKind.CORRECTION)
         val add = SuggestionChip("nueva", SuggestionKind.ADD_WORD)
         assertEquals(listOf(null, c1, add), SuggestionPolicy.placeInSlots(listOf(c1, add)))
@@ -2118,9 +2118,21 @@ class SuggestionPolicyTest {
         val splitChip = SuggestionChip("xo pr", SuggestionKind.SPLIT)
         val prefix = SuggestionChip("holanda", SuggestionKind.PREFIX)
         val next = SuggestionChip("hola", SuggestionKind.NEXT_WORD)
+        // Mixed modes keep the word chips only; the next-word prediction is dropped.
         assertEquals(
-            listOf(splitChip, prefix, next),
+            listOf(splitChip, prefix, null),
             SuggestionPolicy.placeInSlots(listOf(prefix, splitChip, next)),
+        )
+        // Adding a prefix turns the list mixed: the next-word chip is dropped too.
+        assertEquals(
+            listOf(null, prefix, null),
+            SuggestionPolicy.placeInSlots(listOf(prefix, next)),
+        )
+        // Pure next-word lists keep their slots untouched.
+        val next2 = SuggestionChip("otra", SuggestionKind.NEXT_WORD)
+        assertEquals(
+            listOf(null, next, next2),
+            SuggestionPolicy.placeInSlots(listOf(next, next2)),
         )
         // Centre keeps the first chip whatever its kind; ADD prefers the right slot.
         val addFirst = SuggestionChip("hola", SuggestionKind.ADD_WORD)
@@ -2139,12 +2151,201 @@ class SuggestionPolicyTest {
             SuggestionChip("d", SuggestionKind.ADD_WORD),
         )
         val snapshot = chips.toList()
+        // Mixed input drops the next-word chip; word chips fill the strip in order.
         assertEquals(
-            listOf(chips[2], chips[0], chips[1]),
+            listOf(chips[2], chips[0], chips[3]),
             SuggestionPolicy.placeInSlots(chips),
         )
         assertEquals(snapshot, chips)
         assertEquals(listOf(null, null, null), SuggestionPolicy.placeInSlots(emptyList()))
+    }
+
+    @Test
+    fun relativeConfidenceFiltersLowScorePrefixesWithinKind() {
+        val request = SuggestionRequest.ForWord("Xko", true)
+        val belowFloor = SuggestionPolicy.buildChips(
+            request,
+            EngineResult(
+                prefixes = listOf(
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkora", 1000),
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkoro", 900),
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkoru", 40),
+                ),
+            ),
+            allowAddWord = false,
+        )
+        assertEquals(listOf("Xkora", "Xkoro"), belowFloor.map { it.text })
+
+        val atFloor = SuggestionPolicy.buildChips(
+            request,
+            EngineResult(
+                prefixes = listOf(
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkora", 1000),
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkoro", 100),
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkoru", 50),
+                ),
+            ),
+            allowAddWord = false,
+        )
+        // 100 is exactly 10% of 1000 (100 * 10 >= 1000) and stays; 50 is dropped.
+        assertEquals(listOf("Xkora", "Xkoro"), atFloor.map { it.text })
+    }
+
+    @Test
+    fun relativeConfidenceLeavesZeroScaleAndKindTopUntouched() {
+        val request = SuggestionRequest.ForWord("Xko", true)
+        val zeroScores = SuggestionPolicy.buildChips(
+            request,
+            EngineResult(prefixes = prefixes("Xkora", "Xkoro", "Xkoru")),
+            allowAddWord = false,
+        )
+        assertEquals(3, zeroScores.size)
+
+        // With a scored top, zero-scored candidates fall below the floor; the top stays.
+        val mixed = SuggestionPolicy.buildChips(
+            request,
+            EngineResult(
+                prefixes = listOf(
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkora", 900),
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkoro", 0),
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkoru", 0),
+                ),
+            ),
+            allowAddWord = false,
+        )
+        assertEquals(listOf("Xkora"), mixed.map { it.text })
+    }
+
+    @Test
+    fun relativeConfidenceKeepsRealCorrectionAndSplitScalesIntact() {
+        val request = SuggestionRequest.ForWord("Xkorp", true)
+        val corrections = SuggestionPolicy.buildChips(
+            request,
+            EngineResult(
+                corrections = listOf(
+                    SuggestExItem(SuggestionKind.CORRECTION, "Xkorpa", 100_000_000_000_000L),
+                    SuggestExItem(SuggestionKind.CORRECTION, "Xkorpe", 99_000_000_000_000L),
+                    SuggestExItem(SuggestionKind.CORRECTION, "Xkorpi", 98_000_000_000_000L),
+                ),
+            ),
+            allowAddWord = false,
+        )
+        assertEquals(
+            listOf("Xkorpa", "Xkorpe", "Xkorpi"),
+            corrections.map { it.text },
+        )
+
+        val splits = SuggestionPolicy.buildChips(
+            request,
+            EngineResult(
+                splits = listOf(
+                    SuggestExItem(SuggestionKind.SPLIT, "Xkor pa", 1_000_000),
+                    SuggestExItem(SuggestionKind.SPLIT, "Xkor pe", 990_000),
+                    SuggestExItem(SuggestionKind.SPLIT, "Xkor pi", 960_000),
+                ),
+            ),
+            allowAddWord = false,
+        )
+        assertEquals(
+            listOf("Xkor pa", "Xkor pe", "Xkor pi"),
+            splits.map { it.text },
+        )
+    }
+
+    @Test
+    fun relativeConfidenceDoesNotOverflowNearLongMaxValue() {
+        val request = SuggestionRequest.ForWord("Xko", true)
+        val mixed = SuggestionPolicy.buildChips(
+            request,
+            EngineResult(
+                prefixes = listOf(
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkora", Long.MAX_VALUE),
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkoro", Long.MAX_VALUE / 2),
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkoru", Long.MAX_VALUE / 20),
+                ),
+            ),
+            allowAddWord = false,
+        )
+        assertEquals(listOf("Xkora", "Xkoro"), mixed.map { it.text })
+
+        val tied = SuggestionPolicy.buildChips(
+            request,
+            EngineResult(
+                prefixes = listOf(
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkora", Long.MAX_VALUE),
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkoro", Long.MAX_VALUE),
+                ),
+            ),
+            allowAddWord = false,
+        )
+        assertEquals(listOf("Xkora", "Xkoro"), tied.map { it.text })
+    }
+
+    @Test
+    fun buildChipsKeepsModesSeparateForWordAndNextWordRequests() {
+        val mixedResult = EngineResult(
+            corrections = listOf(SuggestExItem(SuggestionKind.CORRECTION, "Xkory", 900)),
+            splits = listOf(SuggestExItem(SuggestionKind.SPLIT, "Xko ry", 800)),
+            prefixes = listOf(
+                SuggestExItem(SuggestionKind.PREFIX, "Xkory", 700),
+                SuggestExItem(SuggestionKind.PREFIX, "Xkorz", 650),
+            ),
+            nextWords = listOf(NextWord("Xsig"), NextWord("Xotra")),
+        )
+        val wordChips = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("Xko", true),
+            mixedResult,
+            allowAddWord = false,
+        )
+        assertTrue(wordChips.isNotEmpty())
+        assertTrue(wordChips.none { it.kind == SuggestionKind.NEXT_WORD })
+        assertEquals(
+            listOf(SuggestionKind.CORRECTION, SuggestionKind.SPLIT, SuggestionKind.PREFIX),
+            wordChips.map { it.kind },
+        )
+
+        val nextChips = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForNextWord("Xprev", "Xko"),
+            mixedResult,
+            allowAddWord = false,
+        )
+        assertTrue(nextChips.isNotEmpty())
+        assertTrue(nextChips.all { it.kind == SuggestionKind.NEXT_WORD })
+        assertEquals(listOf("Xsig", "Xotra"), nextChips.map { it.text })
+    }
+
+    @Test
+    fun relativeConfidenceLeavesEchoOutOfPrefixTopAndAddWordUsesRealSlot() {
+        val chips = SuggestionPolicy.buildChips(
+            SuggestionRequest.ForWord("Xko", true),
+            EngineResult(
+                prefixes = listOf(
+                    SuggestExItem(SuggestionKind.PREFIX, "Xko", 1_000_000_000_000_000L),
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkora", 1000),
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkoro", 50),
+                ),
+            ),
+        )
+        // The typed-word echo cannot raise the PREFIX top; Xkoro stays below 10% of Xkora
+        // and the freed slot is a real gap that ADD_WORD fills under its unchanged gate.
+        assertEquals(
+            listOf(
+                SuggestionChip("Xkora", SuggestionKind.PREFIX, 1000),
+                SuggestionChip("Xko", SuggestionKind.ADD_WORD),
+            ),
+            chips,
+        )
+    }
+
+    @Test
+    fun placeInSlotsDropsNextWordWhenMixedWithWordChips() {
+        val splitChip = SuggestionChip("Xko ra", SuggestionKind.SPLIT)
+        val prefix = SuggestionChip("Xkorx", SuggestionKind.PREFIX)
+        val next = SuggestionChip("Xsig", SuggestionKind.NEXT_WORD)
+        assertEquals(
+            listOf(prefix, splitChip, null),
+            SuggestionPolicy.placeInSlots(listOf(next, splitChip, prefix)),
+        )
     }
 
     @Test

@@ -375,6 +375,7 @@ class EditorSession(
     /** Drops cached request identity so the next suggestion request is never deduped. */
     fun invalidateRequestCache() {
         word.clearUnknownWord()
+        word.clearNextWordRetention()
         pendingConfirmed = null
         confirmedWord = null
         menuOpenRequested = false
@@ -1091,6 +1092,7 @@ class EditorSession(
                         slot,
                         cell.chip.text,
                         cell.chip.origin.traceName,
+                        cell.chip.score,
                     )
                     else -> null
                 }
@@ -1420,6 +1422,12 @@ class EditorSession(
         onChipsChanged()
         val traced = beginTracedRequest(token, request)
         bloodEngine.request(request) { requestOut, result ->
+            if (token != word.currentToken) {
+                // An older generation never paints chips or repaints the strip; the trace
+                // still records a stale result when its pending request survived a reset.
+                finishTracedRequest(traced, token, result)
+                return@request
+            }
             word.onResult(token, requestOut, result, allowAddWord(), rules)
             cachedChipSnapshot = cachedTraceSnapshot()
             finishTracedRequest(traced, token, result)
@@ -3147,6 +3155,7 @@ object TraceStateBuilder {
                         slot,
                         cell.chip.text,
                         cell.chip.origin.traceName,
+                        cell.chip.score,
                     )
                     else -> null
                 }

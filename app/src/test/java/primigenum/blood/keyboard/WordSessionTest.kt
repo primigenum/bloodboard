@@ -119,7 +119,8 @@ class WordSessionTest {
             request,
             EngineResult(prefixes = WireDecoder.parseSuggestEx(wire)),
         )
-        assertEquals(listOf("QUÉ", "QUE", "QUIEN"), chips.map { it.text })
+        // QUIEN scores 100 against a 9e13 top, far below the 10% floor of its kind.
+        assertEquals(listOf("QUÉ", "QUE"), chips.map { it.text })
         assertTrue(chips.all { it.kind == SuggestionKind.PREFIX })
     }
 
@@ -1203,5 +1204,171 @@ class WordSessionTest {
         assertNull(session.unknownWord)
         session.suggestionsEnabled = true
         assertNull(session.unknownWord)
+    }
+
+    @Test
+    fun nextWordEmptyResultRetainsSameContextAndDropsOtherContexts() {
+        fun retained(): WordSession {
+            val session = WordSession()
+            session.resetField(EditorFlags())
+            val (token, request) = session.requestFor(TextContext("", "", "hola"))
+            assertEquals(SuggestionRequest.ForNextWord("", "hola"), request)
+            assertEquals(
+                listOf("que"),
+                session.onResult(
+                    token,
+                    request,
+                    EngineResult(nextWords = listOf(NextWord("que"))),
+                ).map { it.text },
+            )
+            return session
+        }
+
+        val same = retained()
+        val (sameToken, sameRequest) = same.requestFor(TextContext("", "", "hola"))
+        assertEquals(
+            listOf("que"),
+            same.onResult(sameToken, sameRequest, EngineResult()).map { it.text },
+        )
+
+        val other = retained()
+        val (otherToken, otherRequest) = other.requestFor(TextContext("", "", "adios"))
+        assertEquals(SuggestionRequest.ForNextWord("", "adios"), otherRequest)
+        assertTrue(other.onResult(otherToken, otherRequest, EngineResult()).isEmpty())
+
+        val word = retained()
+        val (wordToken, wordRequest) = word.requestFor(TextContext("ho", "", "hola"))
+        assertTrue(wordRequest is SuggestionRequest.ForWord)
+        assertTrue(
+            word.onResult(wordToken, wordRequest, EngineResult())
+                .none { it.kind == SuggestionKind.NEXT_WORD },
+        )
+
+        val incomplete = retained()
+        val (incToken, incRequest) = incomplete.requestFor(TextContext("", "", "hola"))
+        assertTrue(
+            incomplete.onResult(
+                incToken,
+                incRequest,
+                EngineResult(complete = false),
+            ).isEmpty(),
+        )
+        val (afterToken, afterRequest) = incomplete.requestFor(TextContext("", "", "hola"))
+        assertTrue(incomplete.onResult(afterToken, afterRequest, EngineResult()).isEmpty())
+    }
+
+    @Test
+    fun nextWordRetentionIgnoresStaleGenerationAndClearsOnTransitions() {
+        fun retained(): WordSession {
+            val session = WordSession()
+            session.resetField(EditorFlags())
+            val (token, request) = session.requestFor(TextContext("", "", "hola"))
+            assertEquals(SuggestionRequest.ForNextWord("", "hola"), request)
+            session.onResult(token, request, EngineResult(nextWords = listOf(NextWord("que"))))
+            assertEquals(listOf("que"), session.chips.map { it.text })
+            return session
+        }
+
+        val stale = retained()
+        val (oldToken, oldRequest) = stale.requestFor(TextContext("", "", "adios"))
+        assertEquals(SuggestionRequest.ForNextWord("", "adios"), oldRequest)
+        val (freshToken, freshRequest) = stale.requestFor(TextContext("", "", "hola"))
+        assertTrue(
+            stale.onResult(
+                oldToken,
+                oldRequest,
+                EngineResult(nextWords = listOf(NextWord("vieja"))),
+            ).isEmpty(),
+        )
+        assertTrue(stale.chips.isEmpty())
+        assertTrue(stale.onResult(freshToken, freshRequest, EngineResult()).isEmpty())
+
+        val appended = retained()
+        appended.appendLetter("x")
+        val (appendedToken, appendedRequest) = appended.requestFor(TextContext("", "", "hola"))
+        assertTrue(appendedRequest is SuggestionRequest.ForWord)
+        assertTrue(appended.onResult(appendedToken, appendedRequest, EngineResult()).isEmpty())
+
+        val deleted = retained()
+        assertFalse(deleted.deleteBackward())
+        val (deletedToken, deletedRequest) = deleted.requestFor(TextContext("", "", "hola"))
+        assertTrue(deleted.onResult(deletedToken, deletedRequest, EngineResult()).isEmpty())
+
+        val boundary = retained()
+        assertEquals(" ", boundary.boundaryCommit(" "))
+        val (boundaryToken, boundaryRequest) = boundary.requestFor(TextContext("", "", "hola"))
+        assertTrue(boundary.onResult(boundaryToken, boundaryRequest, EngineResult()).isEmpty())
+
+        val field = retained()
+        field.resetField(EditorFlags())
+        val (fieldToken, fieldRequest) = field.requestFor(TextContext("", "", "hola"))
+        assertTrue(field.onResult(fieldToken, fieldRequest, EngineResult()).isEmpty())
+
+        val autocorrect = retained()
+        autocorrect.autocorrectEnabled = true
+        val (autoToken, autoRequest) = autocorrect.requestFor(TextContext("", "", "hola"))
+        assertTrue(autocorrect.onResult(autoToken, autoRequest, EngineResult()).isEmpty())
+
+        val suggestions = retained()
+        suggestions.suggestionsEnabled = false
+        suggestions.suggestionsEnabled = true
+        val (sugToken, sugRequest) = suggestions.requestFor(TextContext("", "", "hola"))
+        assertTrue(suggestions.onResult(sugToken, sugRequest, EngineResult()).isEmpty())
+
+        val cache = retained()
+        cache.clearNextWordRetention()
+        val (cacheToken, cacheRequest) = cache.requestFor(TextContext("", "", "hola"))
+        assertTrue(cache.onResult(cacheToken, cacheRequest, EngineResult()).isEmpty())
+    }
+
+    @Test
+    fun normalStateNeverEmptiesStripAndStoredChipsNeverMixModes() {
+        val wordSession = WordSession()
+        wordSession.resetField(EditorFlags())
+        typeWord(wordSession, "Xko")
+        val (token, request) = wordSession.requestFor(TextContext("Xko", "", ""))
+        val chips = wordSession.onResult(
+            token,
+            request,
+            EngineResult(
+                prefixes = listOf(
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkorx", 1000),
+                    SuggestExItem(SuggestionKind.PREFIX, "Xkory", 1),
+                ),
+            ),
+            allowAddWord = false,
+        )
+        // Top of the kind always survives; the low-confidence sibling is dropped.
+        assertEquals(listOf("Xkorx"), chips.map { it.text })
+        assertEquals(chips, wordSession.chips)
+
+        val nextSession = WordSession()
+        nextSession.resetField(EditorFlags())
+        val (nextToken, nextRequest) = nextSession.requestFor(TextContext("", "Xprev", "Xhola"))
+        assertEquals(SuggestionRequest.ForNextWord("Xprev", "Xhola"), nextRequest)
+        val nextChips = nextSession.onResult(
+            nextToken,
+            nextRequest,
+            EngineResult(
+                nextWords = listOf(NextWord("Xuno"), NextWord("Xdos"), NextWord("Xtres")),
+            ),
+        )
+        assertEquals(listOf("Xuno", "Xdos", "Xtres"), nextChips.map { it.text })
+        assertTrue(nextChips.all { it.kind == SuggestionKind.NEXT_WORD })
+
+        val mixedSession = WordSession()
+        mixedSession.resetField(EditorFlags())
+        val (mixedToken, mixedRequest) = mixedSession.requestFor(TextContext("", "Xprev", "Xhola"))
+        val mixedChips = mixedSession.onResult(
+            mixedToken,
+            mixedRequest,
+            EngineResult(
+                corrections = listOf(SuggestExItem(SuggestionKind.CORRECTION, "Xcorr", 900)),
+                nextWords = listOf(NextWord("Xnext")),
+            ),
+        )
+        assertEquals(listOf("Xnext"), mixedChips.map { it.text })
+        assertTrue(mixedChips.all { it.kind == SuggestionKind.NEXT_WORD })
+        assertEquals(mixedChips, mixedSession.chips)
     }
 }

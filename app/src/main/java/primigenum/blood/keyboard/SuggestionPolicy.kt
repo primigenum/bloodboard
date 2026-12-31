@@ -11,6 +11,7 @@ import java.nio.charset.CodingErrorAction
 data class EditorFlags(
     val noSuggestions: Boolean = false,
     val noPersonalizedLearning: Boolean = false,
+    val editable: Boolean = true,
 ) {
     companion object {
         // Same bit values as EditorInfo.IME_FLAG_NO_SUGGESTIONS and IME_FLAG_NO_PERSONALIZED_LEARNING.
@@ -44,10 +45,15 @@ data class EditorFlags(
                 (inputType and TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0 ||
                 isRestrictedText(inputType),
             noPersonalizedLearning = (imeOptions and FLAG_NO_PERSONALIZED_LEARNING) != 0,
+            editable = isEditableInputType(inputType),
         )
 
         /** Keeps callers that only have imeOptions (or none) on the same flag decoding path. */
-        fun fromImeOptions(imeOptions: Int): EditorFlags = from(imeOptions, 0)
+        fun fromImeOptions(imeOptions: Int): EditorFlags = from(imeOptions, TYPE_CLASS_TEXT)
+
+        /** TYPE_NULL (class 0) marks a non-editable field; any typed class accepts text input. */
+        private fun isEditableInputType(inputType: Int): Boolean =
+            (inputType and TYPE_MASK_CLASS) != 0
 
         private fun isRestrictedText(inputType: Int): Boolean {
             val inputClass = inputType and TYPE_MASK_CLASS
@@ -279,6 +285,17 @@ object SuggestionPolicy {
     const val MIN_CORRECTION_SCALARS = 2
     private const val MIN_ADD_WORD_SCALARS = 2
 
+    /**
+     * Relative confidence floor inside one kind: a candidate scoring below
+     * [MIN_RELATIVE_CONFIDENCE_NUMERATOR]/[MIN_RELATIVE_CONFIDENCE_DENOMINATOR] of the
+     * best score of its own kind is hidden. Scores are not comparable across kinds
+     * (C ~1e14 with internal margin >0.9, S <=1e6 with margin >0.9, P contextual
+     * 1e9*p or raw frequency where dispersion is real), so the filter runs per kind.
+     * A top score of 0 means an unknown scale (test fixtures) and filters nothing.
+     */
+    const val MIN_RELATIVE_CONFIDENCE_NUMERATOR = 1L
+    const val MIN_RELATIVE_CONFIDENCE_DENOMINATOR = 10L
+
     fun plan(
         context: TextContext,
         flags: EditorFlags,
@@ -286,6 +303,7 @@ object SuggestionPolicy {
     ): SuggestionRequest {
         if (!suggestionsEnabled) return SuggestionRequest.None
         if (flags.noSuggestions) return SuggestionRequest.None
+        if (!flags.editable) return SuggestionRequest.None
         if (context.wordOverflow ||
             context.currentWord.codePointCount(0, context.currentWord.length) > TextContextParser.MAX_WORD_CHARS
         ) {
@@ -362,6 +380,35 @@ object SuggestionPolicy {
         return top.takeIf { isAllowedCorrection(word, it, prefixTexts(result)) }
     }
 
+    /**
+     * Drops candidates below [MIN_RELATIVE_CONFIDENCE_NUMERATOR]/
+     * [MIN_RELATIVE_CONFIDENCE_DENOMINATOR] of the best score of their own kind. The top
+     * of a kind always survives and a kind whose top score is 0 (unknown scale) is not
+     * filtered, so normal states never lose their only suggestion. The floor is compared
+     * as an integer threshold (numerator is 1) instead of cross-multiplying, so wire
+     * scores up to [Long.MAX_VALUE] cannot overflow into a negative product.
+     */
+    fun filterConfident(items: List<SuggestExItem>): List<SuggestExItem> {
+        if (items.size <= 1) return items
+        val top = items.maxOf { it.score }
+        if (top <= 0L) return items
+        val threshold = top / MIN_RELATIVE_CONFIDENCE_DENOMINATOR +
+            if (top % MIN_RELATIVE_CONFIDENCE_DENOMINATOR == 0L) 0L else 1L
+        return items.filter { it.score >= threshold }
+    }
+
+    /**
+     * Defensive mode invariant: next-word predictions never share a strip with word
+     * chips. A mixed list keeps the word mode (CORRECTION/SPLIT/PREFIX/ADD_WORD) and
+     * drops NEXT_WORD; a pure next-word or pure word list passes through unchanged.
+     */
+    fun sanitizeStripChips(chips: List<SuggestionChip>): List<SuggestionChip> {
+        val hasWord = chips.any { it.kind != SuggestionKind.NEXT_WORD }
+        val hasNext = chips.any { it.kind == SuggestionKind.NEXT_WORD }
+        if (!hasWord || !hasNext) return chips
+        return chips.filter { it.kind != SuggestionKind.NEXT_WORD }
+    }
+
     fun buildChips(
         request: SuggestionRequest,
         result: EngineResult,
@@ -369,8 +416,8 @@ object SuggestionPolicy {
         suggestionsEnabled: Boolean = true,
         allowAddWord: Boolean = true,
         rules: PackRules? = null,
-    ): List<SuggestionChip> =
-        when (request) {
+    ): List<SuggestionChip> {
+        val built = when (request) {
             SuggestionRequest.None -> emptyList()
             is SuggestionRequest.ForWord -> {
                 val wantsAdd = allowAddWord &&
@@ -397,6 +444,8 @@ object SuggestionPolicy {
                 chips
             }
         }
+        return sanitizeStripChips(built)
+    }
 
     /**
      * Fixed three-slot strip: centre is the most likely suggestion, right holds new-word
@@ -404,11 +453,12 @@ object SuggestionPolicy {
      * order is kept within each side, extra chips are ignored and the input is not mutated.
      */
     fun placeInSlots(chips: List<SuggestionChip>): List<SuggestionChip?> {
+        val visible = sanitizeStripChips(chips)
         val slots = arrayOfNulls<SuggestionChip>(SuggestionStrip.SLOT_COUNT)
-        slots[1] = chips.getOrNull(0)
-        val limit = minOf(chips.size, SuggestionStrip.SLOT_COUNT)
+        slots[1] = visible.getOrNull(0)
+        val limit = minOf(visible.size, SuggestionStrip.SLOT_COUNT)
         for (index in 1 until limit) {
-            val chip = chips[index]
+            val chip = visible[index]
             val prefersRight =
                 chip.kind == SuggestionKind.NEXT_WORD || chip.kind == SuggestionKind.ADD_WORD
             val preferred = if (prefersRight) 2 else 0
@@ -497,11 +547,11 @@ object SuggestionPolicy {
             null
         }
         val corrections = if (request.wantCorrections) {
-            result.corrections.filter { isAllowedCorrection(request.word, it, prefixes) }
+            filterConfident(result.corrections.filter { isAllowedCorrection(request.word, it, prefixes) })
         } else {
             emptyList()
         }
-        val splits = result.splits
+        val splits = filterConfident(result.splits)
         val hasSplit = splits.any { it.text.isNotEmpty() }
         val correctionLimit = if (hasSplit) limit - 1 else limit
         var ci = 0
@@ -524,10 +574,11 @@ object SuggestionPolicy {
             val item = splits[si++]
             add(item, SuggestionKind.SPLIT, false)
         }
-        for (item in result.prefixes) {
-            // The typed word is never a prefix chip (the engine may echo the exact word);
-            // a correction already shown as a chip is not duplicated as a prefix either.
-            if (item.text == request.word) continue
+        // The typed word is never a prefix chip (the engine may echo the exact word), so
+        // it cannot set the kind top either; a correction already shown as a chip is not
+        // duplicated as a prefix.
+        val confidentPrefixes = filterConfident(result.prefixes.filter { it.text != request.word })
+        for (item in confidentPrefixes) {
             if (effective != null && item.text == effective.text) continue
             add(item, SuggestionKind.PREFIX, false)
         }
@@ -983,8 +1034,13 @@ class WordSession {
     var flags: EditorFlags = EditorFlags()
         private set
     var autocorrectEnabled: Boolean = false
+        set(value) {
+            if (field != value) retainedNextWord = null
+            field = value
+        }
     var suggestionsEnabled: Boolean = true
         set(value) {
+            if (field != value) retainedNextWord = null
             field = value
             if (!value) unknownWord = null
         }
@@ -1008,6 +1064,14 @@ class WordSession {
     private var cachedAuto: Boolean = false
     private var cachedPrev: String = ""
     private var cachedPrev2: String = ""
+    // Last non-empty ForNextWord strip for a context. An empty result for the same
+    // request/context keeps the previous strip instead of flashing blank; every text,
+    // boundary, field, mode, pack or context transition drops it.
+    private class RetainedNextWord(
+        val request: SuggestionRequest.ForNextWord,
+        val chips: List<SuggestionChip>,
+    )
+    private var retainedNextWord: RetainedNextWord? = null
 
     fun resetField(newFlags: EditorFlags) {
         flags = newFlags
@@ -1041,6 +1105,7 @@ class WordSession {
         chips = emptyList()
         currentRequest = SuggestionRequest.None
         currentToken = ++nextToken
+        retainedNextWord = null
     }
 
     private fun append(addition: String): String {
@@ -1053,6 +1118,7 @@ class WordSession {
         cachedAuto = false
         cachedPrev = ""
         cachedPrev2 = ""
+        retainedNextWord = null
         return composition
     }
 
@@ -1067,6 +1133,7 @@ class WordSession {
         cachedAuto = false
         cachedPrev = ""
         cachedPrev2 = ""
+        retainedNextWord = null
         return hadComposition
     }
 
@@ -1098,6 +1165,8 @@ class WordSession {
         unknownWord = null
         currentRequest = request
         currentToken = ++nextToken
+        val nextRequest = request as? SuggestionRequest.ForNextWord
+        if (retainedNextWord?.request != nextRequest) retainedNextWord = null
         return currentToken to request
     }
 
@@ -1111,6 +1180,7 @@ class WordSession {
         if (!suggestionsEnabled) {
             chips = emptyList()
             unknownWord = null
+            retainedNextWord = null
             return chips
         }
         if (token != currentToken) return chips
@@ -1141,7 +1211,7 @@ class WordSession {
             cachedPrev = request.prev
             cachedPrev2 = request.prev2
         }
-        chips = SuggestionPolicy.buildChips(
+        val built = SuggestionPolicy.buildChips(
             request,
             result,
             flags,
@@ -1149,6 +1219,26 @@ class WordSession {
             allowAddWord,
             rules,
         )
+        val nextRequest = request as? SuggestionRequest.ForNextWord
+        if (nextRequest != null) {
+            if (built.isNotEmpty()) {
+                if (result.complete) retainedNextWord = RetainedNextWord(nextRequest, built)
+                chips = built
+            } else if (result.complete) {
+                val retained = retainedNextWord
+                chips = if (retained != null && retained.request == nextRequest) {
+                    retained.chips
+                } else {
+                    emptyList()
+                }
+            } else {
+                retainedNextWord = null
+                chips = emptyList()
+            }
+        } else {
+            retainedNextWord = null
+            chips = built
+        }
         return chips
     }
 
@@ -1185,6 +1275,7 @@ class WordSession {
         unknownWord = null
         currentRequest = SuggestionRequest.None
         currentToken = ++nextToken
+        retainedNextWord = null
         return chips
     }
 
@@ -1199,16 +1290,23 @@ class WordSession {
         cachedAuto = false
         cachedPrev = ""
         cachedPrev2 = ""
+        retainedNextWord = null
     }
 
     fun clearChips() {
         chips = emptyList()
         unknownWord = null
+        retainedNextWord = null
     }
 
     /** Drops only the unknown-word mark and menu without touching the active word. */
     fun clearUnknownWord() {
         unknownWord = null
+    }
+
+    /** Drops the retained next-word strip (pack/user-data invalidation). */
+    fun clearNextWordRetention() {
+        retainedNextWord = null
     }
 
     /** Marks an already committed word as unknown with its menu (tap on a confirmed red word). */
@@ -1232,5 +1330,6 @@ class WordSession {
         unknownWord = null
         currentRequest = SuggestionRequest.None
         currentToken = ++nextToken
+        retainedNextWord = null
     }
 }
