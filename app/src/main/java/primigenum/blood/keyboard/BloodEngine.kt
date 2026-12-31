@@ -8,6 +8,23 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
+// Tri-state contract of the native user_add operation: 1 adds a new user word,
+// 0 is a no-op (already known by the active pack folded, or a folded duplicate of
+// a user word) and -1 rejects the token, its limits or a disabled personalization.
+enum class AddWordResult {
+    ADDED,
+    NOOP,
+    REJECTED;
+
+    companion object {
+        fun fromNative(code: Int): AddWordResult = when (code) {
+            1 -> ADDED
+            0 -> NOOP
+            else -> REJECTED
+        }
+    }
+}
+
 // Native bridge: every call is issued on the engine's single background thread.
 interface BloodBackend {
     fun load(): Boolean
@@ -32,7 +49,7 @@ interface BloodBackend {
     ): List<SuggestExItem>
     fun close(handle: Long)
     fun isKnown(handle: Long, word: String): Boolean
-    fun userAdd(handle: Long, word: String): Boolean
+    fun userAdd(handle: Long, word: String): AddWordResult
     fun userClear(handle: Long): Boolean
     fun learn(handle: Long, prev2: String, prev1: String, next: String, delta: Int): Boolean
     fun learnClear(handle: Long): Boolean
@@ -156,8 +173,8 @@ class JniBloodBackend : BloodBackend {
     override fun isKnown(handle: Long, word: String): Boolean =
         BloodNative.isKnown(handle, word.toByteArray(Charsets.UTF_8)) == 1
 
-    override fun userAdd(handle: Long, word: String): Boolean =
-        BloodNative.userAdd(handle, word.toByteArray(Charsets.UTF_8)) == 0
+    override fun userAdd(handle: Long, word: String): AddWordResult =
+        AddWordResult.fromNative(BloodNative.userAdd(handle, word.toByteArray(Charsets.UTF_8)))
 
     override fun userClear(handle: Long): Boolean =
         BloodNative.userClear(handle) == 0
@@ -212,6 +229,13 @@ class BloodEngine(
 
     @Volatile
     private var handle: Long = 0L
+
+    data class ReplayPersonalStats(val added: Int, val noop: Int, val rejected: Int)
+
+    // Outcome counters of the last replayPersonal run, exposed for diagnostics/tests.
+    @Volatile
+    var lastReplayStats: ReplayPersonalStats? = null
+        private set
 
     // Desired personalization state, applied natively after init and on every change.
     @Volatile
@@ -433,8 +457,26 @@ class BloodEngine(
         }
     }
 
-    override fun userAdd(word: String, onDone: (Boolean) -> Unit) {
-        mutate(onDone) { backend.userAdd(it, word) }
+    override fun userAdd(word: String, onDone: (AddWordResult) -> Unit) {
+        if (closed) {
+            postToMain { onDone(AddWordResult.REJECTED) }
+            return
+        }
+        submit {
+            val result = if (closed || status != Status.READY || handle == 0L) {
+                AddWordResult.REJECTED
+            } else {
+                val activeHandle = handle
+                val outcome = try {
+                    backend.userAdd(activeHandle, word)
+                } catch (t: Throwable) {
+                    AddWordResult.REJECTED
+                }
+                if (outcome == AddWordResult.ADDED) clearCacheInternal()
+                outcome
+            }
+            postToMain { onDone(result) }
+        }
     }
 
     fun userClear(onDone: (Boolean) -> Unit = {}) {
@@ -484,13 +526,25 @@ class BloodEngine(
                 postToMain { onDone(false) }
                 return@submit
             }
+            var added = 0
+            var noop = 0
+            var rejected = 0
             for (word in words) {
-                try {
+                val outcome = try {
                     backend.userAdd(activeHandle, word)
                 } catch (t: Throwable) {
                     // One rejected word must not abort the rest of the replay.
+                    AddWordResult.REJECTED
+                }
+                when (outcome) {
+                    AddWordResult.ADDED -> added++
+                    AddWordResult.NOOP -> noop++
+                    AddWordResult.REJECTED -> rejected++
                 }
             }
+            lastReplayStats = ReplayPersonalStats(added, noop, rejected)
+            emitDiag(DiagEvent.REPLAY_PERSONAL, added, noop)
+            emitDiag(DiagEvent.REPLAY_PERSONAL_REJECTED, rejected)
             for (entry in entries) {
                 try {
                     backend.learn(

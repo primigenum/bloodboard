@@ -28,6 +28,9 @@ enum class DiagEvent {
     CATALOG_LOAD_FAILED,
     RECEIVER_REGISTER_FAILED,
     ADD_WORD_FAILED,
+    // Replay counters: value=added words, detail=no-op words; rejected comes next.
+    REPLAY_PERSONAL,
+    REPLAY_PERSONAL_REJECTED,
     LEARNING_FLUSH_FAILED,
     USER_DATA_LOAD_FAILED,
     USER_DATA_SAVE_FAILED,

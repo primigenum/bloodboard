@@ -17,6 +17,24 @@ data class UserDataSnapshot(
     val learningRows: Int,
 )
 
+data class UserLexiconAddResult(
+    val outcome: AddWordOutcome,
+    val snapshot: UserDataSnapshot,
+)
+
+// Exact counters of one SAF lexicon import: every non-empty input line counts once
+// in totalRead and lands in one bucket (added/pending persisted, existing folded or
+// known by the pack, invalid/rejected/full not persisted).
+data class LexiconImportSummary(
+    val added: Int,
+    val existing: Int,
+    val invalid: Int,
+    val pending: Int,
+    val totalRead: Int,
+    val resultWords: Int,
+    val error: String?,
+)
+
 object UserDataManager {
 
     const val DIAG_VALUE_LOAD = 0
@@ -24,6 +42,7 @@ object UserDataManager {
     const val DIAG_VALUE_LEXICON_CLEAR = 2
     const val DIAG_VALUE_LEARNING_DELETE = 3
     const val DIAG_VALUE_LEARNING_CLEAR = 4
+    const val DIAG_VALUE_LEXICON_ADD = 5
 
     fun load(
         filesDir: File,
@@ -38,6 +57,171 @@ object UserDataManager {
             emitDiag(onDiag, DiagEvent.USER_DATA_LOAD_FAILED, DIAG_VALUE_LOAD)
             emptySnapshot()
         }
+    }
+
+    // Adds one manual lexicon word honoring the engine's tri-state user_add result.
+    // The file is only written when the engine accepts the word (ADDED) or when no
+    // engine is bound yet (validate == null): in that case the word is kept as before
+    // and marked PENDING_VALIDATION until the keyboard starts. A NOOP never adds a
+    // row (it reports ALREADY_USER when it was already stored or ALREADY_LANGUAGE
+    // when the pack knows it) and a rejection leaves lexicon.txt byte-identical.
+    fun addLexiconWord(
+        filesDir: File,
+        packId: String?,
+        word: String,
+        nowEpochDay: Long = LearningStore.currentEpochDay(),
+        onDiag: (DiagEvent, Int, Int) -> Unit = { _, _, _ -> },
+        rules: PackRules? = null,
+        validate: ((String) -> AddWordResult?)? = null,
+    ): UserLexiconAddResult {
+        val scope = validPackId(packId)
+            ?: return UserLexiconAddResult(AddWordOutcome.INVALID, emptySnapshot())
+        val op = DIAG_VALUE_LEXICON_ADD
+        return try {
+            val current = UserLexiconStore.load(filesDir, scope)
+            if (!UserLexiconStore.isValidWord(word, rules)) {
+                return UserLexiconAddResult(AddWordOutcome.INVALID, snapshot(filesDir, scope, nowEpochDay))
+            }
+            if (UserLexiconStore.containsWord(current, word)) {
+                return UserLexiconAddResult(AddWordOutcome.ALREADY_USER, snapshot(filesDir, scope, nowEpochDay))
+            }
+            if (current.size >= UserLexiconStore.MAX_WORDS) {
+                return UserLexiconAddResult(AddWordOutcome.FULL, snapshot(filesDir, scope, nowEpochDay))
+            }
+            val engineResult = try {
+                validate?.invoke(word)
+            } catch (e: Exception) {
+                AddWordResult.REJECTED
+            }
+            when (engineResult) {
+                AddWordResult.NOOP -> {
+                    return UserLexiconAddResult(
+                        AddWordOutcome.ALREADY_LANGUAGE,
+                        snapshot(filesDir, scope, nowEpochDay),
+                    )
+                }
+                AddWordResult.REJECTED -> {
+                    return UserLexiconAddResult(
+                        AddWordOutcome.PERSONALIZATION_OFF,
+                        snapshot(filesDir, scope, nowEpochDay),
+                    )
+                }
+                AddWordResult.ADDED, null -> Unit
+            }
+            val updated = UserLexiconStore.withWord(current, word, rules)
+            if (updated.size == current.size) {
+                return UserLexiconAddResult(
+                    AddWordOutcome.ALREADY_USER,
+                    snapshot(filesDir, scope, nowEpochDay),
+                )
+            }
+            if (!UserLexiconStore.save(filesDir, scope, updated)) {
+                emitDiag(onDiag, DiagEvent.USER_DATA_SAVE_FAILED, op, detail = 1)
+                return UserLexiconAddResult(AddWordOutcome.SAVE_FAILED, emptySnapshot())
+            }
+            if (!LearningPromotionStore.removeWord(filesDir, scope, word, nowEpochDay)) {
+                emitDiag(onDiag, DiagEvent.USER_DATA_SAVE_FAILED, op, detail = 2)
+            }
+            val outcome = if (engineResult == null) {
+                AddWordOutcome.PENDING_VALIDATION
+            } else {
+                AddWordOutcome.ADDED
+            }
+            UserLexiconAddResult(outcome, snapshot(filesDir, scope, nowEpochDay))
+        } catch (e: Exception) {
+            emitDiag(onDiag, DiagEvent.USER_DATA_SAVE_FAILED, op)
+            UserLexiconAddResult(AddWordOutcome.SAVE_FAILED, emptySnapshot())
+        }
+    }
+
+    // Imports a blood-lexicon-v1 file word by word: folded duplicates against the
+    // existing lexicon or earlier lines count as existing, structurally invalid words
+    // as invalid, and every other word goes through addLexiconWord with the optional
+    // engine validator. Only accepted (ADDED) or unvalidated (PENDING_VALIDATION)
+    // words reach lexicon.txt; NOOP counts as existing and REJECTED/FULL count as
+    // invalid without touching the file.
+    fun importLexicon(
+        filesDir: File,
+        packId: String?,
+        text: String,
+        nowEpochDay: Long = LearningStore.currentEpochDay(),
+        onDiag: (DiagEvent, Int, Int) -> Unit = { _, _, _ -> },
+        rules: PackRules? = null,
+        validate: ((String) -> AddWordResult?)? = null,
+    ): LexiconImportSummary {
+        val scope = validPackId(packId)
+            ?: return LexiconImportSummary(0, 0, 0, 0, 0, 0, "Pack no válido")
+        val lines = text.split('\n')
+        val header = lines.firstOrNull()?.removeSuffix("\r") ?: ""
+        if (header != UserLexiconStore.HEADER) {
+            return LexiconImportSummary(
+                0, 0, 0, 0, 0, 0, UserDataTransfer.LEXICON_HEADER_ERROR,
+            )
+        }
+        val seenKeys = HashSet<String>()
+        for (word in UserLexiconStore.load(filesDir, scope)) {
+            seenKeys.add(UserLexiconStore.foldKey(word))
+        }
+        var added = 0
+        var existing = 0
+        var invalid = 0
+        var pending = 0
+        var totalRead = 0
+        for (rawLine in lines.drop(1)) {
+            val line = rawLine.removeSuffix("\r")
+            if (line.isEmpty()) continue
+            totalRead++
+            if (!UserLexiconStore.isValidWord(line, rules)) {
+                invalid++
+                continue
+            }
+            val key = UserLexiconStore.foldKey(line)
+            if (!seenKeys.add(key)) {
+                existing++
+                continue
+            }
+            val result = addLexiconWord(
+                filesDir = filesDir,
+                packId = scope,
+                word = line,
+                nowEpochDay = nowEpochDay,
+                onDiag = onDiag,
+                rules = rules,
+                validate = validate,
+            )
+            when (result.outcome) {
+                AddWordOutcome.ADDED -> added++
+                AddWordOutcome.PENDING_VALIDATION -> pending++
+                AddWordOutcome.ALREADY_USER, AddWordOutcome.ALREADY_LANGUAGE -> existing++
+                AddWordOutcome.INVALID,
+                AddWordOutcome.FULL,
+                AddWordOutcome.PERSONALIZATION_OFF,
+                -> {
+                    seenKeys.remove(key)
+                    invalid++
+                }
+                AddWordOutcome.SAVE_FAILED -> {
+                    return LexiconImportSummary(
+                        added = added,
+                        existing = existing,
+                        invalid = invalid,
+                        pending = pending,
+                        totalRead = totalRead,
+                        resultWords = UserLexiconStore.load(filesDir, scope).size,
+                        error = "No se pudo guardar el diccionario",
+                    )
+                }
+            }
+        }
+        return LexiconImportSummary(
+            added = added,
+            existing = existing,
+            invalid = invalid,
+            pending = pending,
+            totalRead = totalRead,
+            resultWords = UserLexiconStore.load(filesDir, scope).size,
+            error = null,
+        )
     }
 
     // Removes one lexicon word case-insensitively; learning files are never written.

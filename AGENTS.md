@@ -48,7 +48,15 @@ la palabra en composicion es desconocida y accionable (`buildWordMenu`: peticion
 en password/restringidos), la franja coloca un chip de palabra desconocida con subrayado rojo ondulado en
 el hueco izquierdo, hasta 2 chips rapidos del motor (textos deduplicados) y, si
 queda hueco libre tras ellos (0-1 chips del motor), el chip `+ Añadir «palabra»`
-(`ADD_WORD`); sin palabra desconocida `stripSlots` replica `placeInSlots`. Tocar el chip abre un menu modal
+(`ADD_WORD`); sin palabra desconocida `stripSlots` replica `placeInSlots`. El chip
+de palabra desconocida dibuja un marcador `+` delante del texto
+(`UnknownWordChipLayout`/`WordTextFit`, el marcador nunca se trunca y la palabra
+se ajusta al ancho restante) que senala que se puede tocar para abrir el menu: es
+la unica via a «Añadir «palabra» al diccionario» cuando la franja esta llena
+(chip de palabra desconocida + 2 chips C/S/P, sin hueco para `ADD_WORD`), sin
+cambiar el orden C>S>P, `MAX_SUGGESTIONS` ni desplazar C/S; el indicador aparece
+siempre que existe el chip de palabra desconocida (mismo gating que el menu) y
+nunca sin el. Tocar el chip abre un menu modal
 dibujado en la ventana del teclado (sin cambiar `stripHeight`, `desiredHeight` ni
 las teclas) con titulo subrayado, todos los candidatos `C`/`S`/`P` sin duplicar en
 orden del motor, la fila «Añadir «palabra» al diccionario» (mismo gating de
@@ -298,7 +306,23 @@ palabra al diccionario de usuario (no muta texto, cursor ni composicion), que pa
 ser conocida por el motor (`is_known` case/acento plegado, sin `C`/`S`/autocorreccion,
 ofrecida como prefijo `P`, en el pool de `next_words` y directa en
 `predict_folded_ctx`; el core le asigna peso creciente por orden de insercion en
-`user_add` y la exime de `exact_priority`). El aprendizaje registra
+`user_add` y la exime de `exact_priority`). La app interpreta `user_add` como
+triestado (`AddWordResult`: 1 anade, 0 no-op si el pack o una palabra de usuario
+plegada ya la conoce, -1 rechaza); el servicio guarda al instante `lexicon.txt` y,
+si el motor devuelve 0/-1, restaura los bytes previos exactos
+(`UserLexiconStore.snapshotFile`/`restoreFile`, incluida la ausencia del fichero),
+deja la palabra fuera del lexico (salvo que falle la reversion, motivo 6) y no la
+cuenta como anadida; el aviso al usuario
+es un `Toast` de `applicationContext` (sin permisos nuevos) con los textos
+`add_word_*` via `AddWordFeedback` (Ajustes no tiene alta manual de palabras;
+`UserDataManager.addLexiconWord` acepta un validador `AddWordResult?` y, sin el,
+guarda la palabra como `PENDING_VALIDATION`); `ADD_WORD_FAILED` lleva en `value`
+el motivo (`ADD_WORD_REASON_*`: 1 sin cambios, 2 fallo de guardado
+`ADD_WORD_REASON_SAVE_FAILED`, 3 fallo de promocion `ADD_WORD_REASON_PROMOTION_FAILED`,
+4 rechazo del motor, 5 no-op, 6 reversion fallida) y `replayPersonal` cuenta
+anadidas/no-op/rechazadas en
+`REPLAY_PERSONAL`/`REPLAY_PERSONAL_REJECTED` y `BloodEngine.lastReplayStats`.
+El aprendizaje registra
 pares/trigramas de palabras confirmadas (delta 1) y refuerza predicciones tocadas
 (delta 4) con `prev1`/`prev2`; solo aprende palabras de letras Unicode de 1 a 32
 escalares (`LearningStore.isLearnableWord`), refuerza `next_words`,
@@ -327,7 +351,11 @@ antes del cursor, `LearningUndo.decide` devuelve los refuerzos,
 poda) y el servicio reaplica personalizacion; cualquier otra senal desarma el undo.
 Los datos viven solo en `filesDir/teclado_blood/user/<packId>/` (sin red, sin
 diccionario de Android, `WRITE_USER_DICTIONARY` prohibido): `lexicon.txt`
-(`blood-lexicon-v1`, 2000 palabras, 32 escalares/128 B); `learning.tsv`
+(`blood-lexicon-v1`, 2000 palabras, 32 escalares/128 B; dedupe plegado
+`UserLexiconStore.foldKey`: minuscula y sin tildes ES `áéíóúü`, conservando `ñ`
+distinta de `n` como el `fold` del core, aplicado en `normalize`/`withWord`/
+`withoutWord`/`containsWord`, prechecks de alta y importacion; `cafe` y `café` no
+coexisten y un duplicado plegado cuenta `ALREADY_USER` sin escribir); `learning.tsv`
 (`blood-learning-v2`, `prev2\tprev1\tnext\tcount\tlastSeenEpochDay`, 4000 filas,
 count <= 1_000_000, caducidad 90 días sin uso, poda por utilidad; cota de fichero
 `MAX_FILE_BYTES = 18 + 4000*(3*128+2+7+1+19+1)` = 1 656 018 B; el parser acepta v1
@@ -422,9 +450,14 @@ Exportar muestra aviso de texto plano sin cifrar (la ubicacion puede ser una nub
 y escribe directo al URI SAF elegido (`writeExportFile`), sin recuentos; Importar
 muestra confirmacion con recuentos y escribe atomico en local solo tras confirmar
 (`applyImport`). `UserDataTransfer` (logica
-pura): lexico `blood-lexicon-v1` (merge case-insensitive conservando la grafia
-existente, recuentos added/existing/invalid/resultWords, rechaza resultado >2000 sin
-cambios); aprendizaje v2 o v1->v2 (merge decae cada duplicado al dia mas reciente
+pura): lexico `blood-lexicon-v1` (merge con clave plegada `foldKey` conservando la
+grafia existente, recuentos added/existing/invalid/resultWords/totalRead, rechaza
+resultado >2000 sin cambios); al importar en Ajustes `UserDataManager.importLexicon`
+valida cada palabra con `addLexiconWord` y su validador opcional (sin motor vinculado
+en Ajustes quedan `PENDING_VALIDATION` y se persisten como antes; `NOOP` cuenta ya
+existente y `REJECTED`/`FULL`/`INVALID` no se persisten) y el resumen muestra
+anadidas, ya existentes, no validas, pendientes y total leido; aprendizaje v2 o v1->v2
+(merge decae cada duplicado al dia mas reciente
 antes de sumar con tope 1 000 000 y conserva max lastSeen, poda 4000,
 filtro/caducidad/peso efectivo/lista negra, max 4 MiB y 20 000 lineas, UTF-8
 estricto). El lexico exportado no lleva metadatos y la exportacion no incluye
@@ -500,10 +533,12 @@ Diagnostico tecnico y trazas de escritura (`DiagnosticLog.kt`, `TypingTrace.kt`,
 `TracePrivacy.kt`, `EditorSession`, `BloodSettingsActivity`, `TecladoBloodService`).
 El servicio mantiene siempre activo un diagnostico tecnico local (sin preferencia
 para apagarlo): `DiagnosticLog` (logica pura) guarda solo `DiagEvent` (enum cerrado
-de 20 codigos: `APP_START`, `ENGINE_READY`, `ENGINE_UNAVAILABLE_LOAD`/`_PACK`/
+de 22 codigos: `APP_START`, `ENGINE_READY`, `ENGINE_UNAVAILABLE_LOAD`/`_PACK`/
 `_INIT`/`_PERSONALIZATION`/`_EXCEPTION`, `EDITOR_CALLBACK_FAILED`,
 `CATALOG_LOAD_FAILED`, `RECEIVER_REGISTER_FAILED`, `ADD_WORD_FAILED`,
-`LEARNING_FLUSH_FAILED`, `USER_DATA_LOAD_FAILED`/`_SAVE_FAILED`/`_DELETE_FAILED`,
+`REPLAY_PERSONAL`, `REPLAY_PERSONAL_REJECTED` (`value` anadidas, `detail` no-op;
+el segundo solo rechazadas), `LEARNING_FLUSH_FAILED`,
+`USER_DATA_LOAD_FAILED`/`_SAVE_FAILED`/`_DELETE_FAILED`,
 `PACK_IMPORT_FAILED`, `SETTINGS_EXPORT_FAILED`/`_IMPORT_FAILED`/`_CLEAR_FAILED`,
 `SERVICE_DESTROY`) con `epochMs`, `value` y `detail` enteros, nunca texto del
 usuario, rutas ni mensajes de excepcion; `SERVICE_DESTROY` lleva
@@ -645,13 +680,14 @@ Identidad: `primigenum.blood.keyboard`, servicio
   `buildWordMenu`, `MIN_CORRECTION_SCALARS`, `MIN_AUTOCORRECT_LENGTH`,
   `ChipOrigin`, `NextWord`, `WireDecoder.parseSuggestEx` (4/5 campos) y
   `parseNextWords` (1/2 campos) y `CompositionSync`/`SelectionReconcile`),
-  `WordMenuUiState` (`WordMenuInteraction`, `WordUnderline`, `WordTextFit`),
+  `WordMenuUiState` (`WordMenuInteraction`, `WordUnderline`, `WordTextFit`,
+  `UnknownWordChipLayout`),
   `EditorSession`
   (edicion/cursor/seleccion puros sobre `Editor`/`SuggestionEngine`, con
   `FieldStartTracker`, readopcion de palabra, `tapWordMenuItem`,
   `compositionStyler`/`syncUnderlinedComposition`, `traceSink`/`EditorTraceEvent`
   y `TraceStateBuilder`),
-  `LearningPolicy`, `UserLexiconStore`, `LearningStore`, `LearningBlocklistStore`,
+  `LearningPolicy`, `UserLexiconStore`, `AddWordFeedback`, `LearningStore`, `LearningBlocklistStore`,
   `LearningFileGate`, `LearningPersistence`, `LearningPromotionStore`,
   `UserDataManager`, `UserDataTransfer`, `CursorGesture`, `MultiTouch`,
   `BorderColorUi`/`ColorTarget`, `BorderPreviewView`, `ColorWheelMath`, `ColorWheelView`,
@@ -665,8 +701,10 @@ Identidad: `primigenum.blood.keyboard`, servicio
   calibracion de personalizacion, correccion contextual de palabras cortas,
   split de 1 errata, prefijos de usuario antes que el pack, peso por recencia de
   palabras de usuario exentas de `exact_priority`, palabras de usuario en
-  `next_words` y en `predict_folded_ctx`, y origen del chip en el wire; 465264 B,
-  sha256 `5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096`) y
+  `next_words` y en `predict_folded_ctx`, origen del chip en el wire, palabras de
+  usuario como candidatos `C`/`S` con origen `u` y promocion de palabras de
+  usuario en `next_words`, y `user_add` triestado 1/0/-1; 468016 B,
+  sha256 `9fdc3d9e0cdad6080f8adfc569e4283fec137ead70d641a4da76f93a3bcb5212`) y
   `libblood_jni.so` (14 funciones JNI, 13568 B, sha256
   `5c1633721edecb384d7914e82bbfe37c6bd1b667e58288d5d808bddba165fb75`); el stub
   `x86_64` de debug vive en `app/src/debug/jniLibs/` (`libteclado_blood.so` 5160 B,
@@ -676,7 +714,7 @@ Identidad: `primigenum.blood.keyboard`, servicio
 - `app/src/main/assets/`: `catalog.json` (packs ES 0.2.3, EN 0.1.0, RU 0.1.0) y
   `licenses/`.
 - `app/src/debug/`: `DebugActivity` y stub x86_64 del motor (solo debug).
-- `app/src/test/`: tests JVM (JUnit 4); 41 suites, 951 tests por variante
+- `app/src/test/`: tests JVM (JUnit 4); 41 suites, 972 tests por variante
   (ultima ejecucion de gates; detalle por suite en los XML de
   `app/build/test-results/`).
 - `jni/`: `blood_jni.c`, `teclado_blood.h` (header con
@@ -733,7 +771,8 @@ APKs y `mapping.txt` byte-identicos (0.1.30-blood, 0.1.31-blood, 0.1.32-blood y 
   ni `DebugActivity`; debug `bloodboard-0.1.33-blood-debug.apk` 4721680 B sha256
   `4a285a1d8cb4aa3eafb913562c5b08950159fcdd7c9a3219232e1a3bf254b7bd` con 45
   ficheros, 3 dex `2626000`/`9476`/`1019040` B y stub x86_64) y libs/catalog con
-  hashes exactos (`libteclado_blood.so` `5de21481…` 465264 B,
+  hashes exactos (`libteclado_blood.so` `5de21481…` 465264 B, el del APK publicado
+  0.1.33; la lib actual del repo usa 468016 B `9fdc3d9e…`,
   `libblood_jni.so` `5c163372…` 13568 B, stub `19f7f14a…`/`0ff4d5a1…`,
   `catalog.json` `240d2af2…` 1848 B); `mapping.txt` 3005711 B sha256
   `c36bf50a21bb4d9eee31b01b4b8fd6f783f3edb688b8ca150285e8e7f970d448`. Rebuild

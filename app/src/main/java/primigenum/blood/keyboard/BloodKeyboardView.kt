@@ -108,7 +108,7 @@ class BloodKeyboardView(
     // Fitted labels are cached per word/items/window/width so onDraw never re-truncates per frame.
     private var stripWordCacheWord: String? = null
     private var stripWordCacheViewWidth: Int = -1
-    private var stripWordLabel: String = ""
+    private var stripWordLayout: UnknownWordChipLayout.Layout? = null
     private var menuCacheKey: WordMenuLabelCacheKey? = null
     private var menuTitleLabel: String = ""
     private var menuRowLabels: List<String> = emptyList()
@@ -246,6 +246,7 @@ class BloodKeyboardView(
             wordMenu = normalized.unknownWord
             stripWordCacheWord = null
             stripWordCacheViewWidth = -1
+            stripWordLayout = null
             resetWordMenu()
             val strip = activePointers.firstOfKind(PointerKind.STRIP)
             if (strip != null) {
@@ -327,6 +328,7 @@ class BloodKeyboardView(
         wordMenu = normalized.unknownWord
         stripWordCacheWord = null
         stripWordCacheViewWidth = -1
+        stripWordLayout = null
         resetWordMenu()
         val strip = activePointers.firstOfKind(PointerKind.STRIP)
         if (strip != null) {
@@ -1131,7 +1133,10 @@ class BloodKeyboardView(
         }
     }
 
-    /** Draws the unknown word fitted by code points with its wavy red underline. */
+    /**
+     * Draws the unknown word fitted by code points with its wavy red underline plus the
+     * leading `+` marker that opens the word menu.
+     */
     private fun drawUnknownWordChip(
         canvas: Canvas,
         word: String,
@@ -1142,36 +1147,40 @@ class BloodKeyboardView(
         color: Int,
         pressed: Boolean,
     ) {
-        val available = (innerRight - innerLeft) - 8f * density
-        val label = fittedStripWord(word, available)
-        if (label.isEmpty()) return
+        val layout = unknownWordChipLayout(word, innerRight - innerLeft) ?: return
+        // The paint is shared with the keys drawn after the strip, so its size must be
+        // restored on every frame instead of relying on a cache miss having set it.
         textPaint.textSize = labelTextSize
-        val measured = textPaint.measureText(label)
         val centerX = (innerLeft + innerRight) / 2f
         val baseline = innerTop + (innerBottom - innerTop) / 2f -
             (textPaint.ascent() + textPaint.descent()) / 2f
         textPaint.color = color
-        canvas.drawText(label, centerX, baseline, textPaint)
-        val waveLeft = max(innerLeft + 2f * density, centerX - measured / 2f)
-        val waveRight = minOf(innerRight - 2f * density, centerX + measured / 2f)
+        val startX = centerX - layout.totalWidth / 2f
+        canvas.drawText(layout.marker, startX + layout.markerWidth / 2f, baseline, textPaint)
+        if (layout.word.isEmpty()) return
+        val wordCenterX = startX + layout.markerWidth + layout.gap + layout.wordWidth / 2f
+        canvas.drawText(layout.word, wordCenterX, baseline, textPaint)
+        val waveLeft = max(innerLeft + 2f * density, wordCenterX - layout.wordWidth / 2f)
+        val waveRight = minOf(innerRight - 2f * density, wordCenterX + layout.wordWidth / 2f)
         val waveY = baseline + textPaint.descent() +
             (WordUnderline.AMPLITUDE_DP + 0.5f) * density
         val underlineColor = if (pressed) palette.stripPressedText else palette.wordUnderline
         drawWaveUnderline(canvas, waveLeft, waveRight, waveY, underlineColor)
     }
 
-    private fun fittedStripWord(word: String, available: Float): String {
-        if (stripWordCacheWord == word && stripWordCacheViewWidth == width &&
-            stripWordLabel.isNotEmpty()
-        ) {
-            return stripWordLabel
-        }
+    private fun unknownWordChipLayout(word: String, chipWidth: Float): UnknownWordChipLayout.Layout? {
         textPaint.textSize = labelTextSize
-        val fitted = WordTextFit.fit(word, available) { candidate -> textPaint.measureText(candidate) }
+        val cached = stripWordLayout
+        if (cached != null && stripWordCacheWord == word && stripWordCacheViewWidth == width) {
+            return cached
+        }
+        val computed = UnknownWordChipLayout.layout(word, chipWidth, density) { candidate ->
+            textPaint.measureText(candidate)
+        }
         stripWordCacheWord = word
         stripWordCacheViewWidth = width
-        stripWordLabel = fitted
-        return fitted
+        stripWordLayout = computed
+        return computed
     }
 
     /** Strokes a deterministic wavy underline clipped to [startX, endX]. */

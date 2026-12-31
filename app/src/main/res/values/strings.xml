@@ -88,6 +88,14 @@
     <string name="settings_user_data_pack">Pack activo: %1$s (%2$s)</string>
     <string name="settings_user_data_no_pack">Sin diccionario activo. Instala un pack y actívalo para gestionar sus datos.</string>
     <string name="settings_lexicon_empty">Tu diccionario está vacío. Añade palabras con el chip + Añadir del teclado.</string>
+    <string name="add_word_added">Añadida «%1$s» a tu diccionario</string>
+    <string name="add_word_already_user">«%1$s» ya estaba en tu diccionario</string>
+    <string name="add_word_already_language">«%1$s» ya existe en este idioma</string>
+    <string name="add_word_invalid">«%1$s» no es una palabra válida</string>
+    <string name="add_word_full">Diccionario lleno: no se añadió «%1$s»</string>
+    <string name="add_word_personalization_off">Personalización desactivada: no se añadió «%1$s»</string>
+    <string name="add_word_save_failed">No se pudo guardar «%1$s»</string>
+    <string name="add_word_pending_validation">«%1$s» guardada; se validará al iniciar el teclado</string>
     <string name="settings_learning_empty">Aún no hay palabras aprendidas para este pack.</string>
     <string name="settings_delete_word">Borrar</string>
     <string name="settings_delete_all">Borrar todo</string>
@@ -114,10 +122,10 @@
     <string name="settings_import_cancelled">Importación cancelada</string>
     <string name="settings_import_confirm">Importar</string>
     <string name="settings_import_lexicon_title">Importar diccionario</string>
-    <string name="settings_import_lexicon_message">Palabras añadidas: %1$d\nYa existentes: %2$d\nNo válidas: %3$d\nTotal resultante: %4$d palabras</string>
+    <string name="settings_import_lexicon_message">Palabras leídas: %1$d\nNuevas: %2$d\nYa existentes: %3$d\nNo válidas: %4$d\nTotal resultante: %5$d palabras</string>
     <string name="settings_import_learning_title">Importar aprendizaje</string>
     <string name="settings_import_learning_message">Filas nuevas: %1$d\nFilas actualizadas: %2$d\nTotal resultante: %3$d filas</string>
-    <string name="settings_import_lexicon_success">Diccionario importado: %1$d añadidas, %2$d ya existentes, %3$d no válidas, total %4$d palabras</string>
+    <string name="settings_import_lexicon_success">Diccionario importado: %1$d añadidas, %2$d ya existentes, %3$d no válidas, %4$d pendientes, total %5$d leídas</string>
     <string name="settings_import_learning_success">Aprendizaje importado: %1$d nuevas, %2$d actualizadas, total %3$d filas</string>
     <string name="settings_import_pack_changed">El pack activo cambió durante la importación; no se aplicó ningún cambio</string>
     <string name="settings_section_diagnostics">DIAGNÓSTICO</string>

@@ -20,6 +20,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -31,6 +32,14 @@ import kotlin.math.abs
 // only startOffset/selectionStart/selectionEnd are read.
 internal const val EXTRACTED_TEXT_HINT_MAX_CHARS = 4096
 internal const val EXTRACTED_TEXT_HINT_MAX_LINES = 1
+
+// ADD_WORD_FAILED value codes (the detail carries the local pre-check sub-reason).
+internal const val ADD_WORD_REASON_UNCHANGED = 1
+internal const val ADD_WORD_REASON_SAVE_FAILED = 2
+internal const val ADD_WORD_REASON_PROMOTION_FAILED = 3
+internal const val ADD_WORD_REASON_ENGINE_REJECTED = 4
+internal const val ADD_WORD_REASON_ENGINE_NOOP = 5
+internal const val ADD_WORD_REASON_REVERT_FAILED = 6
 
 internal fun extractedSelectionOffsets(
     startOffset: Int,
@@ -1245,32 +1254,102 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         val packId = activePack?.id ?: return
         val bloodEngine = engine ?: return
         val current = UserLexiconStore.load(filesDir, packId)
-        val updated = UserLexiconStore.withWord(current, word, packRules)
-        if (updated.size == current.size || !UserLexiconStore.save(filesDir, packId, updated)) {
-            val reason = if (updated.size == current.size) 1 else 2
-            recordDiag(DiagEvent.ADD_WORD_FAILED, value = reason)
+        if (!UserLexiconStore.isValidWord(word, packRules)) {
+            recordDiag(DiagEvent.ADD_WORD_FAILED, value = ADD_WORD_REASON_UNCHANGED, detail = 1)
+            notifyAddWord(AddWordOutcome.INVALID, word)
             requestSuggestions()
             return
         }
-        // A manual add clears any promotion row so the word stays manual and is never
-        // evicted by automatic promotion.
-        if (!LearningPromotionStore.removeWord(
-                filesDir,
-                packId,
-                word,
-                LearningStore.currentEpochDay(),
-            )
-        ) {
-            recordDiag(DiagEvent.ADD_WORD_FAILED, value = 3)
+        if (UserLexiconStore.containsWord(current, word)) {
+            // Already stored (case/accent folded): never duplicate the row and keep
+            // the existing surface.
+            recordDiag(DiagEvent.ADD_WORD_FAILED, value = ADD_WORD_REASON_UNCHANGED, detail = 2)
+            notifyAddWord(AddWordOutcome.ALREADY_USER, word)
+            requestSuggestions()
+            return
+        }
+        if (current.size >= UserLexiconStore.MAX_WORDS) {
+            recordDiag(DiagEvent.ADD_WORD_FAILED, value = ADD_WORD_REASON_UNCHANGED, detail = 3)
+            notifyAddWord(AddWordOutcome.FULL, word)
+            requestSuggestions()
+            return
+        }
+        val updated = UserLexiconStore.withWord(current, word, packRules)
+        val previous = UserLexiconStore.snapshotFile(filesDir, packId)
+        if (!UserLexiconStore.save(filesDir, packId, updated)) {
+            recordDiag(DiagEvent.ADD_WORD_FAILED, value = ADD_WORD_REASON_SAVE_FAILED)
+            notifyAddWord(AddWordOutcome.SAVE_FAILED, word)
+            requestSuggestions()
+            return
         }
         session.rewriteConfirmedWordPlain(word)
         session.cancelPending()
         renderSuggestions()
-        personalizationSync.addWord(packId, word) {
+        personalizationSync.addWord(packId, word) { result ->
+            // Keep the on-disk invariants even if the engine or pack changed while the
+            // add was in flight: only an accepted word stays in lexicon.txt.
+            when (result) {
+                AddWordResult.ADDED -> {
+                    // A manual add clears any promotion row so the word stays manual and is
+                    // never evicted by automatic promotion.
+                    if (!LearningPromotionStore.removeWord(
+                            filesDir,
+                            packId,
+                            word,
+                            LearningStore.currentEpochDay(),
+                        )
+                    ) {
+                        recordDiag(
+                            DiagEvent.ADD_WORD_FAILED,
+                            value = ADD_WORD_REASON_PROMOTION_FAILED,
+                        )
+                    }
+                    notifyAddWord(AddWordOutcome.ADDED, word)
+                }
+                AddWordResult.NOOP -> {
+                    // Known by the pack or a folded duplicate: restore the exact previous
+                    // file so no ghost word stays in lexicon.txt.
+                    revertAddedWord(packId, previous)
+                    recordDiag(DiagEvent.ADD_WORD_FAILED, value = ADD_WORD_REASON_ENGINE_NOOP)
+                    notifyAddWord(AddWordOutcome.ALREADY_LANGUAGE, word)
+                }
+                AddWordResult.REJECTED -> {
+                    revertAddedWord(packId, previous)
+                    recordDiag(DiagEvent.ADD_WORD_FAILED, value = ADD_WORD_REASON_ENGINE_REJECTED)
+                    val outcome = if (!personalizationAllowed()) {
+                        AddWordOutcome.PERSONALIZATION_OFF
+                    } else {
+                        AddWordOutcome.INVALID
+                    }
+                    notifyAddWord(outcome, word)
+                }
+            }
             if (destroyed || engine !== bloodEngine) return@addWord
             if (activePack?.id != packId) return@addWord
             session.invalidateRequestCache()
             requestSuggestions()
+        }
+    }
+
+    private fun revertAddedWord(packId: String, previous: UserLexiconSnapshot?) {
+        if (!UserLexiconStore.restoreFile(filesDir, packId, previous)) {
+            recordDiag(DiagEvent.ADD_WORD_FAILED, value = ADD_WORD_REASON_REVERT_FAILED)
+        }
+    }
+
+    // The IME has no visual channel of its own; a Toast on the application context is
+    // shown over the keyboard without adding permissions or touching the host field.
+    // Posted to the main handler so engine-thread callbacks never touch the UI directly.
+    private fun notifyAddWord(outcome: AddWordOutcome, word: String) {
+        if (destroyed) return
+        val message = getString(AddWordFeedback.messageRes(outcome), word)
+        mainHandler.post {
+            if (destroyed) return@post
+            try {
+                Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+            } catch (_: RuntimeException) {
+                // Toast is best effort; failing to show it must never break typing.
+            }
         }
     }
 
@@ -1313,7 +1392,17 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
                 if (word != null && result.evicted == null) {
                     // One promoted word is applied incrementally; the engine cache is
                     // cleared by userAdd, so the up-to-4000 learning rows stay intact.
-                    personalizationSync.addWord(changedPackId, word) {
+                    personalizationSync.addWord(changedPackId, word) { result ->
+                        if (result != AddWordResult.ADDED) {
+                            recordDiag(
+                                DiagEvent.ADD_WORD_FAILED,
+                                value = if (result == AddWordResult.NOOP) {
+                                    ADD_WORD_REASON_ENGINE_NOOP
+                                } else {
+                                    ADD_WORD_REASON_ENGINE_REJECTED
+                                },
+                            )
+                        }
                         if (destroyed || engine !== bloodEngine) return@addWord
                         if (activePack?.id != changedPackId) return@addWord
                         session.invalidateRequestCache()

@@ -4,6 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -857,6 +858,81 @@ class WordMenuUiStateTest {
         assertEquals("canci\u00f3n", WordTextFit.fit("canci\u00f3n", 70f, measure))
         assertEquals("", WordTextFit.fit("canci\u00f3n", 0f, measure))
         assertEquals("\u2026", WordTextFit.fit("abc", 5f, measure))
+    }
+
+    @Test
+    fun unknownWordChipLayoutReservesMarkerAndFitsWordInRemainingWidth() {
+        val measure: (String) -> Float = { text -> text.codePointCount(0, text.length) * 10f }
+        val density = 2f
+        val chipWidth = 120f
+        val available = chipWidth - UnknownWordChipLayout.PADDING_DP * density
+        val markerWidth = measure(UnknownWordChipLayout.MARKER)
+        assertEquals(10f, markerWidth, 1e-4f)
+        assertEquals("+", UnknownWordChipLayout.MARKER)
+        val column = UnknownWordChipLayout.layout("palabra", chipWidth, density, measure)
+        assertNotNull(column)
+        assertEquals("+", column!!.marker)
+        assertEquals(10f, column.markerWidth, 1e-4f)
+        assertEquals(UnknownWordChipLayout.MARKER_GAP_DP * density, column.gap, 1e-4f)
+        assertEquals("palabra", column.word)
+        assertEquals(70f, column.wordWidth, 1e-4f)
+        assertTrue(column.wordWidth <= available - column.markerWidth - column.gap)
+        assertTrue(column.totalWidth <= available)
+        assertEquals(
+            column.markerWidth + column.gap + column.wordWidth,
+            column.totalWidth,
+            1e-4f,
+        )
+
+        // A long word is truncated inside its budget; the marker is never shortened.
+        val long = UnknownWordChipLayout.layout("a".repeat(20), chipWidth, density, measure)
+        assertNotNull(long)
+        assertTrue(long!!.word.endsWith("\u2026"))
+        assertTrue(long.wordWidth <= available - long.markerWidth - long.gap)
+        assertEquals("+", long.marker)
+        assertTrue(long.totalWidth <= available)
+
+        // A chip where only the marker fits still advertises the menu.
+        val markerOnly = UnknownWordChipLayout.layout("palabra", 30f, density, measure)
+        assertNotNull(markerOnly)
+        assertEquals("", markerOnly!!.word)
+        assertEquals("+", markerOnly.marker)
+        assertEquals(10f, markerOnly.totalWidth, 1e-4f)
+        assertTrue(markerOnly.totalWidth <= 30f - UnknownWordChipLayout.PADDING_DP * density)
+
+        // No room for the chip or the marker: nothing is drawn.
+        assertNull(UnknownWordChipLayout.layout("palabra", 16f, density, measure))
+        assertNull(UnknownWordChipLayout.layout("palabra", 0f, density, measure))
+        assertNull(UnknownWordChipLayout.layout("palabra", -5f, density, measure))
+        assertNull(UnknownWordChipLayout.layout("palabra", chipWidth, density) { 0f })
+    }
+
+    @Test
+    fun unknownWordChipLayoutDropsWordWhenEllipsisExceedsBudget() {
+        val measure: (String) -> Float = { text -> text.codePointCount(0, text.length) * 10f }
+        val density = 2f
+        // available = 38 - 16 = 22, marker = 10, gap = 6, wordBudget = 6 < width("…") = 10.
+        val narrow = UnknownWordChipLayout.layout("palabra", 38f, density, measure)
+        assertNotNull(narrow)
+        assertEquals("", narrow!!.word)
+        assertEquals(0f, narrow.wordWidth, 0f)
+        assertEquals(10f, narrow.totalWidth, 1e-4f)
+        assertTrue(narrow.totalWidth <= 38f - UnknownWordChipLayout.PADDING_DP * density)
+
+        // A marker wider than the available space leaves nothing to draw.
+        assertNull(UnknownWordChipLayout.layout("palabra", 18f, density, measure))
+
+        // Every non-null layout keeps the chip inside its available width.
+        var chipWidth = 1f
+        while (chipWidth <= 400f) {
+            val layout = UnknownWordChipLayout.layout("palabra", chipWidth, density, measure)
+            if (layout != null) {
+                val available = chipWidth - UnknownWordChipLayout.PADDING_DP * density
+                assertTrue(layout.totalWidth <= available)
+                assertTrue(layout.wordWidth <= 0f || layout.word.endsWith("\u2026") || layout.word == "palabra")
+            }
+            chipWidth += 1.5f
+        }
     }
 
     @Test

@@ -1736,6 +1736,67 @@ class KeyboardModelTest {
     }
 
     @Test
+    fun unknownWordIndicatorShowsOnFullStripWithoutChangingOrderOrAddWordRules() {
+        val unknown = UnknownWordState("palabra", menuOnly)
+        val c = stripChip("cor", SuggestionKind.CORRECTION)
+        val s = stripChip("part", SuggestionKind.SPLIT)
+        val p = stripChip("pre", SuggestionKind.PREFIX)
+        val add = stripChip("palabra", SuggestionKind.ADD_WORD)
+        // Full strip: the unknown-word slot is the only menu affordance left, ADD has no room.
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("palabra"),
+                SuggestionSlot.Chip(c),
+                SuggestionSlot.Chip(s),
+            ),
+            stripSlots(listOf(c, s, add), unknown),
+        )
+        // Three engine chips keep the first two in C > S order and still show the indicator.
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("palabra"),
+                SuggestionSlot.Chip(c),
+                SuggestionSlot.Chip(s),
+            ),
+            stripSlots(listOf(c, s, p, add), unknown),
+        )
+        assertEquals(3, SuggestionPolicy.MAX_SUGGESTIONS)
+        assertEquals(3, SuggestionStrip.SLOT_COUNT)
+        assertEquals("cor", SuggestionPolicy.chipLabel(c))
+        assertEquals("part", SuggestionPolicy.chipLabel(s))
+        assertEquals("+ A\u00f1adir \u00abpalabra\u00bb", SuggestionPolicy.chipLabel(add))
+        // Non-full strip keeps the existing free-slot ADD_WORD placement untouched.
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("palabra"),
+                SuggestionSlot.Chip(c),
+                SuggestionSlot.Chip(add),
+            ),
+            stripSlots(listOf(c, add), unknown),
+        )
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("palabra"),
+                SuggestionSlot.Chip(add),
+                SuggestionSlot.Empty,
+            ),
+            stripSlots(listOf(add), unknown),
+        )
+        // Without an unknown word there is no indicator and placeInSlots order is unchanged.
+        val expected = SuggestionPolicy.placeInSlots(listOf(c, s, p)).map {
+            if (it == null) SuggestionSlot.Empty else SuggestionSlot.Chip(it)
+        }
+        val noUnknown = stripSlots(listOf(c, s, p), null)
+        assertEquals(expected, noUnknown)
+        assertEquals(listOf(s, c, p), noUnknown.filterIsInstance<SuggestionSlot.Chip>().map { it.chip })
+        assertTrue(noUnknown.none { it is SuggestionSlot.UnknownWord })
+        // An inactive/empty-menu unknown state never renders the indicator.
+        val inactive = UnknownWordState("palabra", emptyList())
+        assertEquals(expected, stripSlots(listOf(c, s, p), inactive))
+        assertTrue(stripSlots(listOf(c, s, p), inactive).none { it is SuggestionSlot.UnknownWord })
+    }
+
+    @Test
     fun visibleStripSlotsGatesSuggestionsAndDelegatesToStripSlots() {
         val unknown = UnknownWordState("palabra", menuOnly)
         val add = stripChip("palabra", SuggestionKind.ADD_WORD)

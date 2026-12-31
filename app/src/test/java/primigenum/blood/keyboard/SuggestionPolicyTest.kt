@@ -1786,6 +1786,79 @@ class SuggestionPolicyTest {
     }
 
     @Test
+    fun unknownWordIndicatorStaysOnlyForMenuAddableWordsEvenWithFullStrip() {
+        val request = SuggestionRequest.ForWord("tsl", true)
+        // Full strip: two engine chips plus ADD make three chips, so the strip keeps the
+        // unknown-word indicator and hides ADD_WORD while the menu still offers adding.
+        val fullResult = EngineResult(
+            corrections = corrections(correction("tal", 900), correction("sal", 800)),
+            known = false,
+        )
+        val fullChips = SuggestionPolicy.buildChips(request, fullResult)
+        assertEquals(
+            listOf(
+                SuggestionChip("tal", SuggestionKind.CORRECTION, 900),
+                SuggestionChip("sal", SuggestionKind.CORRECTION, 800),
+                SuggestionChip("tsl", SuggestionKind.ADD_WORD),
+            ),
+            fullChips,
+        )
+        val fullMenu = SuggestionPolicy.buildWordMenu(request, fullResult)
+        assertTrue(fullMenu.any { it.kind == WordMenuItemKind.ADD_WORD && it.text == "tsl" })
+        val fullSlots = visibleStripSlots(fullChips, UnknownWordState("tsl", fullMenu), true)
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("tsl"),
+                SuggestionSlot.Chip(fullChips[0]),
+                SuggestionSlot.Chip(fullChips[1]),
+            ),
+            fullSlots,
+        )
+        assertTrue(fullSlots.none { it is SuggestionSlot.Chip && it.chip.kind == SuggestionKind.ADD_WORD })
+        // Non-full strip keeps the existing ADD_WORD chip next to the indicator.
+        val oneResult = EngineResult(prefixes = prefixes("tslx"), known = false)
+        val oneChips = SuggestionPolicy.buildChips(request, oneResult)
+        val oneMenu = SuggestionPolicy.buildWordMenu(request, oneResult)
+        assertTrue(oneMenu.any { it.kind == WordMenuItemKind.ADD_WORD })
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("tsl"),
+                SuggestionSlot.Chip(oneChips[0]),
+                SuggestionSlot.Chip(oneChips[1]),
+            ),
+            visibleStripSlots(oneChips, UnknownWordState("tsl", oneMenu), true),
+        )
+        // Known word: empty menu, no unknown state and no indicator slot.
+        val knownResult = fullResult.copy(known = true)
+        assertTrue(SuggestionPolicy.buildWordMenu(request, knownResult).isEmpty())
+        assertTrue(
+            visibleStripSlots(SuggestionPolicy.buildChips(request, knownResult), null, true)
+                .none { it is SuggestionSlot.UnknownWord },
+        )
+        // Non-addable unknowns share the ADD_WORD/menu gating, so neither menu nor indicator:
+        // one scalar, invalid token and known word.
+        val notAddable = listOf(
+            SuggestionRequest.ForWord("x", true) to EngineResult(known = false),
+            SuggestionRequest.ForWord("ts1", true) to EngineResult(known = false),
+            request to EngineResult(known = true),
+        )
+        for ((req, result) in notAddable) {
+            assertTrue(SuggestionPolicy.buildWordMenu(req, result).isEmpty())
+            assertTrue(SuggestionPolicy.buildChips(req, result).none { it.kind == SuggestionKind.ADD_WORD })
+        }
+        // Same gating for flags, disabled suggestions, missing pack and incomplete results.
+        val gatedMenus = listOf(
+            SuggestionPolicy.buildWordMenu(request, EngineResult(known = false), EditorFlags(noPersonalizedLearning = true)),
+            SuggestionPolicy.buildWordMenu(request, EngineResult(known = false), EditorFlags(noSuggestions = true)),
+            SuggestionPolicy.buildWordMenu(request, EngineResult(known = false), suggestionsEnabled = false),
+            SuggestionPolicy.buildWordMenu(request, EngineResult(known = false), allowAddWord = false),
+            SuggestionPolicy.buildWordMenu(SuggestionRequest.ForWord("tsl", false), EngineResult(known = false)),
+            SuggestionPolicy.buildWordMenu(request, EngineResult(known = false, complete = false)),
+        )
+        for (menu in gatedMenus) assertTrue(menu.isEmpty())
+    }
+
+    @Test
     fun shortContextualCorrectionPairsWithAddWordChip() {
         val request = SuggestionRequest.ForWord("tsl", true, "que", "Hola")
         val correctionResult = EngineResult(

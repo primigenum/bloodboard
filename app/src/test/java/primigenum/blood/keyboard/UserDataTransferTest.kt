@@ -154,6 +154,27 @@ class UserDataTransferTest {
     }
 
     @Test
+    fun lexiconImportDeduplicatesFoldedAccentsKeepingN() {
+        val text = "${UserLexiconStore.HEADER}\n" +
+            "cafe\ncafé\nCafé\nCasa\ncasa\nnandu\nñandú\n"
+        val result = UserDataTransfer.importLexicon(emptyList(), text)
+        assertNull(result.error)
+        assertEquals(listOf("cafe", "Casa", "nandu", "ñandú"), result.words)
+        assertEquals(4, result.added)
+        assertEquals(3, result.existing)
+        assertEquals(0, result.invalid)
+        assertEquals(7, result.totalRead)
+        assertEquals(4, result.resultWords)
+
+        val existing = UserDataTransfer.importLexicon(listOf("cafe"), "${UserLexiconStore.HEADER}\ncafé\n")
+        assertNull(existing.error)
+        assertEquals(listOf("cafe"), existing.words)
+        assertEquals(0, existing.added)
+        assertEquals(1, existing.existing)
+        assertEquals(1, existing.totalRead)
+    }
+
+    @Test
     fun lexiconImportRejectsBadHeaderAndNormalizesCurrentOnHeaderOnly() {
         for (text in listOf("", "otra\nHola\n", "${UserLexiconStore.HEADER} \nHola\n", " Hola\n")) {
             val result = UserDataTransfer.importLexicon(listOf("Hola"), text)
