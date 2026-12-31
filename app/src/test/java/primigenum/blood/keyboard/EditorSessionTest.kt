@@ -1515,7 +1515,7 @@ class EditorSessionTest {
         assertEquals("+ A\u00f1adir \u00abca\u00bb", SuggestionPolicy.chipLabel(add))
         val resultEvent = events.last { it.action == TraceAction.RESULT }
         assertEquals(
-            listOf(TraceChip("CORRECTION", 1, "casa"), TraceChip("ADD_WORD", 2, "ca")),
+            listOf(TraceChip("CORRECTION", 1, "casa", score = 900), TraceChip("ADD_WORD", 2, "ca")),
             resultEvent.chips,
         )
         // The unknown-word chip still opens the menu with Add and Dismiss rows.
@@ -1543,7 +1543,7 @@ class EditorSessionTest {
             visibleStripSlots(f.session.chips, f.session.unknownWord, suggestions)
                 .mapIndexedNotNull { slot, cell ->
                     val chip = (cell as? SuggestionSlot.Chip)?.chip ?: return@mapIndexedNotNull null
-                    TraceChip(chip.kind.name, slot, chip.text)
+                    TraceChip(chip.kind.name, slot, chip.text, chip.origin.traceName, chip.score)
                 }
 
         fun deliver(f: Fixture, result: EngineResult): List<TraceChip> {
@@ -1577,7 +1577,7 @@ class EditorSessionTest {
             val f = Fixture("hola", 4)
             f.engine.autoRespond = false
             assertEquals(
-                listOf(TraceChip("CORRECTION", 1, "hola2")),
+                listOf(TraceChip("CORRECTION", 1, "hola2", score = 900)),
                 deliver(f, correctionResult("hola")),
             )
         }
@@ -1590,8 +1590,8 @@ class EditorSessionTest {
             )
             assertEquals(
                 listOf(
-                    TraceChip("SPLIT", 0, "ho la"),
-                    TraceChip("CORRECTION", 1, "cor1"),
+                    TraceChip("SPLIT", 0, "ho la", score = 800),
+                    TraceChip("CORRECTION", 1, "cor1", score = 900),
                 ),
                 deliver(f, result),
             )
@@ -1607,9 +1607,9 @@ class EditorSessionTest {
             // The chip list overflows: only three chips reach both the strip and the trace.
             assertEquals(
                 listOf(
-                    TraceChip("CORRECTION", 0, "cor2"),
-                    TraceChip("CORRECTION", 1, "cor1"),
-                    TraceChip("CORRECTION", 2, "cor3"),
+                    TraceChip("CORRECTION", 0, "cor2", score = 900),
+                    TraceChip("CORRECTION", 1, "cor1", score = 900),
+                    TraceChip("CORRECTION", 2, "cor3", score = 900),
                 ),
                 deliver(f, result),
             )
@@ -1627,8 +1627,8 @@ class EditorSessionTest {
             val resultEvent = events.last { it.action == TraceAction.RESULT }
             assertEquals(
                 listOf(
-                    TraceChip("SPLIT", 1, "Xko pr"),
-                    TraceChip("PREFIX", 2, "Xkopra"),
+                    TraceChip("SPLIT", 1, "Xko pr", score = 70),
+                    TraceChip("PREFIX", 2, "Xkopra", score = 60),
                 ),
                 resultEvent.chips,
             )
@@ -2104,7 +2104,7 @@ class EditorSessionTest {
             suggestions = true,
             rules = null,
         )
-        assertEquals(listOf(TraceChip("CORRECTION", 1, "tres")), state.chips)
+        assertEquals(listOf(TraceChip("CORRECTION", 1, "tres", score = 900)), state.chips)
     }
 
     @Test
@@ -2203,7 +2203,8 @@ class EditorSessionTest {
             assertTrue(lines[1].contains("\"before\":\"hola\""))
             assertTrue(
                 lines[1].contains(
-                    "{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"hola2\",\"origin\":\"unknown\"}",
+                    "{\"kind\":\"CORRECTION\",\"slot\":1,\"label\":\"hola2\"," +
+                        "\"origin\":\"unknown\",\"score\":900}",
                 ),
             )
             assertTrue(lines[2].contains("\"action\":\"COMMIT\""))
@@ -4266,7 +4267,7 @@ class EditorSessionTest {
         assertEquals("ok", result.outcome)
         assertEquals("hola", result.word)
         assertEquals("", result.composition)
-        assertEquals(listOf(TraceChip("CORRECTION", 1, "hola2")), result.chips)
+        assertEquals(listOf(TraceChip("CORRECTION", 1, "hola2", score = 900)), result.chips)
         assertNull(result.textSnapshot)
         assertEquals(readsBefore, f.editor.textBeforeCalls)
         assertEquals(afterBefore, f.editor.textAfterCalls)
@@ -4314,7 +4315,7 @@ class EditorSessionTest {
             ),
         )
         assertEquals(
-            listOf(TraceChip("CORRECTION", 1, "holla", "user")),
+            listOf(TraceChip("CORRECTION", 1, "holla", "user", 900)),
             wordEvents.single().chips,
         )
 
@@ -4460,7 +4461,7 @@ class EditorSessionTest {
         assertEquals(200L, fresh.latencyMs)
         assertEquals("holas", fresh.word)
         assertEquals("holas", fresh.composition)
-        assertEquals(listOf(TraceChip("CORRECTION", 1, "holas2")), fresh.chips)
+        assertEquals(listOf(TraceChip("CORRECTION", 1, "holas2", score = 900)), fresh.chips)
         assertNull(fresh.cancelReason)
     }
 
@@ -6565,7 +6566,7 @@ class EditorSessionTest {
         run {
             val f = openStyledConfirmedMenu()
             f.session.resetField(EditorFlags.from(EditorFlags.FLAG_NO_SUGGESTIONS, 0))
-            assertEquals(EditorFlags(noSuggestions = true), f.session.flags)
+            assertEquals(EditorFlags(noSuggestions = true, editable = false), f.session.flags)
             assertFalse(f.session.isMarkedUnknownWord("Xkopr"))
             assertNull(f.session.unknownWord)
             assertTrue(f.session.wordMenu.isEmpty())
@@ -6762,7 +6763,7 @@ class EditorSessionTest {
             instanceFieldNames(TraceEvent::class.java),
         )
         assertEquals(
-            setOf("kind", "slot", "label", "origin"),
+            setOf("kind", "slot", "label", "origin", "score"),
             instanceFieldNames(TraceChip::class.java),
         )
         assertEquals(
@@ -6817,8 +6818,8 @@ class EditorSessionTest {
         // the strip, so the trace reports only the two quick chips the strip shows.
         assertEquals(
             listOf(
-                TraceChip("SPLIT", 1, "Xko pr"),
-                TraceChip("PREFIX", 2, "Xkopra"),
+                TraceChip("SPLIT", 1, "Xko pr", score = 70),
+                TraceChip("PREFIX", 2, "Xkopra", score = 60),
             ),
             resultEvent.chips,
         )
@@ -7181,5 +7182,176 @@ class EditorSessionTest {
             assertTrue(f.engine.requests.isEmpty())
             assertFalse(f.session.isMarkedUnknownWord("Xkopr"))
         }
+    }
+
+    @Test
+    fun rapidLetterTypingRequestsNextWordOnlyAfterBoundary() {
+        val f = Fixture()
+        f.engine.autoRespond = false
+        for (c in "hola") {
+            f.session.commitLetter(c.toString())
+            assertTrue(f.engine.requests.none { it is SuggestionRequest.ForNextWord })
+        }
+        assertTrue(f.session.chips.isEmpty())
+        f.session.commitBoundary(" ")
+        assertEquals(SuggestionRequest.ForNextWord("", "hola"), f.engine.requests.last())
+        assertTrue(f.session.chips.isEmpty())
+        assertTrue(f.engine.deliverLatest(EngineResult(nextWords = listOf(NextWord("que")))))
+        assertEquals(listOf("que"), f.session.chips.map { it.text })
+    }
+
+    @Test
+    fun restrictedFieldsAndSelectionNeverRequestNextWord() {
+        fun assertNoRequest(flags: EditorFlags? = null, select: (Fixture) -> Unit = {}) {
+            val f = Fixture("Hola ", 5)
+            flags?.let {
+                f.session.resetField(it)
+                f.session.autocorrectEnabled = false
+                f.session.suggestionsEnabled = true
+            }
+            select(f)
+            f.syncAndRequest()
+            assertTrue("flags=$flags", f.engine.requests.isEmpty())
+        }
+        assertNoRequest(EditorFlags.from(0, 0x81)) // password
+        assertNoRequest(EditorFlags.from(0, 0x21)) // email address
+        assertNoRequest(EditorFlags(noSuggestions = true))
+        assertNoRequest(EditorFlags(editable = false))
+        assertNoRequest(EditorFlags.from(0, 0))
+        assertNoRequest(select = { it.editor.select(0, 4) })
+        assertNoRequest(select = { it.session.suggestionsEnabled = false })
+    }
+
+    @Test
+    fun staleGenerationResultDoesNotPaintChipsOrNotify() {
+        val f = Fixture("hola", 4)
+        f.engine.autoRespond = false
+        f.syncAndRequest()
+        f.session.commitLetter("s")
+        val renders = f.renderCount
+        assertTrue(f.engine.deliverOldest(correctionResult("hola")))
+        assertTrue(f.session.chips.isEmpty())
+        assertEquals(renders, f.renderCount)
+        assertTrue(f.engine.replayLast(correctionResult("hola")))
+        assertTrue(f.session.chips.isEmpty())
+        assertEquals(renders, f.renderCount)
+
+        assertTrue(f.engine.deliverLatest(correctionResult("holas")))
+        assertEquals(listOf("holas2"), f.session.chips.map { it.text })
+        assertEquals(renders + 1, f.renderCount)
+    }
+
+    @Test
+    fun pendingNextWordCancellationTracesNewerRequestWithoutDuplicate() {
+        var now = 2_000L
+        val f = Fixture("Hola ", 5, traceClockMs = { now })
+        f.engine.autoRespond = false
+        val events = mutableListOf<EditorTraceEvent>()
+        f.session.traceSink = { events.add(it) }
+        f.syncAndRequest()
+        now = 2_040L
+        f.session.commitLetter("a")
+
+        val cancelled = events.single { it.action == TraceAction.RESULT }
+        assertEquals("cancelled", cancelled.outcome)
+        assertEquals("newer_request", cancelled.cancelReason)
+        assertEquals("ForNextWord", cancelled.request)
+        assertEquals("", cancelled.word)
+        assertEquals("Hola", cancelled.prev1)
+        assertEquals("", cancelled.prev2)
+        assertEquals(40L, cancelled.latencyMs)
+        assertTrue(cancelled.chips!!.isEmpty())
+
+        val oldResult = EngineResult(nextWords = listOf(NextWord("que")))
+        now = 2_090L
+        assertTrue(f.engine.deliverOldest(oldResult))
+        assertTrue(f.engine.replayLast(oldResult))
+        assertEquals(1, events.count { it.action == TraceAction.RESULT })
+        assertTrue(f.session.chips.isEmpty())
+
+        now = 2_150L
+        assertTrue(f.engine.deliverLatest(correctionResult("a")))
+        val results = events.filter { it.action == TraceAction.RESULT }
+        assertEquals(2, results.size)
+        assertEquals("ok", results[1].outcome)
+        assertEquals("ForWord", results[1].request)
+    }
+
+    @Test
+    fun emptyNextWordResultForSameContextKeepsPreviousChips() {
+        val f = Fixture("Hola  ", 6)
+        f.engine.autoRespond = false
+        f.syncAndRequest()
+        assertEquals(SuggestionRequest.ForNextWord("", "Hola"), f.engine.requests.last())
+        assertTrue(f.engine.deliverLatest(EngineResult(nextWords = listOf(NextWord("que")))))
+        assertEquals(listOf("que"), f.session.chips.map { it.text })
+
+        // Same words around the boundary, different caret position: a new request.
+        f.session.moveCursor(-1)
+        assertEquals(2, f.engine.requests.count { it is SuggestionRequest.ForNextWord })
+        assertEquals(SuggestionRequest.ForNextWord("", "Hola"), f.session.currentRequest)
+        assertTrue(f.session.chips.isEmpty())
+        assertTrue(f.engine.deliverLatest(EngineResult()))
+        assertEquals(listOf("que"), f.session.chips.map { it.text })
+
+        // A fresh non-empty strip becomes the new retained one.
+        f.session.moveCursor(1)
+        assertTrue(f.engine.deliverLatest(EngineResult(nextWords = listOf(NextWord("otra")))))
+        assertEquals(listOf("otra"), f.session.chips.map { it.text })
+        f.session.moveCursor(-1)
+        assertTrue(f.engine.deliverLatest(EngineResult()))
+        assertEquals(listOf("otra"), f.session.chips.map { it.text })
+    }
+
+    @Test
+    fun nextWordRetentionClearsOnTransitions() {
+        fun retained(): Fixture {
+            val f = Fixture("Hola  ", 6)
+            f.engine.autoRespond = false
+            f.syncAndRequest()
+            assertEquals(SuggestionRequest.ForNextWord("", "Hola"), f.engine.requests.last())
+            assertTrue(f.engine.deliverLatest(EngineResult(nextWords = listOf(NextWord("que")))))
+            assertEquals(listOf("que"), f.session.chips.map { it.text })
+            return f
+        }
+
+        val letter = retained()
+        letter.session.commitLetter("x")
+        letter.session.deleteBackward()
+        val backRequest = letter.engine.requests.last()
+        assertEquals(SuggestionRequest.ForNextWord("", "Hola"), backRequest)
+        assertTrue(letter.engine.deliverRequest(backRequest, EngineResult()))
+        assertTrue(letter.session.chips.isEmpty())
+
+        val boundary = retained()
+        boundary.session.commitBoundary(" ")
+        assertEquals(SuggestionRequest.ForNextWord("", "Hola"), boundary.engine.requests.last())
+        assertTrue(boundary.engine.deliverLatest(EngineResult()))
+        assertTrue(boundary.session.chips.isEmpty())
+
+        val field = retained()
+        field.session.resetField(EditorFlags())
+        field.session.autocorrectEnabled = false
+        field.session.suggestionsEnabled = true
+        field.syncAndRequest()
+        assertEquals(SuggestionRequest.ForNextWord("", "Hola"), field.engine.requests.last())
+        assertTrue(field.engine.deliverLatest(EngineResult()))
+        assertTrue(field.session.chips.isEmpty())
+
+        val mode = retained()
+        mode.session.suggestionsEnabled = false
+        mode.syncAndRequest()
+        mode.session.suggestionsEnabled = true
+        mode.syncAndRequest()
+        assertEquals(SuggestionRequest.ForNextWord("", "Hola"), mode.engine.requests.last())
+        assertTrue(mode.engine.deliverLatest(EngineResult()))
+        assertTrue(mode.session.chips.isEmpty())
+
+        val cache = retained()
+        cache.session.invalidateRequestCache()
+        cache.syncAndRequest()
+        assertEquals(SuggestionRequest.ForNextWord("", "Hola"), cache.engine.requests.last())
+        assertTrue(cache.engine.deliverLatest(EngineResult()))
+        assertTrue(cache.session.chips.isEmpty())
     }
 }

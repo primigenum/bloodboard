@@ -383,4 +383,34 @@ class SuggestionGatingTest {
             )
         }
     }
+
+    @Test
+    fun nonEditableInputTypePlansNothingForWordsAndNextWord() {
+        val nullType = EditorFlags.from(0, 0)
+        assertFalse(nullType.editable)
+        assertFalse(nullType.noSuggestions)
+        assertEquals(
+            SuggestionRequest.None,
+            SuggestionPolicy.plan(TextContext("perrro", "", ""), nullType),
+        )
+        assertEquals(
+            SuggestionRequest.None,
+            SuggestionPolicy.plan(TextContext("", "son", "recomendaciones"), nullType),
+        )
+        assertEquals(
+            SuggestionRequest.None,
+            SuggestionPolicy.plan(
+                TextContext("", "son", "recomendaciones"),
+                EditorFlags(editable = false),
+            ),
+        )
+
+        val normal = EditorFlags.from(0, 0x00000001)
+        assertTrue(normal.editable)
+        assertEquals(normal, EditorFlags.fromImeOptions(0))
+        assertEquals(
+            SuggestionRequest.ForNextWord("son", "recomendaciones"),
+            SuggestionPolicy.plan(TextContext("", "son", "recomendaciones"), normal),
+        )
+    }
 }

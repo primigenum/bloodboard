@@ -164,6 +164,9 @@ class DiagnosticLog(
     private val maxEvents = maxEvents.coerceAtLeast(1)
     private val maxBytes = maxBytes.coerceAtLeast(0)
     private var epoch = 0L
+    // True once events.tsv has been merged into memory (sync load() or one async
+    // load), so a second loadAsync() cannot duplicate the same disk rows.
+    private var diskLoaded = false
 
     // Appends in memory only (FIFO, dropping the oldest above maxEvents).
     // Callers decide when to flush(); never throws.
@@ -218,37 +221,90 @@ class DiagnosticLog(
     // missing, empty or invalid-UTF-8 file. Never throws.
     fun load() {
         try {
-            val lines = if (eventsFile.isFile) {
-                eventsFile.readBytes().toString(Charsets.UTF_8).split('\n')
-            } else {
-                emptyList()
-            }
-            val parsed = ArrayDeque<Entry>()
-            for (raw in lines) {
-                val line = raw.removeSuffix("\r")
-                if (line.isEmpty() || line == MAGIC) continue
-                parseEntry(line)?.let { parsed.addLast(it) }
-            }
+            val parsed = readDiskEntries() ?: return
             synchronized(lock) {
                 events.clear()
                 events.addAll(parsed)
                 while (events.size > maxEvents) events.removeFirst()
                 pruneToMaxBytesLocked()
+                diskLoaded = true
             }
         } catch (_: Throwable) {
             // Corrupt backing state is ignored rather than crashing the caller.
         }
     }
 
+    // Non-blocking load for the IME: reads and parses events.tsv on the ioExecutor
+    // and merges the valid disk events (older) ahead of events recorded while the
+    // load was pending, enforcing both caps. Only the first merge runs: a second
+    // loadAsync() or a disk already loaded by load() is a no-op, so disk rows are
+    // never duplicated. A clear()/epoch bump before the task commits discards the
+    // stale load; a missing or unreadable file leaves memory intact. Never throws.
+    fun loadAsync() {
+        val scheduledEpoch = try {
+            synchronized(lock) { epoch }
+        } catch (_: Throwable) {
+            return
+        }
+        try {
+            ioExecutor.execute { runLoadAsyncTask(scheduledEpoch) }
+        } catch (_: Throwable) {
+            // Executor rejected (shutdown): keep going without loaded history.
+        }
+    }
+
+    private fun runLoadAsyncTask(scheduledEpoch: Long) {
+        try {
+            val needed = synchronized(lock) { epoch == scheduledEpoch && !diskLoaded }
+            if (!needed) return
+            val parsed = readDiskEntries() ?: return
+            synchronized(lock) {
+                if (epoch != scheduledEpoch || diskLoaded) return
+                val merged = ArrayDeque<Entry>(parsed.size + events.size)
+                merged.addAll(parsed)
+                merged.addAll(events)
+                events.clear()
+                events.addAll(merged)
+                while (events.size > maxEvents) events.removeFirst()
+                pruneToMaxBytesLocked()
+                diskLoaded = true
+            }
+        } catch (_: Throwable) {
+            // Unreadable backing state; buffered events stay intact.
+        }
+    }
+
+    // Parses events.tsv without touching memory; null when the backing file cannot
+    // be read (so callers keep memory intact), empty when it is missing.
+    private fun readDiskEntries(): List<Entry>? = try {
+        if (!eventsFile.isFile) {
+            emptyList()
+        } else {
+            val parsed = ArrayList<Entry>()
+            for (raw in eventsFile.readBytes().toString(Charsets.UTF_8).split('\n')) {
+                val line = raw.removeSuffix("\r")
+                if (line.isEmpty() || line == MAGIC) continue
+                parseEntry(line)?.let { parsed.add(it) }
+            }
+            parsed
+        }
+    } catch (_: Throwable) {
+        null
+    }
+
     // Empties memory immediately and removes the persisted file on the
     // ioExecutor, ignoring errors. The epoch bump invalidates queued flushes so
     // stale writes cannot resurrect cleared events; later events may persist.
+    // diskLoaded resets to false because the file is about to disappear: a
+    // loadAsync() queued after this delete runs later on the same FIFO executor and
+    // reads the missing file (empty), so cleared events never come back.
     fun clear() {
         val scheduledEpoch: Long
         try {
             scheduledEpoch = synchronized(lock) {
                 events.clear()
                 epoch++
+                diskLoaded = false
                 epoch
             }
         } catch (_: Throwable) {

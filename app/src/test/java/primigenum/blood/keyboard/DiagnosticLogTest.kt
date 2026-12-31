@@ -707,6 +707,193 @@ class DiagnosticLogTest {
         assertEquals("LOW_MEMORY", AppStartInfo.exitReason(detail))
     }
 
+    @Test
+    fun asyncLoadMergesDiskAheadOfMemoryAndEnforcesCaps() {
+        val file = eventsFile()
+        file.parentFile?.mkdirs()
+        file.writeText(
+            "bloodboard-diag-v1\n" +
+                "100\tAPP_START\t1\t0\n" +
+                "101\tENGINE_READY\t2\t0\n",
+        )
+        val executor = DiagManualExecutor()
+        val log = DiagnosticLog(temp.root, ::clock, maxEvents = 10, ioExecutor = executor)
+        log.loadAsync()
+        assertEquals(1, executor.pending)
+        now = 200L
+        log.record(DiagEvent.APP_START, value = 3)
+        now = 201L
+        log.record(DiagEvent.ENGINE_READY, value = 4)
+        assertEquals(2, log.eventCount())
+        executor.drain()
+        val expected = listOf(
+            "100\tAPP_START\t1\t0",
+            "101\tENGINE_READY\t2\t0",
+            "200\tAPP_START\t3\t0",
+            "201\tENGINE_READY\t4\t0",
+        )
+        assertEquals(expected, eventLines(log.render(header())))
+
+        // maxEvents drops the oldest merged entries (disk first).
+        val cappedExecutor = DiagManualExecutor()
+        val capped = DiagnosticLog(temp.root, ::clock, maxEvents = 3, ioExecutor = cappedExecutor)
+        capped.loadAsync()
+        now = 200L
+        capped.record(DiagEvent.APP_START, value = 3)
+        now = 201L
+        capped.record(DiagEvent.ENGINE_READY, value = 4)
+        cappedExecutor.drain()
+        assertEquals(expected.drop(1), eventLines(capped.render(header())))
+
+        // maxBytes keeps only the newest merged entries.
+        val magic = DiagnosticLog.MAGIC + "\n"
+        val line200 = "200\tAPP_START\t3\t0\n"
+        val line201 = "201\tENGINE_READY\t4\t0\n"
+        val tightBytes = (magic + line200 + line201).toByteArray(Charsets.UTF_8).size
+        val bytesExecutor = DiagManualExecutor()
+        val tight = DiagnosticLog(
+            temp.root,
+            ::clock,
+            maxEvents = 10,
+            maxBytes = tightBytes,
+            ioExecutor = bytesExecutor,
+        )
+        tight.loadAsync()
+        now = 200L
+        tight.record(DiagEvent.APP_START, value = 3)
+        now = 201L
+        tight.record(DiagEvent.ENGINE_READY, value = 4)
+        bytesExecutor.drain()
+        assertEquals(
+            listOf("200\tAPP_START\t3\t0", "201\tENGINE_READY\t4\t0"),
+            eventLines(tight.render(header())),
+        )
+        assertEquals(tightBytes, tight.byteSize())
+    }
+
+    @Test
+    fun asyncLoadDiscardedAfterClearDoesNotResurrectEvents() {
+        val file = eventsFile()
+        file.parentFile?.mkdirs()
+        file.writeText("bloodboard-diag-v1\n100\tAPP_START\t1\t0\n")
+        val executor = DiagManualExecutor()
+        val log = DiagnosticLog(temp.root, ::clock, ioExecutor = executor)
+        log.loadAsync()
+        log.clear()
+        now = 200L
+        log.record(DiagEvent.ENGINE_READY, value = 9)
+        executor.drain()
+        assertEquals(1, log.eventCount())
+        assertEquals(
+            listOf("200\tENGINE_READY\t9\t0"),
+            eventLines(log.render(header())),
+        )
+        assertFalse(eventsFile().exists())
+    }
+
+    @Test
+    fun asyncLoadLeavesMemoryIntactForMissingOrCorruptFile() {
+        val missingExecutor = DiagManualExecutor()
+        val missing = DiagnosticLog(temp.root, ::clock, ioExecutor = missingExecutor)
+        now = 100L
+        missing.record(DiagEvent.APP_START, value = 1)
+        missing.loadAsync()
+        missingExecutor.drain()
+        assertEquals(
+            listOf("100\tAPP_START\t1\t0"),
+            eventLines(missing.render(header())),
+        )
+
+        val file = eventsFile()
+        file.parentFile?.mkdirs()
+        file.writeText("basura\n101\tNO_EXISTE\t1\t0\ntruncado\tAPP\n")
+        val corruptExecutor = DiagManualExecutor()
+        val corrupt = DiagnosticLog(temp.root, ::clock, ioExecutor = corruptExecutor)
+        now = 200L
+        corrupt.record(DiagEvent.ENGINE_READY, value = 2)
+        corrupt.loadAsync()
+        corruptExecutor.drain()
+        assertEquals(
+            listOf("200\tENGINE_READY\t2\t0"),
+            eventLines(corrupt.render(header())),
+        )
+    }
+
+    @Test
+    fun syncLoadStillReplacesMemoryInsteadOfMerging() {
+        val file = eventsFile()
+        file.parentFile?.mkdirs()
+        file.writeText("bloodboard-diag-v1\n100\tAPP_START\t1\t0\n")
+        val executor = DiagManualExecutor()
+        val log = DiagnosticLog(temp.root, ::clock, ioExecutor = executor)
+        now = 200L
+        log.record(DiagEvent.ENGINE_READY, value = 2)
+        log.load()
+        assertEquals(0, executor.pending)
+        assertEquals(
+            listOf("100\tAPP_START\t1\t0"),
+            eventLines(log.render(header())),
+        )
+    }
+
+    @Test
+    fun loadAsyncIsIdempotentAndDoesNotDuplicateDiskEvents() {
+        val file = eventsFile()
+        file.parentFile?.mkdirs()
+        file.writeText("bloodboard-diag-v1\n100\tAPP_START\t1\t0\n")
+        val executor = DiagManualExecutor()
+        val log = DiagnosticLog(temp.root, ::clock, ioExecutor = executor)
+        log.loadAsync()
+        log.loadAsync()
+        assertEquals(2, executor.pending)
+        now = 200L
+        log.record(DiagEvent.ENGINE_READY, value = 2)
+        executor.drain()
+        assertEquals(
+            listOf("100\tAPP_START\t1\t0", "200\tENGINE_READY\t2\t0"),
+            eventLines(log.render(header())),
+        )
+    }
+
+    @Test
+    fun loadAsyncQueuedAfterClearDoesNotBringClearedEventsBack() {
+        val file = eventsFile()
+        file.parentFile?.mkdirs()
+        file.writeText("bloodboard-diag-v1\n100\tAPP_START\t1\t0\n")
+        val executor = DiagManualExecutor()
+        val log = DiagnosticLog(temp.root, ::clock, ioExecutor = executor)
+        // Disk already merged before clear(), so clear() must reset the loaded state.
+        log.loadAsync()
+        executor.drain()
+        assertEquals(listOf("100\tAPP_START\t1\t0"), eventLines(log.render(header())))
+        log.clear()
+        log.loadAsync()
+        now = 200L
+        log.record(DiagEvent.ENGINE_READY, value = 9)
+        executor.drain()
+        assertEquals(1, log.eventCount())
+        assertEquals(
+            listOf("200\tENGINE_READY\t9\t0"),
+            eventLines(log.render(header())),
+        )
+        assertFalse(file.exists())
+
+        // Clear before any load: the queued FIFO delete runs before the later read.
+        file.writeText("bloodboard-diag-v1\n300\tAPP_START\t5\t0\n")
+        val freshExecutor = DiagManualExecutor()
+        val fresh = DiagnosticLog(temp.root, ::clock, ioExecutor = freshExecutor)
+        fresh.clear()
+        fresh.loadAsync()
+        now = 400L
+        fresh.record(DiagEvent.APP_START, value = 6)
+        freshExecutor.drain()
+        assertEquals(
+            listOf("400\tAPP_START\t6\t0"),
+            eventLines(fresh.render(header())),
+        )
+        assertFalse(file.exists())
+    }
+
     private fun markerFile(root: File = temp.root): File =
         File(File(File(root, "teclado_blood"), "diag"), "session.marker")
 

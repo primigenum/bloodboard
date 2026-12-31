@@ -67,6 +67,12 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     private var packRules: PackRules? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var destroyed = false
+    private var startupExecutor: ExecutorService? = null
+    private var startupGeneration = 0L
+    private var packScanInFlight = false
+    private var pendingPackId: String? = null
+    // Language key presses before the initial catalog/pack preparation completes.
+    private var pendingLanguageSwitch = false
     private var shownChips: List<SuggestionChip?> = emptyList()
     private var settings = KeyboardSettings()
     private var capsTraits: CapsTraits = CapsTraits(CapsMode.NONE)
@@ -253,7 +259,9 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         val diagExecutor = newDaemonExecutor("blood-diag")
         diagnosticExecutor = diagExecutor
         val diag = DiagnosticLog(filesDir, ioExecutor = diagExecutor)
-        diag.load()
+        // Queued before any debounced flush on this FIFO executor, so the merge of
+        // events.tsv lands before the first write; APP_START recorded below survives.
+        diag.loadAsync()
         diagnosticLog = diag
         val lifecycle = LifecycleMarker(filesDir)
         lifecycleMarker = lifecycle
@@ -277,14 +285,13 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         session.autocorrectEnabled = settings.autocorrect
         session.suggestionsEnabled = settings.suggestions
         preferences?.sharedPreferences?.registerOnSharedPreferenceChangeListener(preferencesListener)
-        catalog = loadCatalog()
         registerUserDataReceiver()
         promotionQueue = PromotionQueue(
             postToMain = { runnable -> mainHandler.post(runnable) },
             onDiag = { event, value, detail -> recordDiag(event, value, detail) },
         )
-        val installed = catalog?.let { PackStore.findInstalled(filesDir, it, settings.activePack) }
-        startEngine(installed)
+        startupExecutor = newDaemonExecutor("blood-start")
+        schedulePackPreparation(initial = true)
         initTraceRecorder()
     }
 
@@ -328,8 +335,8 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         null
     }
 
-    private fun startEngine(installed: InstalledPack?) {
-        packRules = installed?.let { PackRules.load(File(it.dir, PackRules.RULES_FILE)) }
+    private fun startEngine(installed: InstalledPack?, rules: PackRules?) {
+        packRules = rules
         val bloodEngine = BloodEngine(
             postToMain = { runnable -> mainHandler.post(runnable) },
             onDiag = { event, value, detail -> recordDiag(event, value, detail) },
@@ -362,13 +369,62 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         }
     }
 
+    private data class PackPreparation(
+        val catalog: Catalog?,
+        val installed: InstalledPack?,
+        val rules: PackRules?,
+    )
+
     /**
-     * Re-reads the active pack on keyboard show and settings changes; activating, importing
-     * or deleting a pack replaces the engine (closing the old one so stale results are dropped)
-     * and resets the layout, composing region, word state, chips and capitalization.
+     * Hot-start preparation off the main thread: catalog, installed pack scan and rules
+     * parse run on the blood-start FIFO executor; only the result is applied on main.
+     * The monotonic token and destroyed flag make an obsolete or post-destroy result a
+     * no-op before it can create an engine or overwrite catalog/pack state.
      */
-    private fun refreshPackIfChanged() {
-        val installed = catalog?.let { PackStore.findInstalled(filesDir, it, settings.activePack) }
+    private fun schedulePackPreparation(initial: Boolean) {
+        val executor = startupExecutor ?: return
+        val token = ++startupGeneration
+        val packId = settings.activePack
+        val baseCatalog = if (initial) null else catalog
+        packScanInFlight = true
+        pendingPackId = packId
+        try {
+            executor.execute {
+                val prepared = preparePack(baseCatalog, packId)
+                mainHandler.post { applyPackPreparation(token, initial, prepared) }
+            }
+        } catch (_: Throwable) {
+            // Executor rejected (shutdown): keep the current state without a scan.
+            if (token == startupGeneration) {
+                packScanInFlight = false
+                pendingPackId = null
+            }
+        }
+    }
+
+    private fun preparePack(baseCatalog: Catalog?, packId: String?): PackPreparation {
+        val loadedCatalog = baseCatalog ?: loadCatalog()
+        val installed = try {
+            loadedCatalog?.let { PackStore.findInstalled(filesDir, it, packId) }
+        } catch (_: Throwable) {
+            null
+        }
+        val rules = installed?.let { PackRules.load(File(it.dir, PackRules.RULES_FILE)) }
+        return PackPreparation(loadedCatalog, installed, rules)
+    }
+
+    private fun applyPackPreparation(token: Long, initial: Boolean, prepared: PackPreparation) {
+        if (destroyed || token != startupGeneration) return
+        packScanInFlight = false
+        pendingPackId = null
+        if (initial) {
+            catalog = prepared.catalog
+            startEngine(prepared.installed, prepared.rules)
+            retryPendingLanguageSwitch()
+            return
+        }
+        prepared.catalog?.let { catalog = it }
+        val installed = prepared.installed
         if (installed?.signature == activePack?.signature && installed?.layout == activePack?.layout) {
             keyboardView?.setHasDictionary(installed != null)
             return
@@ -387,8 +443,29 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         renderSuggestions()
         keyboardView?.setLayout(installed?.layout ?: LayoutRegistry.FALLBACK_ID)
         keyboardView?.resetState()
-        startEngine(installed)
+        startEngine(installed, prepared.rules)
         refreshAutoCapitalize()
+    }
+
+    // Replays a language key press captured while catalog was still null. Clears the
+    // flag first so the replayed onSwitchLanguage() cannot re-arm it (no recursion),
+    // and does nothing when the catalog failed so the retry never loops.
+    private fun retryPendingLanguageSwitch() {
+        if (!pendingLanguageSwitch || catalog == null) return
+        pendingLanguageSwitch = false
+        onSwitchLanguage()
+    }
+
+    /**
+     * Re-reads the active pack on keyboard show and settings changes; activating, importing
+     * or deleting a pack replaces the engine (closing the old one so stale results are dropped)
+     * and resets the layout, composing region, word state, chips and capitalization.
+     */
+    private fun refreshPackIfChanged() {
+        // A pending preparation already covers this pack and will apply its result on
+        // main, so re-showing the keyboard while it runs must not queue a duplicate scan.
+        if (packScanInFlight && pendingPackId == settings.activePack) return
+        schedulePackPreparation(initial = false)
     }
 
     override fun onDestroy() {
@@ -407,6 +484,10 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             recordTrace(EditorTraceEvent(TraceAction.STOP, stopReason = "destroy"))
         }
         destroyed = true
+        startupGeneration++
+        packScanInFlight = false
+        pendingPackId = null
+        pendingLanguageSwitch = false
         flushLearning()
         learning?.close()
         learning = null
@@ -445,6 +526,8 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         diagnosticLog = null
         diagnosticExecutor?.shutdown()
         diagnosticExecutor = null
+        startupExecutor?.shutdown()
+        startupExecutor = null
         super.onDestroy()
     }
 
@@ -1666,7 +1749,13 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
 
     override fun onSwitchLanguage() {
         clearAddWordNotice()
-        val currentCatalog = catalog ?: return
+        val currentCatalog = catalog
+        if (currentCatalog == null) {
+            // Initial pack preparation still running: remember the press so it is
+            // applied once, when catalog and the engine exist.
+            pendingLanguageSwitch = true
+            return
+        }
         val currentId = activePack?.id ?: settings.activePack
         val nextId = PackStore.nextActiveId(filesDir, currentCatalog, currentId) ?: return
         val updated = settings.copy(activePack = nextId)

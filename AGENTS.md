@@ -25,11 +25,26 @@ sugerencias es estatica y determinista: 3 huecos fijos e iguales, ordenados
 izquierda, centro y derecha (`SuggestionStrip.SLOT_COUNT = 3`,
 `slotRects`/`slotIndexAt`); `SuggestionPolicy.placeInSlots` pone en el centro
 `chips[0]` (la sugerencia mas probable, aunque sea `+ Añadir`/palabra nueva si es
-el unico o el primero); para el resto en orden, los de palabra nueva
-(`NEXT_WORD`/`ADD_WORD`) prefieren la derecha con respaldo a la izquierda si esta
-ocupada, y los demas (`CORRECTION`/`SPLIT`/`PREFIX`) prefieren la izquierda con
-respaldo a la derecha si esta ocupada; se descartan los desbordes (>3). Tocar un
-hueco vacio no hace nada y tocar un chip visible aplica su accion. El teclado de
+el unico o el primero) y lo resalta si es una recomendacion del motor
+(`isTopOneRecommendation`: solo el indice 1 con `CORRECTION`/`SPLIT`/`PREFIX`/
+`NEXT_WORD`; `ADD_WORD`, palabra desconocida, hueco vacio y laterales no):
+`SuggestionStripHighlight.topOne` usa texto y contorno en `stripPressedFill` si su
+contraste WCAG sobre `stripBackground` es >= 4.5 (`MIN_TEXT_CONTRAST`), si no
+`stripText`, siempre en negrita (Blood `#F23652` sobre `#0C0C0C` = 5.053:1).
+Para el resto en orden, los de palabra nueva (`NEXT_WORD`/`ADD_WORD`) prefieren
+la derecha con respaldo a la izquierda si esta ocupada, y los demas
+(`CORRECTION`/`SPLIT`/`PREFIX`) prefieren la izquierda con respaldo a la derecha
+si esta ocupada; se descartan los desbordes (>3). Los lados conservan el orden del
+motor dentro de cada tipo (`C > S > P`, nunca se reordena por score crudo) y
+`SuggestionPolicy.filterConfident` descarta por tipo los candidatos por debajo del
+10% del top de su propio tipo (`MIN_RELATIVE_CONFIDENCE_NUMERATOR = 1`,
+`MIN_RELATIVE_CONFIDENCE_DENOMINATOR = 10`, umbral entero `ceil(top/10)` sin
+overflow; no filtra listas de 1 ni tops <= 0, nunca descarta el top; se aplica a
+correcciones tras `isAllowedCorrection`, splits y prefijos sin el eco
+`it.text != request.word`, que tampoco eleva el top de `P`). No se mezclan modos:
+`sanitizeStripChips` descarta `NEXT_WORD` cuando hay chips de palabra y se aplica
+en `buildChips` y `placeInSlots`. Tocar un hueco vacio no hace nada y tocar un chip
+visible aplica su accion. El teclado de
 simbolos tiene 2 paginas: pag. 1 (`?123`) con digitos, `@ # & - _ + ( ) / <moneda>`,
 `=\< * " ' : ; ! ? Borrar` y fila inferior;
 pag. 2 (`=\<`) con `% [ ] { } < > = \`, ``~ ` | ^ ° •``,
@@ -49,14 +64,17 @@ en password/restringidos), la franja coloca un chip de palabra desconocida con s
 el hueco izquierdo, hasta 2 chips rapidos del motor (textos deduplicados) y, si
 queda hueco libre tras ellos (0-1 chips del motor), el chip `+ Añadir «palabra»`
 (`ADD_WORD`); sin palabra desconocida `stripSlots` replica `placeInSlots`. El chip
-de palabra desconocida dibuja un marcador `+` delante del texto
-(`UnknownWordChipLayout`/`WordTextFit`, el marcador nunca se trunca y la palabra
-se ajusta al ancho restante) que senala que se puede tocar para abrir el menu: es
-la unica via a «Añadir «palabra» al diccionario» cuando la franja esta llena
-(chip de palabra desconocida + 2 chips C/S/P, sin hueco para `ADD_WORD`), sin
-cambiar el orden C>S>P, `MAX_SUGGESTIONS` ni desplazar C/S; el indicador aparece
-siempre que existe el chip de palabra desconocida (mismo gating que el menu) y
-nunca sin el. Tocar el chip abre un menu modal
+de palabra desconocida lleva el marcador textual `Nueva` delante de la palabra
+(`UnknownWordChipLayout.MARKER = "Nueva"`, 5 code points; `UnknownWordChipLayout`/
+`WordTextFit`, el marcador nunca se trunca y la palabra se ajusta al ancho
+restante), asi que el literal y la accion de anadir son visibles y textuales sin
+depender de color ni subrayado del host; el subrayado rojo ondulado garantizado
+solo se dibuja en la franja. El chip senala que se puede tocar para abrir el
+menu: es la unica via a «Añadir «palabra» al diccionario» cuando la franja esta
+llena (chip de palabra desconocida + 2 chips C/S/P, sin hueco para `ADD_WORD`),
+sin cambiar el orden C>S>P, `MAX_SUGGESTIONS` ni desplazar C/S; el indicador
+aparece siempre que existe el chip de palabra desconocida (mismo gating que el
+menu) y nunca sin el. Tocar el chip abre un menu modal
 dibujado en la ventana del teclado (sin cambiar `stripHeight`, `desiredHeight` ni
 las teclas) con titulo subrayado, todos los candidatos `C`/`S`/`P` sin duplicar en
 orden del motor, la fila «Añadir «palabra» al diccionario» (mismo gating de
@@ -66,7 +84,16 @@ del menu usa la misma validacion y commit que el chip equivalente (`ChipCommit`,
 `commitTextAtCursor`/`adjustCommitText`, mismo tratamiento de composicion
 verificada o perdida) y rechaza menus obsoletos, seleccion o mitad de palabra;
 añadir reutiliza el flujo de `ADD_WORD` (`UserLexiconStore`,
-`LearningPromotionStore.removeWord`, `userAdd` e `invalidateRequestCache`). Toda
+`LearningPromotionStore.removeWord`, `userAdd` e `invalidateRequestCache`). Tras un
+alta aceptada (`ADDED`) y con el alta aun permitida, la franja muestra un aviso
+transitorio `Añadida «palabra» · Deshacer` (`AddWordNotice`/`AddWordNoticeLogic`:
+`DURATION_MS = 3000`, `noticeForOutcome` solo con `allowAdd` y `ADDED`,
+`consumeUndo`/`clearOnTransition`, `AddWordNoticeLayout` ajusta confirmacion y
+boton con `WordTextFit`); cualquier transicion o un aviso posterior lo retira (un
+temporizador sustituido solo limpia su propio aviso) y tocar Deshacer deshace el
+alta (`TecladoBloodService.onAddWordNoticeUndo`/`undoAddedWord`: quita la palabra
+de `UserLexiconStore` y `LearningPromotionStore`, invalida lexico y reaplica
+personalizacion, y devuelve la palabra a desconocida). Toda
 transicion (letra, borrado, frontera, seleccion, chip, campo, pack o ajustes) limpia
 la palabra desconocida y el menu; las marcas rojas de palabras ya confirmadas se
 rigen por la memoria de `markedUnknownWords` (ver abajo). Subrayado best-effort en el
@@ -94,8 +121,9 @@ en el texto de otra app, el host puede ignorar los spans (o pintar su propio
 subrayado recto) y el color rojo del texto en el host es best-effort; el rojo
 persistente al confirmar y el menu al tocar son best-effort (ver abajo). Las trazas
 `bloodboard-traces-v2`: aplicar una fila del menu emite `CHIP` o
-`ADD_WORD` con `slot` omitido y el hueco de palabra desconocida cuenta como `null`
-en el estado.
+`ADD_WORD` con `slot` omitido y el hueco de palabra desconocida cuenta como
+`UNKNOWN` en `strip_kind` (no es chip en `chips`) con `unknown_word=true` en el
+estado.
 
 Rojo persistente al confirmar y menu al tocar (`EditorSession.commitBoundary`/
 `onEnter`/`enterCommitText`/`confirmEnterCommit`, `maybeHandleConfirmedWordTap`/
@@ -176,6 +204,25 @@ exactos no pasan. Ejemplos: `Holanque`->`Hola que`, `holanque`->`hola que`,
 `HOLANQUE`->`HOLA QUE`, `holque`/`holsque`/`holaquw`/`holaqeu`->`hola que`;
 negativos `holaqu`, `holaq`, `HolaNque`, `holanque1`. El split nunca autocorrige:
 solo cambia el texto al tocar el chip `S`.
+
+Next-word bajo demanda (`SuggestionPolicy.plan`, `WordSession`, `EditorSession`):
+`ForNextWord(prev, current)` solo se pide sin composicion ni palabra en curso y con
+`lastWord` en frontera, sugerencias activas, `!flags.noSuggestions` y
+`flags.editable` (`EditorFlags.editable` = `(inputType and TYPE_MASK_CLASS) != 0`; `TYPE_NULL`
+o clase 0 no es editable y no recibe sugerencias ni peticiones; `fromImeOptions`
+usa `TYPE_CLASS_TEXT`); en cualquier otro caso la peticion es `None`. Cada peticion
+estrena token de generacion (`WordSession.currentToken`): un callback con
+`token != currentToken` no pinta chips ni refresca la franja (en traza queda como
+`stale` si su peticion pendiente sobrevivio). `WordSession` retiene la ultima
+franja no vacia por clave exacta `ForNextWord(prev, current)` en
+`retainedNextWord`: un resultado `complete` vacio del mismo contexto conserva los
+chips previos y `complete=false` los limpia; se descarta en cualquier transicion
+de letra, borrado, frontera, campo, seleccion, ajustes o pack
+(`clearNextWordRetention`, tambien en `invalidateRequestCache`) y en `requestFor`
+cuando el nuevo request no coincide; los setters `autocorrectEnabled` y
+`suggestionsEnabled` tambien limpian la retencion. Los modos no se mezclan:
+`sanitizeStripChips` descarta `NEXT_WORD` si hay chips de correccion/split/prefijo
+(ver arriba).
 
 Cursor, seleccion y edicion segura (`EditorSession.kt`, logica pura sobre las
 interfaces `Editor` y `SuggestionEngine`, cubierta en `EditorSessionTest.kt` y
@@ -541,16 +588,34 @@ el segundo solo rechazadas), `LEARNING_FLUSH_FAILED`,
 `USER_DATA_LOAD_FAILED`/`_SAVE_FAILED`/`_DELETE_FAILED`,
 `PACK_IMPORT_FAILED`, `SETTINGS_EXPORT_FAILED`/`_IMPORT_FAILED`/`_CLEAR_FAILED`,
 `SERVICE_DESTROY`) con `epochMs`, `value` y `detail` enteros, nunca texto del
-usuario, rutas ni mensajes de excepcion; `SERVICE_DESTROY` lleva
-`value=appVersionCode()` y `detail=bitmask` `ServiceDestroyReason`
-(1 `FIELD_ACTIVE`, 2 `TRACE_ACTIVE`, 4 `TRACE_SUPPRESSED`), y la carga salta
+usuario, rutas ni mensajes de excepcion; `APP_START` se registra en cada
+`onCreate` con `value=appVersionCode()` y
+`detail=AppStartInfo.encode(dirtySession, exitReason)` (bit 0 `DIRTY_SESSION` si
+`LifecycleMarker.beginSession()` vio el marcador `session.marker` de una sesion
+sin `onDestroy` limpio; bits 1.. indice en `AppStartInfo.EXIT_REASONS`: `UNKNOWN`,
+`CRASH`, `CRASH_NATIVE`, `ANR`, `LOW_MEMORY`, `USER_REQUESTED`, `USER_STOPPED`,
+`SIGNALED`, `PACKAGE_UPDATED`, `PACKAGE_STATE_CHANGE`, `PERMISSION_CHANGE`,
+`EXCESSIVE_RESOURCE_USAGE`, `INITIALIZATION_FAILURE`, `DEPENDENCY_DIED`,
+`EXIT_SELF`, `FREEZER`, `OTHER`, leido de
+`ActivityManager.getHistoricalProcessExitReasons` en API 30+ y `UNKNOWN` en API
+menor o sin historial; un motivo desconocido cae a `OTHER`); `SERVICE_DESTROY`
+lleva `value=appVersionCode()` y `detail=bitmask` `ServiceDestroyReason`
+(1 `FIELD_ACTIVE`, 2 `TRACE_ACTIVE`, 4 `TRACE_SUPPRESSED`), y `onDestroy` borra el
+marcador (`LifecycleMarker.endSessionClean`) al cerrar limpio. La carga salta
 codigos desconocidos por nombre; formato `bloodboard-diag-v1` en
 `filesDir/teclado_blood/diag/events.tsv`,
 tope 500 eventos y 64 KiB (poda los mas antiguos), escritura atomica
 `.tmp`+`fsync`+rename y lectura que tolera lineas corruptas o truncadas;
 `recordDiag` agrupa escrituras con flush diferido de 750 ms y `onDestroy` hace
 flush en un ejecutor de fondo ordenado (`blood-diag`, un hilo; no bloquea el hilo
-principal y el shutdown deja terminar las tareas encoladas). La cabecera exportada
+principal y el shutdown deja terminar las tareas encoladas). `onCreate` llama
+`DiagnosticLog.loadAsync()` en `blood-diag`: lee y parsea `events.tsv` fuera del
+hilo principal y fusiona los eventos de disco (anteriores) delante de los ya
+registrados en memoria respetando ambos topes; `diskLoaded` hace idempotente la
+carga (una segunda `loadAsync()` o un `load()` sincrono no duplican filas), un
+`epoch` obsoleto descarta la carga pendiente, un fichero ausente o ilegible
+conserva la memoria y `clear()` resetea `diskLoaded` a false (la carga encolada
+tras el borrado lee el fichero ausente y no resucita eventos). La cabecera exportada
 (`DiagnosticHeader`/`render`) anade cinco lineas solo digitos con contadores
 agregados del diccionario de usuario del pack activo: `user_lexicon_words`,
 `user_lexicon_len1to4`, `user_lexicon_len5to6`, `user_lexicon_len7to8` y
@@ -566,7 +631,12 @@ Acciones v1: `START`, `LETTER`, `BOUNDARY`, `BACKSPACE`, `CHIP`, `ADD_WORD`,
 `request` `ForWord`/`ForNextWord`, `request_id` monotono, `latency_ms`, `outcome`
 `ok`/`stale`/`error`/`cancelled`, `word`, `composition` y `chips`; `ok` entregado y
 aplicado, `stale` descartado por token/texto, `error` motor `complete=false`,
-`cancelled` pendiente sustituida), `HOST` (resultado de operaciones al host con `op`
+`cancelled` pendiente sustituida; solo en `cancelled` lleva `cancel_reason`, token
+cerrado de `TRACE_CANCEL_REASONS` (`newer_request`, `composition_changed`,
+`field_changed`, `mode_changed`, `selection`, `close`, `other`; hoy el servicio
+emite solo `newer_request` al sustituir la pendiente en `beginTracedRequest`; al
+cargar, un string desconocido cae a `other` y un no-string invalida la entrada)),
+`HOST` (resultado de operaciones al host con `op`
 `chip_apply`/`sync_composition`/`reset_composition`, `ok` y `failed` con
 `finish_composing`/`delete_surrounding`/`commit_text`/`set_composing`/
 `set_composing_region`; en `chip_apply` ademas `decision` `Replace`/`Insert`/`Ignore`
@@ -575,12 +645,22 @@ y `delete_count`) y `STOP` con `reason` `field_end` (al cerrar campo, `endField`
 `RESULT`/`HOST`/`STOP` no leen el editor ni llevan snapshot de texto (`RESULT` pasa
 `word`/`composition`/`chips` ya calculados, `HOST` claves de texto vacias y `STOP`
 solo `t`/`action`/`reason`); `STOP` nunca se emite en
-campo privado. Cada chip de estado se graba como `{"kind","slot","label","origin"}`
-(`TraceChip(kind, slot, label, origin = "unknown")`), con `origin`
-`pack`/`user`/`learned`/`unknown`: los chips `c`/`s`/`p` y `NEXT_WORD` conservan el
-origen del motor, `ADD_WORD` y los chips de trazas viejas sin el campo son
-`unknown`, y un `origin` no-string invalida el chip al cargar; trazas sin `origin`
-cargan con `unknown`. Estado en acciones de texto: `textBefore` 256 escalares, `textAfter`
+campo privado. Cada chip de estado se graba como
+`{"kind","slot","label","origin","score"}` (`TraceChip(kind, slot, label, origin =
+"unknown", score = 0L)`): `score` es aditivo y solo se serializa si es `> 0` (chips
+sin score y trazas viejas conservan sus bytes exactos; ausente al cargar equivale a
+0, un valor negativo o no-Long invalida la entrada y `sanitizeState` lo acota a
+`>= 0`); `origin` es `pack`/`user`/`learned`/`unknown`: los chips `c`/`s`/`p` y
+`NEXT_WORD` conservan el origen del motor, `ADD_WORD` y los chips de trazas viejas
+sin el campo son `unknown`, y un `origin` no-string invalida el chip al cargar;
+trazas sin `origin` cargan con `unknown`. El estado anade `strip_kind` (lista de
+hasta 3 tokens cerrados, uno por hueco visible derivado de `visibleStripSlots`/
+`stripKindOf`: `UNKNOWN` para la celda de palabra desconocida, `EMPTY`, `ADD`,
+`NEXT_WORD`, `CORRECTION`, `SPLIT`, `PREFIX`; un token desconocido colapsa a
+`OTHER`, ausente carga como lista vacia y una forma invalida — no-lista o item
+no-string — rechaza la entrada) y `unknown_word` booleano (ausente = false, no
+booleano rechaza la entrada); ambos se emiten en `RESULT`, `HOST` y lineas de
+estado solo cuando `strip_kind` no esta vacio o `unknown_word` es true. Estado en acciones de texto: `textBefore` 256 escalares, `textAfter`
 64, campos 64, max 8 chips, `char` 8, truncado por code points sin partir surrogados;
 topes 20 000 eventos y 8 MiB. Carga compatible: acepta cabecera
 `bloodboard-traces-v1` y `bloodboard-traces-v2` (otros formatos ignoran el fichero),
@@ -599,8 +679,9 @@ con debounce de 750 ms, primera escritura/compactacion atomica
 lee el fichero fuera del hilo principal y fusiona los eventos previos; `clear()` y los
 cambios de epoca invalidan cargas y flushes pendientes; `onDestroy` hace flush y apaga
 el ejecutor (sin bloquear el hilo principal). Cambios compatibles de v2: `origin`
-opcional en chips, `word` en `BOUNDARY`/`COMMIT` y `STOP` `reason` `destroy`;
-acciones, topes, privacidad y carga de trazas v1 no cambian. El sink
+y `score` opcionales en chips, `word` en `BOUNDARY`/`COMMIT`, `STOP` `reason`
+`destroy`, `cancel_reason` en `RESULT` `cancelled` y `strip_kind`/`unknown_word`
+en el estado; acciones, topes, privacidad y carga de trazas v1 no cambian. El sink
 `EditorSession.traceSink`
 (`EditorTraceEvent`) solo se conecta con trazas activas y campo no privado;
 `TraceStateBuilder` arma el estado (texto, palabra, composicion, `prev1`/`prev2`,
@@ -664,34 +745,58 @@ todo `RESULT` con `by_origin`/`by_kind`; `origin` ausente o desconocido cuenta
 por epoch, sin cruzar epochs). El replay `scripts/replay_traces.ts --recorded` en
 v2 usa solo chips de `RESULT` con `outcome=ok` (v1 conserva los de `LETTER`).
 
+Arranque en caliente (`TecladoBloodService.onCreate`, `schedulePackPreparation`/
+`applyPackPreparation`, `preparePack`): `onCreate` encola la preparacion en un
+cuarto ejecutor FIFO `blood-start` junto a `blood-diag`, `blood-learning` y
+`blood-traces`: `loadCatalog`, `PackStore.findInstalled` y `PackRules.load` corren
+fuera del hilo principal y solo el resultado se aplica en main; un token monotono
+`startupGeneration` y el flag `destroyed` descartan resultados obsoletos o
+posteriores a `onDestroy` antes de crear motor o pisar catalogo/pack. `onDestroy`
+invalida (`startupGeneration++`, limpia `packScanInFlight`/`pendingPackId`/
+`pendingLanguageSwitch`, `startupExecutor?.shutdown()`). Un cambio de idioma
+(`onSwitchLanguage`) con `catalog == null` se difiere en `pendingLanguageSwitch` y
+`retryPendingLanguageSwitch` lo aplica una sola vez al llegar el catalogo;
+`refreshPackIfChanged` reutiliza el escaneo en vuelo del mismo pack
+(`packScanInFlight`/`pendingPackId`) sin duplicarlo. Queda I/O sincrono acotado en
+`onCreate` (`LifecycleMarker`, `KeyboardPreferences`, `PackageManager`/
+`ActivityManager` para `lastExitReason`). Los reinicios observados en traza real
+son la recreacion normal del servicio Android (148 retrocesos de `t` en 20 000
+eventos; 147/165 `SERVICE_DESTROY` con `detail=3`, `FIELD_ACTIVE|TRACE_ACTIVE`),
+no un fallo propio; no hay hack OEM.
+
 Identidad: `primigenum.blood.keyboard`, servicio
-`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.33-blood`,
-`versionCode 34`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
+`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.35-blood`,
+`versionCode 36`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
 
 ## Estructura
 
 - `app/src/main/java/primigenum/blood/keyboard/`: `TecladoBloodService` (IME y
   `styleComposingText` best-effort),
   `BloodKeyboardView` (dibujo y gestos), `KeyboardModel` (layouts, acciones,
-  popups), `BloodTheme`/`KeyboardSettings`, `BloodSettingsActivity`,
+  popups, `stripSlots`/`visibleStripSlots`/`stripKindOf`/`isTopOneRecommendation`),
+  `BloodTheme` (`SuggestionStripHighlight`)/`KeyboardSettings`, `BloodSettingsActivity`,
   `PackCatalog`/`PackImporter`/`PackStore`, `BloodEngine`/JNI, `PromotionQueue`
   (hilo de promocion asincrona), `PersonalizationSync` (sin replay redundante), `SuggestionPolicy`
   (incluye `SuggestionKind.ADD_WORD`, `allowAddWord`, `placeInSlots`,
-  `buildWordMenu`, `MIN_CORRECTION_SCALARS`, `MIN_AUTOCORRECT_LENGTH`,
-  `ChipOrigin`, `NextWord`, `WireDecoder.parseSuggestEx` (4/5 campos) y
+  `filterConfident`/`MIN_RELATIVE_CONFIDENCE_NUMERATOR`/`_DENOMINATOR`,
+  `sanitizeStripChips`, `buildWordMenu`, `EditorFlags.editable`,
+  `MIN_CORRECTION_SCALARS`, `MIN_AUTOCORRECT_LENGTH`,
+  `ChipOrigin`, `NextWord`, `WordSession` (retencion next-word),
+  `WireDecoder.parseSuggestEx` (4/5 campos) y
   `parseNextWords` (1/2 campos) y `CompositionSync`/`SelectionReconcile`),
   `WordMenuUiState` (`WordMenuInteraction`, `WordUnderline`, `WordTextFit`,
-  `UnknownWordChipLayout`),
+  `UnknownWordChipLayout` con `MARKER = "Nueva"`),
   `EditorSession`
   (edicion/cursor/seleccion puros sobre `Editor`/`SuggestionEngine`, con
   `FieldStartTracker`, readopcion de palabra, `tapWordMenuItem`,
   `compositionStyler`/`syncUnderlinedComposition`, `traceSink`/`EditorTraceEvent`
   y `TraceStateBuilder`),
-  `LearningPolicy`, `UserLexiconStore`, `AddWordFeedback`, `LearningStore`, `LearningBlocklistStore`,
+  `LearningPolicy`, `UserLexiconStore`, `AddWordFeedback`, `AddWordNotice` (`AddWordNoticeLogic`/`AddWordNoticeLayout`), `LearningStore`, `LearningBlocklistStore`,
   `LearningFileGate`, `LearningPersistence`, `LearningPromotionStore`,
   `UserDataManager`, `UserDataTransfer`, `CursorGesture`, `MultiTouch`,
   `BorderColorUi`/`ColorTarget`, `BorderPreviewView`, `ColorWheelMath`, `ColorWheelView`,
-  `DialogLayout` (colores de acento/letra por tema y dialogos), `DiagnosticLog` (eventos
+  `DialogLayout` (colores de acento/letra por tema y dialogos), `DiagnosticLog`
+  (`AppStartInfo`/`ServiceDestroyReason`/`LifecycleMarker`, eventos
   tecnicos sin texto), `TypingTrace`/`TraceRecorder` (trazas opt-in v1/v2), `TracePrivacy`
   (deteccion de campos privados), `ShareExport`/`ShareExportProvider` (compartir diagnostico/trazas con provider propio de solo lectura).
 - `app/src/main/res/`: recursos, fuentes OFL y `xml/method.xml`.
@@ -714,7 +819,7 @@ Identidad: `primigenum.blood.keyboard`, servicio
 - `app/src/main/assets/`: `catalog.json` (packs ES 0.2.3, EN 0.1.0, RU 0.1.0) y
   `licenses/`.
 - `app/src/debug/`: `DebugActivity` y stub x86_64 del motor (solo debug).
-- `app/src/test/`: tests JVM (JUnit 4); 41 suites, 972 tests por variante
+- `app/src/test/`: tests JVM (JUnit 4); 42 suites, 1026 tests por variante
   (ultima ejecucion de gates; detalle por suite en los XML de
   `app/build/test-results/`).
 - `jni/`: `blood_jni.c`, `teclado_blood.h` (header con
@@ -751,34 +856,33 @@ APKs y `mapping.txt` byte-identicos (0.1.30-blood, 0.1.31-blood, 0.1.32-blood y 
 - SDK Android: `ANDROID_HOME`/`ANDROID_SDK_ROOT` o `local.properties` (ignorado por
   git). El CI usa JDK 17, `platforms;android-35` y `build-tools;35.0.0`.
 - Emulador/debug: instala
-  `app/build/outputs/apk/debug/bloodboard-0.1.33-blood-debug.apk`, activa
+  `app/build/outputs/apk/debug/bloodboard-0.1.35-blood-debug.apk`, activa
   `primigenum.blood.keyboard/.TecladoBloodService` con `ime enable`/`ime set` y abre
   `DebugActivity` (`am start -n primigenum.blood.keyboard/.DebugActivity`). El
   stub x86_64 no ejecuta prediccion real.
 - `libblood_jni.so` arm64: sigue la receta comentada en `jni/Android.mk` (NDK r28c;
   `NDK_LIBS_OUT` en un directorio temporal y copiar solo `libblood_jni.so` a
   `app/src/main/jniLibs/arm64-v8a/`, conservando el prebuilt `libteclado_blood.so`).
-- Verificacion del APK liberado 0.1.33 (`bloodboard-0.1.33-blood.apk`, 1270289 B, sha256
-  `1ddeafc8c29b974ff8998efce335e83e0167775fd808b7295fe9726b52751cde`): `aapt2
+- Verificacion del APK liberado 0.1.35 (`bloodboard-0.1.35-blood.apk`, 1306757 B, sha256
+  `151f2fadabc6ea1ee0658db2947f10a57362b96484a56f8c360db9a7bc91cde1`): `aapt2
   dump permissions` (solo `package: primigenum.blood.keyboard`, 0 permisos),
-  `aapt2 dump badging` (`versionCode='34' versionName='0.1.33-blood'`, minSdk 28,
+  `aapt2 dump badging` (`versionCode='36' versionName='0.1.35-blood'`, minSdk 28,
   `targetSdk 35`, `ime`, `arm64-v8a`), `apksigner verify --min-sdk-version 26
   --verbose --print-certs` (v2/v3, certificado release `10dd1213…256f`, huella
   completa `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
   `zipalign -c -P 16 4` (release y debug OK), `unzip -l` (42 ficheros, 1 dex
-  `classes.dex` 391896 B sha256
-  `2e2bb1ed1938a028ec874e0ef35c4b79a394d314abd4a9c692dc8051b7ac0c75`, sin packs
-  ni `DebugActivity`; debug `bloodboard-0.1.33-blood-debug.apk` 4721680 B sha256
-  `4a285a1d8cb4aa3eafb913562c5b08950159fcdd7c9a3219232e1a3bf254b7bd` con 45
-  ficheros, 3 dex `2626000`/`9476`/`1019040` B y stub x86_64) y libs/catalog con
-  hashes exactos (`libteclado_blood.so` `5de21481…` 465264 B, el del APK publicado
-  0.1.33; la lib actual del repo usa 468016 B `9fdc3d9e…`,
+  `classes.dex` 413760 B sha256
+  `bce9c207bce0281f5fae011d9c8a48247b492a61add230cfe5bb04511ecf8f94`, sin packs
+  ni `DebugActivity`; debug `bloodboard-0.1.35-blood-debug.apk` 4788160 B sha256
+  `4ce8060eb69cd2398795150b7acfd6101b2b2dfe2729f9d98b941c2c3d538bac` con 45
+  ficheros, 3 dex `2626000`/`9888`/`1088724` B y stub x86_64) y libs/catalog con
+  hashes exactos (`libteclado_blood.so` `9fdc3d9e…` 468016 B,
   `libblood_jni.so` `5c163372…` 13568 B, stub `19f7f14a…`/`0ff4d5a1…`,
-  `catalog.json` `240d2af2…` 1848 B); `mapping.txt` 3005711 B sha256
-  `c36bf50a21bb4d9eee31b01b4b8fd6f783f3edb688b8ca150285e8e7f970d448`. Rebuild
-  limpio byte-identico (APKs release/debug y mapping) verificado en copia limpia
-  (evidencia en `~/.cache/tmp/opencode/tarea-15b/`); copia firmada en
-  `artifacts/bloodboard-0.1.33-blood.apk`.
+  `catalog.json` `240d2af2…` 1848 B); `mapping.txt` 3161173 B sha256
+  `e1cbef35b7afb855e0a5ed2a64be9ff44920b4926e96dc0ed839cfe31c3dc067`. Rebuild
+  limpio byte-identico (APKs release/debug y mapping) verificado historicamente
+  solo para 0.1.33 (evidencia en `~/.cache/tmp/opencode/tarea-15b/`); copia
+  firmada entregada en el directorio de la sesion (`bloodboard-0.1.35-blood.apk`).
 - El repo core se valida con Bun: `bun scripts/validate_packs.ts` (manifiestos,
   hashes de payloads y zips publicados).
 

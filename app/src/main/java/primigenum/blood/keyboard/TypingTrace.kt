@@ -35,6 +35,9 @@ data class TraceChip(
     val slot: Int,
     val label: String,
     val origin: String = "unknown",
+    // Additive score column: serialized only when > 0 so old traces and scoreless
+    // chips keep their exact bytes; absent on load means unknown (0).
+    val score: Long = 0L,
 )
 
 data class TraceState(
@@ -893,7 +896,13 @@ class TraceRecorder(
                 val rawOrigin = chip["origin"]
                 if (rawOrigin != null && rawOrigin !is String) return null
                 val origin = ChipOrigin.fromTraceName(rawOrigin as String?).traceName
-                TraceChip(kind, slot.toInt(), label, origin)
+                val rawScore = chip["score"]
+                val score = when (rawScore) {
+                    null -> 0L
+                    is Long -> if (rawScore < 0L) return null else rawScore
+                    else -> return null
+                }
+                TraceChip(kind, slot.toInt(), label, origin, score)
             }
         }
         val rawState = TraceState(
@@ -1135,6 +1144,7 @@ private fun sanitizeState(state: TraceState): TraceState = TraceState(
             label = sanitizeScalars(chip.label, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
             // The origin is a closed token: anything unexpected collapses to unknown.
             origin = ChipOrigin.fromTraceName(chip.origin).traceName,
+            score = chip.score.coerceAtLeast(0L),
         )
     },
     pack = sanitizeScalars(state.pack, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
@@ -1315,7 +1325,9 @@ private object TraceJson {
             out.append("{\"kind\":").append(quote(chip.kind))
             out.append(",\"slot\":").append(chip.slot)
             out.append(",\"label\":").append(quote(chip.label))
-            out.append(",\"origin\":").append(quote(chip.origin)).append('}')
+            out.append(",\"origin\":").append(quote(chip.origin))
+            if (chip.score > 0L) out.append(",\"score\":").append(chip.score)
+            out.append('}')
         }
         out.append(']')
         return out.toString()
