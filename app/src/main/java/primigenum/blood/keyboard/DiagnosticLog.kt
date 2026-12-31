@@ -58,6 +58,74 @@ object ServiceDestroyReason {
     }
 }
 
+// Closed encoding carried in APP_START `detail`: bit 0 flags a previous session that
+// never reached a clean onDestroy, bits 1.. are the index into the closed exit-reason
+// list read from ApplicationExitInfo (API 30+; UNKNOWN otherwise). No free text.
+object AppStartInfo {
+    const val DIRTY_SESSION = 1
+    val EXIT_REASONS = listOf(
+        "UNKNOWN",
+        "CRASH",
+        "CRASH_NATIVE",
+        "ANR",
+        "LOW_MEMORY",
+        "USER_REQUESTED",
+        "USER_STOPPED",
+        "SIGNALED",
+        "PACKAGE_UPDATED",
+        "PACKAGE_STATE_CHANGE",
+        "PERMISSION_CHANGE",
+        "EXCESSIVE_RESOURCE_USAGE",
+        "INITIALIZATION_FAILURE",
+        "DEPENDENCY_DIED",
+        "EXIT_SELF",
+        "FREEZER",
+        "OTHER",
+    )
+
+    fun encode(dirtySession: Boolean, exitReason: String): Int {
+        val index = EXIT_REASONS.indexOf(exitReason).let {
+            if (it < 0) EXIT_REASONS.indexOf("OTHER") else it
+        }
+        return (index shl 1) or (if (dirtySession) DIRTY_SESSION else 0)
+    }
+
+    fun dirtySession(detail: Int): Boolean = detail and DIRTY_SESSION != 0
+
+    fun exitReason(detail: Int): String = EXIT_REASONS.getOrNull(detail ushr 1) ?: "OTHER"
+}
+
+// Clean-shutdown marker: beginSession() reports whether a previous session left the
+// marker behind (dirty) and re-arms it; endSessionClean() removes it on onDestroy.
+class LifecycleMarker(filesDir: File) {
+    private val file = File(
+        File(File(filesDir, DiagnosticLog.ROOT_DIR), DiagnosticLog.DIAG_DIR),
+        FILE_NAME,
+    )
+
+    fun beginSession(): Boolean = try {
+        val dirty = file.exists()
+        file.parentFile?.let { dir -> if (!dir.isDirectory) dir.mkdirs() }
+        file.writeText(MARKER_VALUE)
+        dirty
+    } catch (_: Throwable) {
+        false
+    }
+
+    fun endSessionClean() {
+        try {
+            if (file.exists()) file.delete()
+        } catch (_: Throwable) {
+            // A leftover marker only makes the next APP_START report a dirty session.
+        }
+    }
+
+    companion object {
+        const val FILE_NAME = "session.marker"
+        private const val MARKER_VALUE = "1"
+    }
+}
+
 // Display-only metadata for the export header; render() sanitizes each string
 // to a single line of at most MAX_HEADER_SCALARS code points. The user-lexicon
 // fields are aggregate counters only (never words) and must stay non-negative

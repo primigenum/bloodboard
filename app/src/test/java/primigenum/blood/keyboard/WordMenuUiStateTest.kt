@@ -864,15 +864,15 @@ class WordMenuUiStateTest {
     fun unknownWordChipLayoutReservesMarkerAndFitsWordInRemainingWidth() {
         val measure: (String) -> Float = { text -> text.codePointCount(0, text.length) * 10f }
         val density = 2f
-        val chipWidth = 120f
+        val chipWidth = 200f
         val available = chipWidth - UnknownWordChipLayout.PADDING_DP * density
         val markerWidth = measure(UnknownWordChipLayout.MARKER)
-        assertEquals(10f, markerWidth, 1e-4f)
-        assertEquals("+", UnknownWordChipLayout.MARKER)
+        assertEquals(50f, markerWidth, 1e-4f)
+        assertEquals("Nueva", UnknownWordChipLayout.MARKER)
         val column = UnknownWordChipLayout.layout("palabra", chipWidth, density, measure)
         assertNotNull(column)
-        assertEquals("+", column!!.marker)
-        assertEquals(10f, column.markerWidth, 1e-4f)
+        assertEquals("Nueva", column!!.marker)
+        assertEquals(50f, column.markerWidth, 1e-4f)
         assertEquals(UnknownWordChipLayout.MARKER_GAP_DP * density, column.gap, 1e-4f)
         assertEquals("palabra", column.word)
         assertEquals(70f, column.wordWidth, 1e-4f)
@@ -889,18 +889,19 @@ class WordMenuUiStateTest {
         assertNotNull(long)
         assertTrue(long!!.word.endsWith("\u2026"))
         assertTrue(long.wordWidth <= available - long.markerWidth - long.gap)
-        assertEquals("+", long.marker)
+        assertEquals("Nueva", long.marker)
         assertTrue(long.totalWidth <= available)
 
         // A chip where only the marker fits still advertises the menu.
-        val markerOnly = UnknownWordChipLayout.layout("palabra", 30f, density, measure)
+        val markerOnly = UnknownWordChipLayout.layout("palabra", 75f, density, measure)
         assertNotNull(markerOnly)
         assertEquals("", markerOnly!!.word)
-        assertEquals("+", markerOnly.marker)
-        assertEquals(10f, markerOnly.totalWidth, 1e-4f)
-        assertTrue(markerOnly.totalWidth <= 30f - UnknownWordChipLayout.PADDING_DP * density)
+        assertEquals("Nueva", markerOnly.marker)
+        assertEquals(50f, markerOnly.totalWidth, 1e-4f)
+        assertTrue(markerOnly.totalWidth <= 75f - UnknownWordChipLayout.PADDING_DP * density)
 
         // No room for the chip or the marker: nothing is drawn.
+        assertNull(UnknownWordChipLayout.layout("palabra", 60f, density, measure))
         assertNull(UnknownWordChipLayout.layout("palabra", 16f, density, measure))
         assertNull(UnknownWordChipLayout.layout("palabra", 0f, density, measure))
         assertNull(UnknownWordChipLayout.layout("palabra", -5f, density, measure))
@@ -911,16 +912,16 @@ class WordMenuUiStateTest {
     fun unknownWordChipLayoutDropsWordWhenEllipsisExceedsBudget() {
         val measure: (String) -> Float = { text -> text.codePointCount(0, text.length) * 10f }
         val density = 2f
-        // available = 38 - 16 = 22, marker = 10, gap = 6, wordBudget = 6 < width("…") = 10.
-        val narrow = UnknownWordChipLayout.layout("palabra", 38f, density, measure)
+        // available = 75 - 16 = 59, marker = 50, gap = 6, wordBudget = 3 < width("…") = 10.
+        val narrow = UnknownWordChipLayout.layout("palabra", 75f, density, measure)
         assertNotNull(narrow)
         assertEquals("", narrow!!.word)
         assertEquals(0f, narrow.wordWidth, 0f)
-        assertEquals(10f, narrow.totalWidth, 1e-4f)
-        assertTrue(narrow.totalWidth <= 38f - UnknownWordChipLayout.PADDING_DP * density)
+        assertEquals(50f, narrow.totalWidth, 1e-4f)
+        assertTrue(narrow.totalWidth <= 75f - UnknownWordChipLayout.PADDING_DP * density)
 
         // A marker wider than the available space leaves nothing to draw.
-        assertNull(UnknownWordChipLayout.layout("palabra", 18f, density, measure))
+        assertNull(UnknownWordChipLayout.layout("palabra", 60f, density, measure))
 
         // Every non-null layout keeps the chip inside its available width.
         var chipWidth = 1f
@@ -929,10 +930,95 @@ class WordMenuUiStateTest {
             if (layout != null) {
                 val available = chipWidth - UnknownWordChipLayout.PADDING_DP * density
                 assertTrue(layout.totalWidth <= available)
+                assertEquals("Nueva", layout.marker)
+                assertEquals(5, layout.marker.codePointCount(0, layout.marker.length))
                 assertTrue(layout.wordWidth <= 0f || layout.word.endsWith("\u2026") || layout.word == "palabra")
             }
             chipWidth += 1.5f
         }
+    }
+
+    @Test
+    fun unknownWordChipLayoutKeepsTextualMarkerAtMinimumKeyboardWidth() {
+        for (density in floatArrayOf(1f, 2f, 3f)) {
+            val measure: (String) -> Float = { text ->
+                text.codePointCount(0, text.length) * 8f * density
+            }
+            val cell = 320f * density / SuggestionStrip.SLOT_COUNT
+            val chipWidth = cell - 2f * density
+            val available = chipWidth - UnknownWordChipLayout.PADDING_DP * density
+            val short = UnknownWordChipLayout.layout("sol", chipWidth, density, measure)
+            assertNotNull(short)
+            assertEquals("Nueva", short!!.marker)
+            assertEquals(5, short.marker.codePointCount(0, short.marker.length))
+            assertEquals("sol", short.word)
+            assertTrue(short.totalWidth <= available)
+
+            val long = UnknownWordChipLayout.layout("palabra", chipWidth, density, measure)
+            assertNotNull(long)
+            assertEquals("Nueva", long!!.marker)
+            assertEquals("palab\u2026", long.word)
+            assertTrue(long.wordWidth <= available - long.markerWidth - long.gap)
+            assertTrue(long.totalWidth <= available)
+
+            // At 320dp the word budget is 55.5% of the available chip width (was 30.7%
+            // with the eight-code-point marker), so an eight-letter word keeps five.
+            val wordBudget = available - long.markerWidth - long.gap
+            assertTrue(wordBudget >= available * 0.5f)
+            val eight = UnknownWordChipLayout.layout("palabras", chipWidth, density, measure)
+            assertNotNull(eight)
+            assertEquals("Nueva", eight!!.marker)
+            assertEquals("palab\u2026", eight.word)
+            val kept = eight.word.removeSuffix("\u2026")
+            assertTrue(kept.codePointCount(0, kept.length) >= 4)
+            assertTrue(eight.wordWidth <= wordBudget)
+            assertTrue(eight.totalWidth <= available)
+        }
+    }
+
+    @Test
+    fun unknownWordChipMarkerNeverTruncatesAndStaysOffOtherChips() {
+        assertEquals("Nueva", UnknownWordChipLayout.MARKER)
+        assertTrue(UnknownWordChipLayout.MARKER.codePointCount(0, UnknownWordChipLayout.MARKER.length) <= 6)
+        for (density in floatArrayOf(1f, 2f, 3f)) {
+            val measure: (String) -> Float = { text ->
+                text.codePointCount(0, text.length) * 8f * density
+            }
+            var chipWidth = 1f
+            while (chipWidth <= 400f) {
+                val layout = UnknownWordChipLayout.layout("palabras", chipWidth, density, measure)
+                if (layout != null) {
+                    assertEquals(UnknownWordChipLayout.MARKER, layout.marker)
+                    assertEquals(
+                        UnknownWordChipLayout.MARKER.codePointCount(0, UnknownWordChipLayout.MARKER.length),
+                        layout.marker.codePointCount(0, layout.marker.length),
+                    )
+                }
+                chipWidth += 1.5f
+            }
+        }
+
+        // Only the unknown-word slot carries the marker; engine and add-word chips keep
+        // their own labels and never receive it.
+        val menu = wordMenu(3).menu
+        val chips = listOf(
+            SuggestionChip("casa", SuggestionKind.CORRECTION),
+            SuggestionChip("casas", SuggestionKind.PREFIX),
+            SuggestionChip("palabras", SuggestionKind.ADD_WORD),
+        )
+        val slots = stripSlots(chips, UnknownWordState("palabras", menu))
+        val unknownSlots = slots.filterIsInstance<SuggestionSlot.UnknownWord>()
+        assertEquals(1, unknownSlots.size)
+        assertEquals("palabras", unknownSlots[0].word)
+        val chipSlots = slots.filterIsInstance<SuggestionSlot.Chip>()
+        assertTrue(chipSlots.isNotEmpty())
+        for (slot in chipSlots) {
+            val label = SuggestionPolicy.chipLabel(slot.chip)
+            assertFalse(label == UnknownWordChipLayout.MARKER)
+            assertFalse(label.startsWith(UnknownWordChipLayout.MARKER))
+        }
+        val withoutUnknown = stripSlots(chips, null)
+        assertTrue(withoutUnknown.filterIsInstance<SuggestionSlot.UnknownWord>().isEmpty())
     }
 
     @Test

@@ -4442,6 +4442,7 @@ class EditorSessionTest {
         assertEquals("hola", cancelled.word)
         assertEquals("holas", cancelled.composition)
         assertTrue(cancelled.chips!!.isEmpty())
+        assertEquals("newer_request", cancelled.cancelReason)
 
         val oldResult = correctionResult("hola")
         now = 5_150L
@@ -4460,6 +4461,74 @@ class EditorSessionTest {
         assertEquals("holas", fresh.word)
         assertEquals("holas", fresh.composition)
         assertEquals(listOf(TraceChip("CORRECTION", 1, "holas2")), fresh.chips)
+        assertNull(fresh.cancelReason)
+    }
+
+    @Test
+    fun traceStripKindsAndUnknownWordMirrorVisibleStripSlots() {
+        val f = Fixture(addWord = true)
+        f.engine.handle = { request ->
+            if (request is SuggestionRequest.ForWord) {
+                EngineResult(
+                    corrections = listOf(SuggestExItem(SuggestionKind.CORRECTION, "casa", 900)),
+                    known = false,
+                    complete = true,
+                )
+            } else {
+                defaultResult(request)
+            }
+        }
+        val events = mutableListOf<EditorTraceEvent>()
+        f.session.traceSink = { events.add(it) }
+        for (c in "ca") f.session.commitLetter(c.toString())
+        assertNotNull(f.session.unknownWord)
+        val result = events.last { it.action == TraceAction.RESULT }
+        assertEquals(listOf("UNKNOWN", "CORRECTION", "ADD"), result.stripKinds)
+        assertEquals(true, result.unknownWord)
+        val state = TraceStateBuilder.build(
+            editor = f.editor,
+            session = f.session,
+            pack = null,
+            engine = null,
+            autocorrect = false,
+            suggestions = true,
+            rules = null,
+        )
+        assertEquals(listOf("UNKNOWN", "CORRECTION", "ADD"), state.stripKinds)
+        assertEquals(true, state.unknownWord)
+
+        // Known word without chips: three EMPTY slots and no unknown flag.
+        val g = Fixture("hola", 4)
+        g.engine.autoRespond = false
+        g.engine.handle = { EngineResult(known = true) }
+        val knownEvents = mutableListOf<EditorTraceEvent>()
+        g.session.traceSink = { knownEvents.add(it) }
+        g.syncAndRequest()
+        assertTrue(g.engine.deliverLatest(EngineResult(known = true)))
+        val knownResult = knownEvents.last { it.action == TraceAction.RESULT }
+        assertEquals("ok", knownResult.outcome)
+        assertEquals(listOf("EMPTY", "EMPTY", "EMPTY"), knownResult.stripKinds)
+        assertEquals(false, knownResult.unknownWord)
+
+        // Host snapshots carry the closed strip tokens without text.
+        val h = Fixture("hola", 4)
+        h.engine.handle = {
+            EngineResult(
+                corrections = listOf(SuggestExItem(SuggestionKind.CORRECTION, "hola2", 900)),
+                known = true,
+            )
+        }
+        h.syncAndRequest()
+        val chip = h.correctionChip()
+        assertNotNull(chip)
+        val hostEvents = mutableListOf<EditorTraceEvent>()
+        h.session.traceSink = { hostEvents.add(it) }
+        h.session.tapChip(chip!!)
+        val host = hostEvents.first { it.action == TraceAction.HOST }
+        val hostStrip = host.stripKinds!!
+        assertEquals(3, hostStrip.size)
+        assertTrue(hostStrip.all { it in TraceRecorder.TRACE_STRIP_KINDS })
+        assertEquals(h.session.unknownWord != null, host.unknownWord)
     }
 
     @Test
@@ -6680,6 +6749,7 @@ class EditorSessionTest {
                 "action", "char", "kind", "slot", "label", "textSnapshot", "requestId",
                 "latencyMs", "outcome", "op", "hostOk", "failed", "decision", "deleteCount",
                 "stopReason", "word", "composition", "prev1", "prev2", "request", "chips",
+                "stripKinds", "unknownWord", "cancelReason",
             ),
             instanceFieldNames(EditorTraceEvent::class.java),
         )
@@ -6687,6 +6757,7 @@ class EditorSessionTest {
             setOf(
                 "tMs", "action", "char", "kind", "slot", "label", "requestId", "latencyMs",
                 "outcome", "op", "hostOk", "failed", "decision", "deleteCount", "stopReason",
+                "cancelReason",
             ),
             instanceFieldNames(TraceEvent::class.java),
         )
@@ -7018,5 +7089,97 @@ class EditorSessionTest {
         reselect.editor.setCursor(4)
         reselect.session.onUpdateSelection(4, 4, -1, -1)
         assertEquals(2, reselect.engine.requests.size)
+    }
+
+    @Test
+    fun restoreUnknownWordRemarksWordAndRequestsWithoutOpeningMenu() {
+        val f = openConfirmedMenu(confirmedMarkedFixture())
+        assertTrue(f.session.rewriteConfirmedWordPlain("Xkopr"))
+        assertFalse(f.session.isConfirmedWord("Xkopr"))
+        assertFalse(f.session.isMarkedUnknownWord("Xkopr"))
+        f.engine.requests.clear()
+
+        assertTrue(f.session.restoreUnknownWord("Xkopr"))
+        assertTrue(f.session.isMarkedUnknownWord("Xkopr"))
+        assertFalse(f.session.isConfirmedWord("Xkopr"))
+        val request = f.engine.requests.last()
+        assertTrue(request is SuggestionRequest.ForWord)
+        val forWord = request as SuggestionRequest.ForWord
+        assertEquals("Xkopr", forWord.word)
+        assertTrue(forWord.wantCorrections)
+        assertFalse(f.session.consumeWordMenuOpenRequest())
+
+        // The restored word keeps the unknown chip/menu state but never pops the modal
+        // menu on its own after an undo.
+        assertTrue(f.engine.deliverLatest(fullUnknownMenuResult()))
+        assertEquals("Xkopr", f.session.unknownWord?.word)
+        assertTrue(f.session.isConfirmedWord("Xkopr"))
+        assertFalse(f.session.consumeWordMenuOpenRequest())
+        assertEquals("Xkopr ", f.editor.text)
+    }
+
+    @Test
+    fun restoreUnknownWordRejectsGatedOrMismatchedStates() {
+        run {
+            val f = openConfirmedMenu(confirmedMarkedFixture())
+            assertTrue(f.session.rewriteConfirmedWordPlain("Xkopr"))
+            f.engine.requests.clear()
+            assertFalse(f.session.restoreUnknownWord(""))
+            assertFalse(f.session.restoreUnknownWord("Otro"))
+            assertTrue(f.engine.requests.isEmpty())
+            assertFalse(f.session.isMarkedUnknownWord("Xkopr"))
+        }
+        run {
+            // Caret in the middle of the word is not a confirmed-word position.
+            val f = openConfirmedMenu(confirmedMarkedFixture())
+            assertTrue(f.session.rewriteConfirmedWordPlain("Xkopr"))
+            f.editor.setCursor(2)
+            f.session.onUpdateSelection(2, 2, -1, -1)
+            f.engine.requests.clear()
+            assertFalse(f.session.restoreUnknownWord("Xkopr"))
+            assertTrue(f.engine.requests.isEmpty())
+            assertFalse(f.session.isMarkedUnknownWord("Xkopr"))
+        }
+        run {
+            // Caret after the trailing boundary no longer has the word before it.
+            val f = openConfirmedMenu(confirmedMarkedFixture())
+            assertTrue(f.session.rewriteConfirmedWordPlain("Xkopr"))
+            f.editor.setCursor(6)
+            f.session.onUpdateSelection(6, 6, -1, -1)
+            f.engine.requests.clear()
+            assertFalse(f.session.restoreUnknownWord("Xkopr"))
+            assertTrue(f.engine.requests.isEmpty())
+            assertFalse(f.session.isMarkedUnknownWord("Xkopr"))
+        }
+        run {
+            val f = openConfirmedMenu(confirmedMarkedFixture())
+            assertTrue(f.session.rewriteConfirmedWordPlain("Xkopr"))
+            f.editor.select(0, 3)
+            f.session.onUpdateSelection(0, 3, -1, -1)
+            f.engine.requests.clear()
+            assertFalse(f.session.restoreUnknownWord("Xkopr"))
+            assertTrue(f.engine.requests.isEmpty())
+            assertFalse(f.session.isMarkedUnknownWord("Xkopr"))
+        }
+        run {
+            val f = openConfirmedMenu(confirmedMarkedFixture())
+            assertTrue(f.session.rewriteConfirmedWordPlain("Xkopr"))
+            f.session.suggestionsEnabled = false
+            f.engine.requests.clear()
+            assertFalse(f.session.restoreUnknownWord("Xkopr"))
+            assertTrue(f.engine.requests.isEmpty())
+            assertFalse(f.session.isMarkedUnknownWord("Xkopr"))
+        }
+        run {
+            // A live composition owns the request path; undo must not rewrite the word.
+            val f = openConfirmedMenu(confirmedMarkedFixture())
+            assertTrue(f.session.rewriteConfirmedWordPlain("Xkopr"))
+            f.session.commitLetter("x")
+            assertTrue(f.session.composition.isNotEmpty())
+            f.engine.requests.clear()
+            assertFalse(f.session.restoreUnknownWord("Xkopr"))
+            assertTrue(f.engine.requests.isEmpty())
+            assertFalse(f.session.isMarkedUnknownWord("Xkopr"))
+        }
     }
 }

@@ -707,4 +707,59 @@ class BloodThemeTest {
         assertEquals(ClassicTheme.SURFACE_ALT, KeyboardPalettes.CLASSIC.functionFill)
         assertNull(KeyboardPalettes.CLASSIC.pressedText)
     }
+
+    @Test
+    fun topOneStripHighlightUsesAccentWithAaContrastAndBoldInDefaultPalettes() {
+        for (theme in KeyboardTheme.entries) {
+            val palette = KeyboardPalettes.forTheme(theme)
+            val style = SuggestionStripHighlight.topOne(palette)
+            assertTrue(style.bold)
+            assertEquals(palette.stripPressedFill, style.textColor)
+            assertEquals(style.textColor, style.outlineColor)
+            assertTrue(
+                BloodTheme.contrastRatio(style.textColor, palette.stripBackground) >=
+                    SuggestionStripHighlight.MIN_TEXT_CONTRAST,
+            )
+        }
+    }
+
+    @Test
+    fun topOneStripHighlightKeepsAccentWhenCustomAccentHasAaContrast() {
+        val accentRaw = "#00FF00"
+        val accent = HexColor.toArgb(accentRaw)!!
+        for (theme in KeyboardTheme.entries) {
+            val palette = KeyboardPalettes.forSettings(theme, accentRaw)
+            val style = SuggestionStripHighlight.topOne(palette)
+            assertTrue(style.bold)
+            assertEquals(accent, style.textColor)
+            assertTrue(
+                BloodTheme.contrastRatio(style.textColor, palette.stripBackground) >=
+                    SuggestionStripHighlight.MIN_TEXT_CONTRAST,
+            )
+        }
+    }
+
+    @Test
+    fun topOneStripHighlightFallsBackToThemeTextWhenCustomAccentIsUnreadable() {
+        for (theme in KeyboardTheme.entries) {
+            val base = KeyboardPalettes.forTheme(theme)
+            for (accentRaw in listOf("#000000", "#0C0C0C", "#101010")) {
+                val palette = KeyboardPalettes.forSettings(theme, accentRaw)
+                val accent = HexColor.toArgb(accentRaw)!!
+                assertTrue(
+                    BloodTheme.contrastRatio(accent, palette.stripBackground) <
+                        SuggestionStripHighlight.MIN_TEXT_CONTRAST,
+                )
+                val style = SuggestionStripHighlight.topOne(palette)
+                assertEquals(base.stripText, style.textColor)
+                assertEquals(style.textColor, style.outlineColor)
+                // Bold stays as the non-color cue after the accent fallback.
+                assertTrue(style.bold)
+                assertTrue(
+                    BloodTheme.contrastRatio(style.textColor, palette.stripBackground) >=
+                        SuggestionStripHighlight.MIN_TEXT_CONTRAST,
+                )
+            }
+        }
+    }
 }

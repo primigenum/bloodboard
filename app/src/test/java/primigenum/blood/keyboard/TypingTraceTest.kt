@@ -54,9 +54,11 @@ class TypingTraceTest {
         engine: String = "READY",
         autocorrect: Boolean = false,
         suggestions: Boolean = true,
+        stripKinds: List<String> = emptyList(),
+        unknownWord: Boolean = false,
     ) = TraceState(
         before, after, word, composition, prev1, prev2, request, chips,
-        pack, engine, autocorrect, suggestions,
+        pack, engine, autocorrect, suggestions, stripKinds, unknownWord,
     )
 
     private fun tracesFile(root: File = temp.root): File =
@@ -1888,6 +1890,260 @@ class TypingTraceTest {
             .also { it.load() }
         assertEquals(total, reloaded.eventCount())
         assertEquals(text, reloaded.exportText(header()))
+    }
+
+    @Test
+    fun stripKindAndUnknownWordAreOptionalAndRoundTrip() {
+        var now = 0L
+        val recorder = TraceRecorder(temp.root, { now }, header = header())
+        recorder.enabled = true
+        now = 10L
+        recorder.record(
+            TraceAction.LETTER,
+            state(
+                word = "casa",
+                stripKinds = listOf("UNKNOWN", "CORRECTION", "ADD"),
+                unknownWord = true,
+            ),
+            char = "a",
+        )
+        now = 20L
+        recorder.record(TraceAction.LETTER, state(word = "hola"), char = "h")
+        now = 30L
+        recorder.record(
+            TraceAction.RESULT,
+            state(
+                request = "ForWord",
+                word = "casa",
+                chips = listOf(TraceChip("CORRECTION", 1, "cosa")),
+                stripKinds = listOf("UNKNOWN", "CORRECTION", "EMPTY"),
+                unknownWord = true,
+            ),
+            requestId = 1L,
+            latencyMs = 5L,
+            outcome = "ok",
+        )
+        now = 40L
+        recorder.record(
+            TraceAction.HOST,
+            state(
+                request = "ForWord",
+                stripKinds = listOf("EMPTY", "EMPTY", "EMPTY"),
+            ),
+            op = "sync_composition",
+            hostOk = true,
+        )
+
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(4, lines.size)
+        assertTrue(
+            lines[0].endsWith(
+                "\"suggestions\":true,\"chips\":[]," +
+                    "\"strip_kind\":[\"UNKNOWN\",\"CORRECTION\",\"ADD\"],\"unknown_word\":true}",
+            ),
+        )
+        assertFalse(lines[1].contains("\"strip_kind\""))
+        assertFalse(lines[1].contains("\"unknown_word\""))
+        assertTrue(
+            lines[2].endsWith(
+                "\"suggestions\":true,\"strip_kind\":[\"UNKNOWN\",\"CORRECTION\",\"EMPTY\"]," +
+                    "\"unknown_word\":true}",
+            ),
+        )
+        assertTrue(
+            lines[3].endsWith(
+                "\"suggestions\":true,\"chips\":[]," +
+                    "\"strip_kind\":[\"EMPTY\",\"EMPTY\",\"EMPTY\"],\"unknown_word\":false}",
+            ),
+        )
+
+        recorder.flush()
+        val reloaded = TraceRecorder(temp.root, { now }, header = header()).also { it.load() }
+        assertEquals(4, reloaded.eventCount())
+        assertEquals(recorder.exportText(header()), reloaded.exportText(header()))
+    }
+
+    @Test
+    fun stripKindAndCancelReasonCollapseToClosedEnums() {
+        var now = 0L
+        val recorder = TraceRecorder(temp.root, { now }, header = header())
+        recorder.enabled = true
+        now = 10L
+        recorder.record(
+            TraceAction.LETTER,
+            state(
+                stripKinds = listOf("EMPTY", "EMPTY", "SPLIT", "PREFIX"),
+                unknownWord = true,
+            ),
+            char = "s",
+        )
+        now = 20L
+        recorder.record(
+            TraceAction.RESULT,
+            state(request = "ForWord"),
+            requestId = 1L,
+            latencyMs = 3L,
+            outcome = "cancelled",
+            cancelReason = "not_a_reason",
+        )
+        now = 30L
+        recorder.record(
+            TraceAction.RESULT,
+            state(request = "ForWord"),
+            requestId = 2L,
+            latencyMs = 4L,
+            outcome = "ok",
+            cancelReason = "newer_request",
+        )
+        now = 40L
+        recorder.record(
+            TraceAction.RESULT,
+            state(request = "ForWord"),
+            requestId = 3L,
+            latencyMs = 5L,
+            outcome = "cancelled",
+        )
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(4, lines.size)
+        assertTrue(
+            lines[0].endsWith("\"strip_kind\":[\"EMPTY\",\"EMPTY\",\"SPLIT\"],\"unknown_word\":true}"),
+        )
+        assertTrue(lines[1].endsWith("\"suggestions\":true,\"cancel_reason\":\"other\"}"))
+        assertFalse(lines[2].contains("\"cancel_reason\""))
+        assertFalse(lines[3].contains("\"cancel_reason\""))
+    }
+
+    @Test
+    fun stripKindOutsideClosedEnumCollapsesToOtherOnRecordAndLoad() {
+        var now = 0L
+        val recorder = TraceRecorder(temp.root, { now }, header = header())
+        recorder.enabled = true
+        now = 10L
+        recorder.record(
+            TraceAction.LETTER,
+            state(
+                stripKinds = listOf("private_word", "EMPTY", "ADD"),
+                unknownWord = true,
+            ),
+            char = "x",
+        )
+        val line = eventLines(recorder.exportText(header())).single()
+        assertFalse(line.contains("private_word"))
+        assertTrue(
+            line.endsWith("\"strip_kind\":[\"OTHER\",\"EMPTY\",\"ADD\"],\"unknown_word\":true}"),
+        )
+        recorder.flush()
+        val canonical = tracesFile().readText()
+        tracesFile().writeText(canonical.replace("OTHER", "NOT_A_KIND"))
+        val loaded = TraceRecorder(temp.root, { now }, header = header()).also { it.load() }
+        val loadedLine = eventLines(loaded.exportText(header())).single()
+        assertFalse(loadedLine.contains("NOT_A_KIND"))
+        assertTrue(
+            loadedLine.endsWith(
+                "\"strip_kind\":[\"OTHER\",\"EMPTY\",\"ADD\"],\"unknown_word\":true}",
+            ),
+        )
+    }
+
+    @Test
+    fun cancelReasonSerializesOnCancelledResultAndLoadNormalizesIt() {
+        var now = 0L
+        val recorder = TraceRecorder(temp.root, { now }, header = header())
+        recorder.enabled = true
+        now = 10L
+        recorder.record(
+            TraceAction.RESULT,
+            state(request = "ForWord"),
+            requestId = 1L,
+            latencyMs = 3L,
+            outcome = "cancelled",
+            cancelReason = "newer_request",
+        )
+        val line = eventLines(recorder.exportText(header())).single()
+        assertTrue(line.endsWith("\"suggestions\":true,\"cancel_reason\":\"newer_request\"}"))
+        recorder.flush()
+        val canonical = tracesFile().readText()
+        assertEquals(canonical, recorder.exportText(header()))
+
+        // A future token collapses to other; a wrong JSON type drops the entry.
+        tracesFile().writeText(canonical.replace("newer_request", "future_reason"))
+        val normalized = TraceRecorder(temp.root, { now }, header = header()).also { it.load() }
+        assertTrue(normalized.exportText(header()).contains("\"cancel_reason\":\"other\""))
+
+        tracesFile().writeText(canonical.replace("\"cancel_reason\":\"newer_request\"", "\"cancel_reason\":7"))
+        val dropped = TraceRecorder(temp.root, { now }, header = header()).also { it.load() }
+        assertEquals(0, dropped.eventCount())
+    }
+
+    @Test
+    fun newTracedFieldsNeverContainUserWords() {
+        val unknown = "xyzzy"
+        val candidate = "casax"
+        val slots = listOf(
+            SuggestionSlot.UnknownWord(unknown),
+            SuggestionSlot.Chip(SuggestionChip(candidate, SuggestionKind.CORRECTION, 10)),
+            SuggestionSlot.Chip(SuggestionChip(unknown, SuggestionKind.ADD_WORD)),
+        )
+        val recorder = TraceRecorder(temp.root, { 10L }, header = header())
+        recorder.enabled = true
+        recorder.record(
+            TraceAction.LETTER,
+            state(stripKinds = slots.map(::stripKindOf), unknownWord = true),
+            char = "x",
+        )
+        recorder.record(
+            TraceAction.RESULT,
+            state(stripKinds = slots.map(::stripKindOf), unknownWord = true),
+            requestId = 1L,
+            latencyMs = 2L,
+            outcome = "cancelled",
+            cancelReason = unknown,
+        )
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(2, lines.size)
+        for (line in lines) {
+            assertFalse("user word leaked: $line", line.contains(unknown))
+            assertFalse("chip label leaked: $line", line.contains(candidate))
+            assertTrue(line.contains("\"strip_kind\":[\"UNKNOWN\",\"CORRECTION\",\"ADD\"]"))
+            assertTrue(line.contains("\"unknown_word\":true"))
+        }
+        assertTrue(lines[0].endsWith("\"unknown_word\":true}"))
+        assertTrue(
+            lines[1].endsWith(
+                "\"cancel_reason\":\"other\"," +
+                    "\"strip_kind\":[\"UNKNOWN\",\"CORRECTION\",\"ADD\"],\"unknown_word\":true}",
+            ),
+        )
+    }
+
+    @Test
+    fun stripKindOfMapsEverySlotToClosedToken() {
+        assertEquals("UNKNOWN", stripKindOf(SuggestionSlot.UnknownWord("secreto")))
+        assertEquals("EMPTY", stripKindOf(SuggestionSlot.Empty))
+        assertEquals(
+            "CORRECTION",
+            stripKindOf(SuggestionSlot.Chip(SuggestionChip("a", SuggestionKind.CORRECTION, 1))),
+        )
+        assertEquals(
+            "SPLIT",
+            stripKindOf(SuggestionSlot.Chip(SuggestionChip("a", SuggestionKind.SPLIT, 1))),
+        )
+        assertEquals(
+            "PREFIX",
+            stripKindOf(SuggestionSlot.Chip(SuggestionChip("a", SuggestionKind.PREFIX, 1))),
+        )
+        assertEquals(
+            "NEXT_WORD",
+            stripKindOf(SuggestionSlot.Chip(SuggestionChip("a", SuggestionKind.NEXT_WORD, 1))),
+        )
+        assertEquals(
+            "ADD",
+            stripKindOf(SuggestionSlot.Chip(SuggestionChip("a", SuggestionKind.ADD_WORD, 1))),
+        )
+        val tokens = SuggestionKind.entries.map {
+            stripKindOf(SuggestionSlot.Chip(SuggestionChip("a", it, 1)))
+        } + listOf(stripKindOf(SuggestionSlot.Empty), stripKindOf(SuggestionSlot.UnknownWord("a")))
+        assertTrue(tokens.all { it in TraceRecorder.TRACE_STRIP_KINDS })
     }
 
     private companion object {

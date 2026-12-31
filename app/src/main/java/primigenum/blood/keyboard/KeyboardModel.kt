@@ -99,6 +99,9 @@ object SuggestionStrip {
     /** The strip is static: three equal fixed slots ordered left, centre, right. */
     const val SLOT_COUNT = 3
 
+    /** Centre slot that always carries the most likely (top-1) suggestion. */
+    const val TOP_ONE_INDEX = 1
+
     /**
      * The 48dp strip is always reserved so the keyboard height and key positions never
      * depend on chips; suggestion chips share its full width.
@@ -216,6 +219,37 @@ fun visibleStripSlots(
 ): List<SuggestionSlot> {
     if (!suggestionsEnabled) return List(SuggestionStrip.SLOT_COUNT) { SuggestionSlot.Empty }
     return stripSlots(chips, unknownWord)
+}
+
+/** Closed trace token for one strip slot; never carries the word or chip label. */
+fun stripKindOf(slot: SuggestionSlot): String = when (slot) {
+    is SuggestionSlot.UnknownWord -> "UNKNOWN"
+    SuggestionSlot.Empty -> "EMPTY"
+    is SuggestionSlot.Chip -> when (slot.chip.kind) {
+        SuggestionKind.CORRECTION -> "CORRECTION"
+        SuggestionKind.SPLIT -> "SPLIT"
+        SuggestionKind.PREFIX -> "PREFIX"
+        SuggestionKind.NEXT_WORD -> "NEXT_WORD"
+        SuggestionKind.ADD_WORD -> "ADD"
+    }
+}
+
+/**
+ * Whether [slots] holds the highlighted top-1 recommendation at [index]: only the
+ * centre slot with an engine suggestion (CORRECTION/SPLIT/PREFIX/NEXT_WORD). Empty,
+ * unknown-word, ADD_WORD and side slots never qualify.
+ */
+fun isTopOneRecommendation(slots: List<SuggestionSlot>, index: Int): Boolean {
+    if (index != SuggestionStrip.TOP_ONE_INDEX) return false
+    val chip = (slots.getOrNull(index) as? SuggestionSlot.Chip)?.chip ?: return false
+    return when (chip.kind) {
+        SuggestionKind.CORRECTION,
+        SuggestionKind.SPLIT,
+        SuggestionKind.PREFIX,
+        SuggestionKind.NEXT_WORD,
+        -> true
+        SuggestionKind.ADD_WORD -> false
+    }
 }
 
 /**

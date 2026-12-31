@@ -46,6 +46,12 @@ class BloodKeyboardView(
 
         /** The modal word menu opened or closed; the service refreshes the window insets. */
         fun onWordMenuVisibilityChanged(open: Boolean) {}
+
+        /** Undo was tapped on the transient add-word strip notice. */
+        fun onAddWordNoticeUndo() {}
+
+        /** The keyboard layer, shift state or symbols page changed from a tap. */
+        fun onKeyboardModeChanged() {}
     }
 
     private val controller = KeyboardController()
@@ -102,6 +108,13 @@ class BloodKeyboardView(
     private var wordMenu: UnknownWordState? = null
     private var wordMenuUi: WordMenuUiState = WordMenuUiState.CLOSED
     private var wordMenuPointerId: Int? = null
+    private var addWordNotice: AddWordNotice? = null
+    private var noticePointerId: Int? = null
+    private var noticeCacheConfirmation: String = ""
+    private var noticeCacheUndo: String = ""
+    private var noticeCacheWidth: Int = -1
+    private var noticeCacheHeight: Float = -1f
+    private var noticeLayoutCache: AddWordNoticeLayout.Layout? = null
     private var hasDictionary: Boolean = false
     private val activePointers = ActivePointers()
 
@@ -295,6 +308,7 @@ class BloodKeyboardView(
     /** Called on field changes and lifecycle resets: shift off, letters layer, no gesture. */
     fun resetState() {
         clearGesture()
+        resetAddWordNotice()
         controller.reset()
         invalidate()
     }
@@ -349,6 +363,32 @@ class BloodKeyboardView(
             if (chip == null) SuggestionSlot.Empty else SuggestionSlot.Chip(chip)
         }
         setSuggestionStrip(slots, null)
+    }
+
+    /**
+     * Shows or clears the transient add-word notice that overlays the strip. The notice
+     * never changes strip slots or geometry; null clears it and cancels any pressed undo.
+     */
+    fun setAddWordNotice(notice: AddWordNotice?) {
+        if (addWordNotice == notice) return
+        addWordNotice = notice
+        noticePointerId = null
+        clearNoticeLayoutCache()
+        invalidate()
+    }
+
+    private fun clearNoticeLayoutCache() {
+        noticeCacheConfirmation = ""
+        noticeCacheUndo = ""
+        noticeCacheWidth = -1
+        noticeCacheHeight = -1f
+        noticeLayoutCache = null
+    }
+
+    private fun resetAddWordNotice() {
+        addWordNotice = null
+        noticePointerId = null
+        clearNoticeLayoutCache()
     }
 
     private fun resetWordMenu() {
@@ -471,6 +511,7 @@ class BloodKeyboardView(
     private fun clearGesture() {
         val removed = activePointers.clearAll()
         for (gesture in removed) cancelPointerTasks(gesture)
+        noticePointerId = null
         clearPopup()
         cancelPressReveal()
         animatePressScale(1f)
@@ -714,6 +755,18 @@ class BloodKeyboardView(
         val x = event.getX(index)
         val y = event.getY(index)
         if (y < stripHeight) {
+            val notice = AddWordNoticeLogic.active(addWordNotice, SystemClock.uptimeMillis())
+            if (notice != null) {
+                // While the notice overlays the strip only its undo button reacts; taps
+                // elsewhere on the strip are swallowed so no hidden chip or menu opens.
+                val layout = noticeLayout(notice, width.toFloat(), stripHeight) ?: return
+                if (noticePointerId == null && layout.undoContains(x, y)) {
+                    noticePointerId = pointerId
+                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    invalidate()
+                }
+                return
+            }
             val target = stripTargetAt(x, y) ?: return
             // The alternatives popup owns the strip while it is visible.
             if (target is SuggestionTouchTarget.UnknownWord && popup != null) return
@@ -879,6 +932,16 @@ class BloodKeyboardView(
 
     /** Finishes the gesture of the pointer that lifted; other pointers keep their state. */
     private fun finishPointer(pointerId: Int, x: Float, y: Float) {
+        if (noticePointerId != null && pointerId == noticePointerId) {
+            noticePointerId = null
+            val notice = AddWordNoticeLogic.active(addWordNotice, SystemClock.uptimeMillis())
+            val layout = notice?.let { noticeLayout(it, width.toFloat(), stripHeight) }
+            invalidate()
+            if (layout != null && layout.undoContains(x, y, touchSlop)) {
+                listener.onAddWordNoticeUndo()
+            }
+            return
+        }
         val gesture = activePointers.get(pointerId) ?: return
         when (gesture.kind) {
             PointerKind.STRIP -> {
@@ -937,8 +1000,16 @@ class BloodKeyboardView(
                 if (controller.longPressAction(anchor.key) == LongPressAction.OPEN_SETTINGS) {
                     listener.onSettingsRequested()
                 } else {
+                    val beforeLayer = controller.layer
+                    val beforeShift = controller.shift
+                    val beforeSymbolsPage = controller.symbolsPage
                     val action = controller.commitAlternative(anchor.key, index)
                     if (action != null) listener.onCommitText(action.text)
+                    if (controller.layer != beforeLayer || controller.shift != beforeShift ||
+                        controller.symbolsPage != beforeSymbolsPage
+                    ) {
+                        listener.onKeyboardModeChanged()
+                    }
                 }
             }
         } else {
@@ -951,12 +1022,20 @@ class BloodKeyboardView(
     }
 
     private fun performTap(key: KeySpec) {
+        val beforeLayer = controller.layer
+        val beforeShift = controller.shift
+        val beforeSymbolsPage = controller.symbolsPage
         when (val action = controller.tap(key)) {
             null -> Unit
             is InputAction.Commit -> listener.onCommitText(action.text)
             InputAction.Delete -> listener.onDeleteBackward()
             InputAction.Enter -> listener.onEditorAction()
             InputAction.SwitchLanguage -> listener.onSwitchLanguage()
+        }
+        if (controller.layer != beforeLayer || controller.shift != beforeShift ||
+            controller.symbolsPage != beforeSymbolsPage
+        ) {
+            listener.onKeyboardModeChanged()
         }
     }
 
@@ -998,6 +1077,9 @@ class BloodKeyboardView(
         fillPaint.color = palette.stripBorder
         canvas.drawRect(rect, fillPaint)
         if (w <= 0f) return
+        // The notice overlay replaces the strip content while active; slots and geometry
+        // stay untouched so the strip returns to the unknown-word state on clear/undo.
+        if (drawAddWordNotice(canvas, w, h)) return
         var occupied = 0
         var countIndex = 0
         while (countIndex < stripSlots.size) {
@@ -1014,6 +1096,7 @@ class BloodKeyboardView(
                 val cellWidth = w / SuggestionStrip.SLOT_COUNT
                 val innerTop = strokeWidth
                 val innerBottom = h - strokeWidth
+                val topOneStyle = SuggestionStripHighlight.topOne(palette)
                 var index = 0
                 while (index < SuggestionStrip.SLOT_COUNT) {
                     val slot = stripSlots.getOrNull(index)
@@ -1026,6 +1109,7 @@ class BloodKeyboardView(
                     val innerLeft = cellLeft + strokeWidth
                     val innerRight = cellRight - strokeWidth
                     val pressedChip = stripPressedIndex == index
+                    val topOne = isTopOneRecommendation(stripSlots, index)
                     when (slot) {
                         is SuggestionSlot.Chip -> {
                             val chip = slot.chip
@@ -1045,6 +1129,14 @@ class BloodKeyboardView(
                                     fillPaint.color = palette.stripPressedFill
                                     canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
                                 }
+                                topOne -> {
+                                    // Accent outline plus bold text marks the recommendation
+                                    // without relying on color alone (WCAG 1.4.1).
+                                    rect.set(innerLeft, innerTop, innerRight, innerBottom)
+                                    strokePaint.color = topOneStyle.outlineColor
+                                    strokePaint.strokeWidth = strokeWidth
+                                    canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, strokePaint)
+                                }
                                 correction -> {
                                     rect.set(innerLeft, innerTop, innerRight, innerBottom)
                                     fillPaint.color = palette.stripCorrectionFill
@@ -1063,9 +1155,12 @@ class BloodKeyboardView(
                             }
                             val color = when {
                                 pressedChip -> palette.stripPressedText
+                                topOne -> topOneStyle.textColor
                                 correction -> palette.stripCorrectionText
                                 else -> palette.stripText
                             }
+                            val bold = topOne && !pressedChip && topOneStyle.bold
+                            if (bold) textPaint.typeface = typefaces.bodyBold
                             drawCenteredTextBounds(
                                 canvas,
                                 SuggestionPolicy.chipLabel(chip),
@@ -1076,6 +1171,7 @@ class BloodKeyboardView(
                                 color,
                                 labelTextSize,
                             )
+                            if (bold) textPaint.typeface = typefaces.bodyMedium
                         }
                         is SuggestionSlot.UnknownWord -> {
                             if (pressedChip) {
@@ -1135,8 +1231,61 @@ class BloodKeyboardView(
 
     /**
      * Draws the unknown word fitted by code points with its wavy red underline plus the
-     * leading `+` marker that opens the word menu.
+     * leading `Nueva` marker that states the chip opens the word menu.
      */
+    private fun drawAddWordNotice(canvas: Canvas, w: Float, h: Float): Boolean {
+        val notice = AddWordNoticeLogic.active(addWordNotice, SystemClock.uptimeMillis())
+            ?: return false
+        val layout = noticeLayout(notice, w, h) ?: return false
+        val pressed = noticePointerId != null
+        textPaint.textSize = labelTextSize
+        val baseline = (layout.undoTop + layout.undoBottom) / 2f -
+            (textPaint.ascent() + textPaint.descent()) / 2f
+        if (layout.confirmation.isNotEmpty()) {
+            textPaint.color = palette.stripText
+            canvas.drawText(layout.confirmation, layout.confirmationLeft, baseline, textPaint)
+        }
+        rect.set(layout.undoLeft, layout.undoTop, layout.undoRight, layout.undoBottom)
+        fillPaint.color = if (pressed) palette.stripPressedFill else palette.stripCorrectionFill
+        canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
+        strokePaint.color = palette.stripCorrectionText
+        strokePaint.strokeWidth = strokeWidth
+        canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, strokePaint)
+        textPaint.color = if (pressed) palette.stripPressedText else palette.stripCorrectionText
+        canvas.drawText(
+            layout.undoLabel,
+            layout.undoLeft + AddWordNoticeLayout.UNDO_PADDING_DP * density,
+            baseline,
+            textPaint,
+        )
+        return true
+    }
+
+    private fun noticeLayout(
+        notice: AddWordNotice,
+        w: Float,
+        h: Float,
+    ): AddWordNoticeLayout.Layout? {
+        val confirmation = context.getString(R.string.add_word_notice, notice.word)
+        val undo = context.getString(R.string.add_word_notice_undo)
+        val cached = noticeLayoutCache
+        if (cached != null && noticeCacheConfirmation == confirmation &&
+            noticeCacheUndo == undo && noticeCacheWidth == width && noticeCacheHeight == h
+        ) {
+            return cached
+        }
+        textPaint.textSize = labelTextSize
+        val computed = AddWordNoticeLayout.layout(confirmation, undo, w, h, density) { candidate ->
+            textPaint.measureText(candidate)
+        }
+        noticeCacheConfirmation = confirmation
+        noticeCacheUndo = undo
+        noticeCacheWidth = width
+        noticeCacheHeight = h
+        noticeLayoutCache = computed
+        return computed
+    }
+
     private fun drawUnknownWordChip(
         canvas: Canvas,
         word: String,

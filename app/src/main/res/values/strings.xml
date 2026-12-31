@@ -89,6 +89,8 @@
     <string name="settings_user_data_no_pack">Sin diccionario activo. Instala un pack y actívalo para gestionar sus datos.</string>
     <string name="settings_lexicon_empty">Tu diccionario está vacío. Añade palabras con el chip + Añadir del teclado.</string>
     <string name="add_word_added">Añadida «%1$s» a tu diccionario</string>
+    <string name="add_word_notice">Añadida «%1$s»</string>
+    <string name="add_word_notice_undo">Deshacer</string>
     <string name="add_word_already_user">«%1$s» ya estaba en tu diccionario</string>
     <string name="add_word_already_language">«%1$s» ya existe en este idioma</string>
     <string name="add_word_invalid">«%1$s» no es una palabra válida</string>
