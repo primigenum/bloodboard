@@ -48,12 +48,39 @@ object UserLexiconStore {
         return if (rules != null) rules.isValidToken(word) else PackRules.isValidFallbackToken(word)
     }
 
+    // Folded comparison key shared by storage, manual adds and imports: lowercase
+    // plus ES vowel accents stripped (áéíóúü -> aeiou), keeping ñ distinct from n to
+    // match the core ES `fold` rules (prefix_fold does not apply to lexicon keys).
+    fun foldKey(word: String): String {
+        val lower = word.lowercase(Locale.ROOT)
+        val builder = StringBuilder(lower.length)
+        for (c in lower) {
+            builder.append(
+                when (c) {
+                    'á' -> 'a'
+                    'é' -> 'e'
+                    'í' -> 'i'
+                    'ó' -> 'o'
+                    'ú' -> 'u'
+                    'ü' -> 'u'
+                    else -> c
+                },
+            )
+        }
+        return builder.toString()
+    }
+
+    fun containsWord(words: List<String>, word: String): Boolean {
+        val key = foldKey(word)
+        return words.any { foldKey(it) == key }
+    }
+
     fun normalize(words: List<String>): List<String> {
         val seen = HashSet<String>()
         val result = ArrayList<String>()
         for (word in words) {
             if (!isStorableWord(word)) continue
-            if (!seen.add(word.lowercase(Locale.ROOT))) continue
+            if (!seen.add(foldKey(word))) continue
             result.add(word)
             if (result.size >= MAX_WORDS) break
         }
@@ -78,16 +105,15 @@ object UserLexiconStore {
         val current = normalize(words)
         if (!isValidWord(word, rules)) return current
         if (current.size >= MAX_WORDS) return current
-        val key = word.lowercase(Locale.ROOT)
-        if (current.any { it.lowercase(Locale.ROOT) == key }) return current
+        if (containsWord(current, word)) return current
         return current + word
     }
 
     fun withoutWord(words: List<String>, word: String): List<String> {
         val current = normalize(words)
-        val key = word.lowercase(Locale.ROOT)
-        if (current.none { it.lowercase(Locale.ROOT) == key }) return current
-        return current.filter { it.lowercase(Locale.ROOT) != key }
+        if (!containsWord(current, word)) return current
+        val key = foldKey(word)
+        return current.filter { foldKey(it) != key }
     }
 
     fun load(filesDir: File, packId: String): List<String> {
@@ -103,6 +129,37 @@ object UserLexiconStore {
     fun save(filesDir: File, packId: String, words: List<String>): Boolean {
         val file = fileFor(filesDir, packId) ?: return false
         return writeAtomically(file, format(words))
+    }
+
+    // Raw snapshot of lexicon.txt (including absence) so a rejected engine add can
+    // restore the exact previous bytes instead of rewriting a normalized version.
+    fun snapshotFile(filesDir: File, packId: String): UserLexiconSnapshot? {
+        val file = fileFor(filesDir, packId) ?: return null
+        return try {
+            if (file.isFile) {
+                UserLexiconSnapshot(existed = true, bytes = file.readBytes())
+            } else {
+                UserLexiconSnapshot(existed = false, bytes = ByteArray(0))
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // Restores a snapshot byte for byte; when the file did not exist before the
+    // tentative add, the restored state is its absence.
+    fun restoreFile(filesDir: File, packId: String, snapshot: UserLexiconSnapshot?): Boolean {
+        if (snapshot == null) return false
+        val file = fileFor(filesDir, packId) ?: return false
+        return try {
+            if (snapshot.existed) {
+                writeBytesAtomically(file, snapshot.bytes)
+            } else {
+                !file.exists() || file.delete()
+            }
+        } catch (e: Exception) {
+            false
+        }
     }
 
     // Aggregate counters for diagnostics: only integer totals, never the words.
@@ -134,6 +191,11 @@ object UserLexiconStore {
         if (packId == null) UserLexiconCounts.EMPTY else countWords(load(filesDir, packId))
 }
 
+class UserLexiconSnapshot internal constructor(
+    val existed: Boolean,
+    val bytes: ByteArray,
+)
+
 data class UserLexiconCounts(
     val total: Int,
     val len1to4: Int,
@@ -156,14 +218,17 @@ internal fun userDataFile(filesDir: File, packId: String, fileName: String): Fil
 
 // Temp file in the same directory + atomic rename, with a non-atomic fallback on file
 // systems that reject ATOMIC_MOVE; the temp file is removed on any failure.
-internal fun writeAtomically(target: File, text: String): Boolean {
+internal fun writeAtomically(target: File, text: String): Boolean =
+    writeBytesAtomically(target, text.toByteArray(Charsets.UTF_8))
+
+internal fun writeBytesAtomically(target: File, bytes: ByteArray): Boolean {
     val dir = target.parentFile ?: return false
     if (!dir.isDirectory && !dir.mkdirs()) return false
     val tmp = File(dir, target.name + ".tmp")
     tmp.delete()
     return try {
         FileOutputStream(tmp).use { out ->
-            out.write(text.toByteArray(Charsets.UTF_8))
+            out.write(bytes)
             out.flush()
             out.fd.sync()
         }

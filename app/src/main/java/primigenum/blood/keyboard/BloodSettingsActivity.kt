@@ -1939,7 +1939,7 @@ class BloodSettingsActivity : Activity() {
                             recordDiag(DiagEvent.SETTINGS_IMPORT_FAILED, value = 1, detail = 1)
                             status = getString(R.string.settings_import_error, error)
                         } else {
-                            pending = PendingImport.Lexicon(packId, parsed)
+                            pending = PendingImport.Lexicon(packId, parsed, text, rules)
                         }
                     } else {
                         val now = LearningStore.currentEpochDay()
@@ -1991,6 +1991,7 @@ class BloodSettingsActivity : Activity() {
                 title = getString(R.string.settings_import_lexicon_title)
                 message = getString(
                     R.string.settings_import_lexicon_message,
+                    result.totalRead,
                     result.added,
                     result.existing,
                     result.invalid,
@@ -2039,6 +2040,7 @@ class BloodSettingsActivity : Activity() {
         }
         executor.execute {
             var saved = false
+            var lexiconSummary: LexiconImportSummary? = null
             val currentPack = activePackId()
             val kind = if (pending is PendingImport.Lexicon) 1 else 2
             val message = when {
@@ -2046,7 +2048,19 @@ class BloodSettingsActivity : Activity() {
                 currentPack != pending.packId -> getString(R.string.settings_import_pack_changed)
                 else -> try {
                     saved = when (pending) {
-                        is PendingImport.Lexicon -> UserLexiconStore.save(filesDir, currentPack, pending.result.words)
+                        is PendingImport.Lexicon -> {
+                            val result = UserDataManager.importLexicon(
+                                filesDir = filesDir,
+                                packId = currentPack,
+                                text = pending.text,
+                                rules = pending.rules,
+                                onDiag = { event, value, detail ->
+                                    recordDiag(event, value, detail)
+                                },
+                            )
+                            lexiconSummary = result
+                            result.error == null
+                        }
                         is PendingImport.Learning -> {
                             val rows = pending.result.rows
                             LearningFileGate.withLock {
@@ -2062,7 +2076,7 @@ class BloodSettingsActivity : Activity() {
                         if (!LearningPromotionStore.reconcileWithLexicon(
                                 filesDir,
                                 currentPack,
-                                pending.result.words,
+                                UserLexiconStore.load(filesDir, currentPack),
                                 LearningStore.currentEpochDay(),
                             )
                         ) {
@@ -2071,13 +2085,17 @@ class BloodSettingsActivity : Activity() {
                     }
                     if (saved) {
                         when (pending) {
-                            is PendingImport.Lexicon -> getString(
-                                R.string.settings_import_lexicon_success,
-                                pending.result.added,
-                                pending.result.existing,
-                                pending.result.invalid,
-                                pending.result.resultWords,
-                            )
+                            is PendingImport.Lexicon -> {
+                                val summary = lexiconSummary
+                                getString(
+                                    R.string.settings_import_lexicon_success,
+                                    summary?.added ?: 0,
+                                    summary?.existing ?: 0,
+                                    summary?.invalid ?: 0,
+                                    summary?.pending ?: 0,
+                                    summary?.totalRead ?: 0,
+                                )
+                            }
                             is PendingImport.Learning -> getString(
                                 R.string.settings_import_learning_success,
                                 pending.result.added,
@@ -2087,7 +2105,11 @@ class BloodSettingsActivity : Activity() {
                         }
                     } else {
                         recordDiag(DiagEvent.SETTINGS_IMPORT_FAILED, value = kind, detail = 1)
-                        getString(R.string.settings_import_error, "no se pudo guardar el archivo")
+                        val failure = (pending as? PendingImport.Lexicon)?.let { lexiconSummary?.error }
+                        getString(
+                            R.string.settings_import_error,
+                            failure ?: "no se pudo guardar el archivo",
+                        )
                     }
                 } catch (e: Exception) {
                     recordDiag(DiagEvent.SETTINGS_IMPORT_FAILED, value = kind, detail = 2)
@@ -2573,6 +2595,8 @@ class BloodSettingsActivity : Activity() {
         data class Lexicon(
             override val packId: String,
             val result: LexiconImportResult,
+            val text: String,
+            val rules: PackRules?,
         ) : PendingImport()
 
         data class Learning(

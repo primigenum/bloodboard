@@ -3,6 +3,7 @@ package primigenum.blood.keyboard
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -386,6 +387,292 @@ class UserDataManagerTest {
             UserDataSnapshot(null, emptyList(), emptyList(), 0),
             UserDataManager.deleteLearningWord(notADirectory, "es", "hola"),
         )
+    }
+
+    private fun letters(index: Int): String {
+        var value = index
+        val chars = CharArray(3)
+        for (pos in 0..2) {
+            chars[pos] = 'a' + value % 26
+            value /= 26
+        }
+        return String(chars)
+    }
+
+    @Test
+    fun addLexiconWordHonorsTriStateAndKeepsBytesOnRejections() {
+        val root = temp.root
+        assertTrue(UserLexiconStore.save(root, "es", listOf("Xkopr")))
+        assertTrue(
+            LearningPromotionStore.save(
+                root,
+                "es",
+                listOf(
+                    promo("nueva", 1),
+                    promo("procesador", 2),
+                    promo("otra", 1),
+                ),
+            ),
+        )
+        val lexiconFile = UserLexiconStore.fileFor(root, "es")!!
+        val before = lexiconFile.readBytes()
+        val promoBefore = promoFile(root).readBytes()
+
+        var validations = 0
+        val rejectedValidator: (String) -> AddWordResult? = {
+            validations++
+            AddWordResult.REJECTED
+        }
+        val invalid = UserDataManager.addLexiconWord(
+            root,
+            "es",
+            "mal palabra",
+            nowEpochDay = now,
+            validate = rejectedValidator,
+        )
+        assertEquals(AddWordOutcome.INVALID, invalid.outcome)
+        assertEquals(0, validations)
+        assertArrayEquals(before, lexiconFile.readBytes())
+
+        val already = UserDataManager.addLexiconWord(
+            root,
+            "es",
+            "xkopr",
+            nowEpochDay = now,
+            validate = rejectedValidator,
+        )
+        assertEquals(AddWordOutcome.ALREADY_USER, already.outcome)
+        assertEquals(0, validations)
+        assertArrayEquals(before, lexiconFile.readBytes())
+
+        val noop = UserDataManager.addLexiconWord(
+            root,
+            "es",
+            "procesador",
+            nowEpochDay = now,
+            validate = { AddWordResult.NOOP },
+        )
+        assertEquals(AddWordOutcome.ALREADY_LANGUAGE, noop.outcome)
+        assertArrayEquals(before, lexiconFile.readBytes())
+        assertArrayEquals(promoBefore, promoFile(root).readBytes())
+
+        val rejected = UserDataManager.addLexiconWord(
+            root,
+            "es",
+            "otra",
+            nowEpochDay = now,
+            validate = { throw RuntimeException("engine boom") },
+        )
+        assertEquals(AddWordOutcome.PERSONALIZATION_OFF, rejected.outcome)
+        assertArrayEquals(before, lexiconFile.readBytes())
+        assertArrayEquals(promoBefore, promoFile(root).readBytes())
+
+        val added = UserDataManager.addLexiconWord(
+            root,
+            "es",
+            "nueva",
+            nowEpochDay = now,
+            validate = { AddWordResult.ADDED },
+        )
+        assertEquals(AddWordOutcome.ADDED, added.outcome)
+        assertEquals(listOf("Xkopr", "nueva"), UserLexiconStore.load(root, "es"))
+        assertEquals(listOf("Xkopr", "nueva"), added.snapshot.lexicon)
+        // A manual add clears the promotion row only for the accepted word.
+        assertEquals(setOf("otra", "procesador"), promoRows(root).map { it.word }.toSet())
+
+        val invalidPack = UserDataManager.addLexiconWord(root, "../es", "nueva", nowEpochDay = now)
+        assertEquals(AddWordOutcome.INVALID, invalidPack.outcome)
+        assertEquals(UserDataSnapshot(null, emptyList(), emptyList(), 0), invalidPack.snapshot)
+    }
+
+    @Test
+    fun addLexiconWordWithoutValidatorPersistsPendingAndFullLimitRejectsFirst() {
+        val root = temp.root
+        val pending = UserDataManager.addLexiconWord(root, "es", "nueva", nowEpochDay = now)
+        assertEquals(AddWordOutcome.PENDING_VALIDATION, pending.outcome)
+        assertEquals(listOf("nueva"), UserLexiconStore.load(root, "es"))
+
+        val fullRoot = temp.newFolder("full")
+        val words = (0 until UserLexiconStore.MAX_WORDS).map { letters(it) }
+        assertTrue(UserLexiconStore.save(fullRoot, "es", words))
+        val file = UserLexiconStore.fileFor(fullRoot, "es")!!
+        val bytes = file.readBytes()
+        var validations = 0
+        val full = UserDataManager.addLexiconWord(
+            fullRoot,
+            "es",
+            "diferente",
+            nowEpochDay = now,
+            validate = {
+                validations++
+                AddWordResult.ADDED
+            },
+        )
+        assertEquals(AddWordOutcome.FULL, full.outcome)
+        assertEquals(0, validations)
+        assertArrayEquals(bytes, file.readBytes())
+    }
+
+    @Test
+    fun addLexiconWordFoldedDuplicateIsAlreadyUserAndKeepsBytes() {
+        val root = temp.root
+        assertTrue(UserLexiconStore.save(root, "es", listOf("cafe")))
+        val file = UserLexiconStore.fileFor(root, "es")!!
+        val before = file.readBytes()
+        var validations = 0
+        val folded = UserDataManager.addLexiconWord(
+            root,
+            "es",
+            "café",
+            nowEpochDay = now,
+            validate = {
+                validations++
+                AddWordResult.ADDED
+            },
+        )
+        assertEquals(AddWordOutcome.ALREADY_USER, folded.outcome)
+        assertEquals(0, validations)
+        assertArrayEquals(before, file.readBytes())
+
+        assertTrue(UserLexiconStore.save(root, "es", listOf("Café")))
+        val beforeReverse = file.readBytes()
+        val reverse = UserDataManager.addLexiconWord(root, "es", "cafe", nowEpochDay = now)
+        assertEquals(AddWordOutcome.ALREADY_USER, reverse.outcome)
+        assertArrayEquals(beforeReverse, file.readBytes())
+    }
+
+    @Test
+    fun importLexiconValidatesCountsFoldedKeysAndDropsRejected() {
+        val root = temp.root
+        val text = "${UserLexiconStore.HEADER}\n" +
+            "cafe\ncafé\nCafé\nCasa\ncasa\nprocesador\nProcesador\n" +
+            "mal palabra\n../es\nnandu\nñandú\n"
+        val validator: (String) -> AddWordResult? = { word ->
+            if (UserLexiconStore.foldKey(word) == "procesador") AddWordResult.NOOP else AddWordResult.ADDED
+        }
+        val summary = UserDataManager.importLexicon(
+            root,
+            "es",
+            text,
+            nowEpochDay = now,
+            validate = validator,
+        )
+        assertNull(summary.error)
+        assertEquals(4, summary.added)
+        assertEquals(5, summary.existing)
+        assertEquals(2, summary.invalid)
+        assertEquals(0, summary.pending)
+        assertEquals(11, summary.totalRead)
+        assertEquals(4, summary.resultWords)
+        assertEquals(listOf("cafe", "Casa", "nandu", "ñandú"), UserLexiconStore.load(root, "es"))
+    }
+
+    @Test
+    fun importLexiconWithoutValidatorPersistsPendingAndRejectedValidatorSkips() {
+        val pendingRoot = temp.newFolder("import-pending")
+        val pending = UserDataManager.importLexicon(
+            pendingRoot,
+            "es",
+            "${UserLexiconStore.HEADER}\ncafe\ncafé\nnueva\n",
+            nowEpochDay = now,
+        )
+        assertNull(pending.error)
+        assertEquals(0, pending.added)
+        assertEquals(1, pending.existing)
+        assertEquals(0, pending.invalid)
+        assertEquals(2, pending.pending)
+        assertEquals(3, pending.totalRead)
+        assertEquals(2, pending.resultWords)
+        assertEquals(listOf("cafe", "nueva"), UserLexiconStore.load(pendingRoot, "es"))
+
+        val rejectRoot = temp.newFolder("import-reject")
+        val reject = UserDataManager.importLexicon(
+            rejectRoot,
+            "es",
+            "${UserLexiconStore.HEADER}\nrechazada\naceptada\n",
+            nowEpochDay = now,
+            validate = { word ->
+                if (word == "rechazada") AddWordResult.REJECTED else AddWordResult.ADDED
+            },
+        )
+        assertNull(reject.error)
+        assertEquals(1, reject.added)
+        assertEquals(0, reject.existing)
+        assertEquals(1, reject.invalid)
+        assertEquals(0, reject.pending)
+        assertEquals(2, reject.totalRead)
+        assertEquals(listOf("aceptada"), UserLexiconStore.load(rejectRoot, "es"))
+    }
+
+    @Test
+    fun importLexiconFoldedDuplicateExistingKeepsFileBytesAndCounts() {
+        val root = temp.root
+        assertTrue(UserLexiconStore.save(root, "es", listOf("cafe")))
+        val file = UserLexiconStore.fileFor(root, "es")!!
+        val before = file.readBytes()
+        val summary = UserDataManager.importLexicon(
+            root,
+            "es",
+            "${UserLexiconStore.HEADER}\ncafé\n",
+            nowEpochDay = now,
+        )
+        assertNull(summary.error)
+        assertEquals(0, summary.added)
+        assertEquals(1, summary.existing)
+        assertEquals(0, summary.invalid)
+        assertEquals(0, summary.pending)
+        assertEquals(1, summary.totalRead)
+        assertEquals(1, summary.resultWords)
+        assertArrayEquals(before, file.readBytes())
+
+        val badHeader = UserDataManager.importLexicon(root, "es", "otra\ncafe\n")
+        assertTrue(badHeader.error != null && badHeader.error.contains("Cabecera"))
+        assertEquals(0, badHeader.totalRead)
+        val badPack = UserDataManager.importLexicon(root, "../es", "${UserLexiconStore.HEADER}\ncafe\n")
+        assertTrue(badPack.error != null)
+        assertEquals(0, badPack.totalRead)
+    }
+
+    @Test
+    fun addLexiconWordSaveFailureEmitsLexiconAddOpId() {
+        val notADirectory = temp.newFile("files-add")
+        val events = ArrayList<Triple<DiagEvent, Int, Int>>()
+        val sink: (DiagEvent, Int, Int) -> Unit = { event, value, detail ->
+            events.add(Triple(event, value, detail))
+        }
+        val failed = UserDataManager.addLexiconWord(
+            notADirectory,
+            "es",
+            "nueva",
+            nowEpochDay = now,
+            onDiag = sink,
+        )
+        assertEquals(AddWordOutcome.SAVE_FAILED, failed.outcome)
+        assertEquals(UserDataSnapshot(null, emptyList(), emptyList(), 0), failed.snapshot)
+        assertEquals(5, UserDataManager.DIAG_VALUE_LEXICON_ADD)
+        assertEquals(
+            listOf(Triple(DiagEvent.USER_DATA_SAVE_FAILED, UserDataManager.DIAG_VALUE_LEXICON_ADD, 1)),
+            events,
+        )
+    }
+
+    @Test
+    fun addWordFeedbackMapsEveryOutcomeToUniqueString() {
+        val expected = mapOf(
+            AddWordOutcome.ADDED to R.string.add_word_added,
+            AddWordOutcome.ALREADY_USER to R.string.add_word_already_user,
+            AddWordOutcome.ALREADY_LANGUAGE to R.string.add_word_already_language,
+            AddWordOutcome.INVALID to R.string.add_word_invalid,
+            AddWordOutcome.FULL to R.string.add_word_full,
+            AddWordOutcome.PERSONALIZATION_OFF to R.string.add_word_personalization_off,
+            AddWordOutcome.SAVE_FAILED to R.string.add_word_save_failed,
+            AddWordOutcome.PENDING_VALIDATION to R.string.add_word_pending_validation,
+        )
+        assertEquals(AddWordOutcome.entries.size, expected.size)
+        assertEquals(expected.size, expected.values.toSet().size)
+        for ((outcome, res) in expected) {
+            assertEquals(res, AddWordFeedback.messageRes(outcome))
+        }
     }
 
     private fun blockingTemp(filesDir: File, packId: String, fileName: String) {

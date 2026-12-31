@@ -378,3 +378,54 @@ object WordTextFit {
         return best ?: ellipsizeCodePoints(text, 1)
     }
 }
+
+/**
+ * Geometry of the unknown-word strip chip. The leading `+` marker advertises that the
+ * chip opens the menu (engine candidates plus add-to-dictionary), so the affordance
+ * stays visible when the strip is full and no add-word chip fits. The marker is
+ * reserved before fitting the word; the view only draws the returned pieces.
+ */
+object UnknownWordChipLayout {
+    const val MARKER = "+"
+    const val PADDING_DP = 8f
+    const val MARKER_GAP_DP = 3f
+
+    data class Layout(
+        val marker: String,
+        val markerWidth: Float,
+        val word: String,
+        val wordWidth: Float,
+        val gap: Float,
+    ) {
+        val totalWidth: Float
+            get() = markerWidth + if (word.isEmpty()) 0f else gap + wordWidth
+    }
+
+    /**
+     * Fits the marker and [word] into [chipWidth] minus [PADDING_DP]. Returns null when
+     * the chip has no positive width, the marker is not measurable or the marker alone
+     * exceeds the available width; the word shares the remaining width via
+     * [WordTextFit] and is left empty when not even the ellipsis fits within that
+     * budget, so `totalWidth <= available` always holds.
+     */
+    fun layout(
+        word: String,
+        chipWidth: Float,
+        density: Float,
+        measure: (String) -> Float,
+    ): Layout? {
+        val available = chipWidth - PADDING_DP * density
+        if (!(available > 0f)) return null
+        val markerWidth = measure(MARKER)
+        if (!(markerWidth > 0f) || markerWidth > available) return null
+        val gap = MARKER_GAP_DP * density
+        val wordBudget = available - markerWidth - gap
+        val candidate = if (wordBudget > 0f) WordTextFit.fit(word, wordBudget, measure) else ""
+        val candidateWidth = if (candidate.isEmpty()) 0f else measure(candidate)
+        // WordTextFit falls back to a bare ellipsis that may still exceed the budget.
+        val fits = candidate.isNotEmpty() && candidateWidth <= wordBudget
+        val fitted = if (fits) candidate else ""
+        val wordWidth = if (fits) candidateWidth else 0f
+        return Layout(MARKER, markerWidth, fitted, wordWidth, gap)
+    }
+}

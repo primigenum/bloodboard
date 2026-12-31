@@ -292,7 +292,9 @@ en un dispositivo limpio.
   sin cambiar el texto ni el cursor: a partir de ahi el motor la trata como conocida
   (sin autocorreccion ni chips de correccion), la ofrece como prefijo y tambien en
   `next_words` y en el contexto (`suggest_ex_ctx`), con peso creciente por orden de
-  insercion en el motor. Si
+  insercion en el motor. El resultado del alta se avisa con un Toast (`add_word_*`:
+  anadida, ya presente, rechazada...); si no prospera, el lexico se revierte. Las
+  palabras de usuario tambien se ofrecen como candidatos `C`/`S` con origen `u`. Si
   **Sugerencias** esta desactivado, el sistema pide
   `noSuggestions`/`noPersonalizedLearning` o no hay motor `READY`, el chip no
   aparece; sin pack activo no hay chips y se muestra el aviso `NO_DICTIONARY`,
@@ -968,7 +970,7 @@ export ANDROID_HOME=/opt/android-sdk   # o crea local.properties con sdk.dir=...
 
 La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 4.13.2; despues puedes anadir `--offline`. Resultado esperado: `BUILD SUCCESSFUL`,
-41 suites y 951 tests por variante (los mismos en Debug y Release), y
+41 suites y 972 tests por variante (los mismos en Debug y Release), y
 `app/build/outputs/apk/debug/bloodboard-0.1.33-blood-debug.apk` (incluye
 `arm64-v8a` y un stub x86_64 para emulador).
 
@@ -1031,7 +1033,7 @@ app/src/main/assets/catalog.json                catalogo de packs embebido
 app/src/main/assets/licenses/                   textos OFL y CC BY 2.0 FR
 app/src/main/jniLibs/arm64-v8a/                 libteclado_blood.so (motor) y libblood_jni.so
 app/src/debug/                                  DebugActivity y stub x86_64 para emulador
-app/src/test/                                   tests JVM (JUnit 4), 41 suites / 951 tests
+app/src/test/                                   tests JVM (JUnit 4), 41 suites / 972 tests
                                                 (incluye EditorSessionTest.kt,
                                                 SentenceTypingTest.kt,
                                                 SuggestionPolicyTest.kt,
@@ -1255,7 +1257,7 @@ logica, gates de build (tests debug/release, R8, `aapt2`, `apksigner`,
 temporales. El motor Blood se construyo con su toolchain y se valido con pruebas
 propias de carga de packs, evaluacion y latencia host.
 
-### Mediciones reales (2026-12-30)
+### Mediciones reales (2026-12-30; lib del core y tests del core del 2026-12-31)
 
 - APK release 0.1.33-blood: **1270289 bytes** (objetivo <= 2 MB, sin diccionarios
   dentro), 42 entradas en el zip, 1 dex (`classes.dex` 391896 bytes, SHA-256
@@ -1267,15 +1269,17 @@ propias de carga de packs, evaluacion y latencia host.
   `1ddeafc8c29b974ff8998efce335e83e0167775fd808b7295fe9726b52751cde` (publicado en
   el release `v0.1.0`; copia en `artifacts/bloodboard-0.1.33-blood.apk`). `mapping.txt`: 3005711 bytes, SHA-256
   `c36bf50a21bb4d9eee31b01b4b8fd6f783f3edb688b8ca150285e8e7f970d448`.
-- `libteclado_blood.so` arm64: **465264 bytes**
-  (`5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096`, motor Blood
+- `libteclado_blood.so` arm64: **468016 bytes**
+  (`9fdc3d9e0cdad6080f8adfc569e4283fec137ead70d641a4da76f93a3bcb5212`, motor Blood
   0.0.27: `next_words` con ranking suavizado/interpolado trigrama+bigrama+unigram y
   fallback unigrama determinista, calibracion de personalizacion, correccion
   contextual de palabras cortas, split de 1 errata, prefijos de usuario antes que
   el pack, peso por recencia de palabras de usuario exentas de `exact_priority`,
-  palabras de usuario en `next_words`/`predict_folded_ctx` y origen del chip en el
-  wire; header `teclado_blood.h` 3444 B `6ac566d1…` y 19 simbolos ABI sin
-  cambios); `libblood_jni.so` arm64: **13568 bytes**
+  palabras de usuario en `next_words`/`predict_folded_ctx`, origen del chip en el
+  wire, palabras de usuario como candidatos `C`/`S` con origen `u`, promocion de
+  palabras de usuario en `next_words` y `user_add` triestado 1/0/-1; header
+  `teclado_blood.h` 3444 B `6ac566d1…` y 19 simbolos ABI sin cambios);
+  `libblood_jni.so` arm64: **13568 bytes**
   (`5c1633721edecb384d7914e82bbfe37c6bd1b667e58288d5d808bddba165fb75`, 14 funciones
   JNI); stub debug x86_64: `libteclado_blood.so` 5160 bytes
   (`19f7f14aa131e272115952a9ea77605394cfa035bdfa600a29bc8dab0d3fd155`) y
@@ -1286,9 +1290,9 @@ propias de carga de packs, evaluacion y latencia host.
   **273436 bytes**, RU 0.1.0 **307024 bytes**; lexicos de 25509, 26207 y 26152
   palabras; 135081, 30049 y 30043 n-gramas (ES: 81 curados + 135000 minados;
   `ngrams.txt` 2096687 bytes).
-- Tests JVM: **41 suites, 951 tests por variante** (Debug y Release, 0 fallos,
+- Tests JVM: **41 suites, 972 tests por variante** (Debug y Release, 0 fallos,
   0 omitidos; desglose por suite en los XML de `app/build/test-results/`). Tests
-  del core Blood: **87/87** (0 fallos; detalle en el repo del core), lint 0.
+  del core Blood: **91/91** (0 fallos; detalle en el repo del core), lint 0.
 - Evaluacion del motor: **285/285** casos (ES **182/182** con `prefix` 20/20,
   `next_words` 18/18, `autocorrect` 24/24, `segment` 5/5, `suggest_ex` 71/71,
   `suggest_ex_ctx` 28/28 y `phrases` 16/16; EN 55, RU 48); 13 casos K21a del split
@@ -1306,7 +1310,8 @@ propias de carga de packs, evaluacion y latencia host.
   `4a285a1d8cb4aa3eafb913562c5b08950159fcdd7c9a3219232e1a3bf254b7bd` (45 entradas,
   3 dex: `classes.dex` 2626000 bytes `82fb36ab…`, `classes2.dex` 9476 bytes
   `eeccb6dd…`, `classes3.dex` 1019040 bytes `e65560f0…`; incluye `arm64-v8a` con
-  `libteclado_blood.so` 465264 bytes y stub x86_64).
+  `libteclado_blood.so` 465264 bytes y stub x86_64; medicion del APK debug 0.1.33,
+  la lib actual del repo es 468016 bytes `9fdc3d9e…`).
 - Limites: CJK y RTL fuera de alcance; sin medicion de latencia en movil arm64; el
   emulador x86_64 no ejecuta prediccion real (stub); el subrayado ondulado rojo
   solo esta garantizado en la franja del teclado (en el texto del host el subrayado

@@ -19,7 +19,7 @@ class PersonalizationSync(
             onDone: (Boolean) -> Unit = {},
         )
 
-        fun userAdd(word: String, onDone: (Boolean) -> Unit = {})
+        fun userAdd(word: String, onDone: (AddWordResult) -> Unit = {})
 
         fun learn(
             prev2: String,
@@ -59,6 +59,10 @@ class PersonalizationSync(
     var skippedReplays = 0
         private set
     var incrementalWords = 0
+        private set
+    var incrementalNoops = 0
+        private set
+    var incrementalRejected = 0
         private set
     var incrementalLearns = 0
         private set
@@ -144,25 +148,44 @@ class PersonalizationSync(
 
     // Applies one new lexicon word (manual add or promotion without eviction) without
     // rebuilding the personal layers; BloodEngine.userAdd clears the engine cache.
-    fun addWord(packId: String, word: String, onDone: () -> Unit = {}) {
-        val engine = bound ?: return
-        if (!engine.ready) {
-            invalidateLexicon()
+    // A no-op means the engine already knows the word, so the lexicon snapshot stays
+    // current; a rejection marks it stale so the next field retries with a full replay.
+    fun addWord(packId: String, word: String, onDone: (AddWordResult) -> Unit = {}) {
+        val engine = bound
+        if (engine == null) {
+            onDone(AddWordResult.REJECTED)
             return
         }
-        engine.userAdd(word) { ok ->
-            if (engine !== bound) return@userAdd
+        if (!engine.ready) {
+            invalidateLexicon()
+            onDone(AddWordResult.REJECTED)
+            return
+        }
+        engine.userAdd(word) { result ->
+            if (engine !== bound) {
+                onDone(result)
+                return@userAdd
+            }
             val last = applied
             val wasCurrent = last != null && last.engine === engine &&
                 last.packId == packId && last.lexiconVersion == lexiconVersion
-            lexiconVersion++
-            if (ok) {
-                incrementalWords++
-                if (wasCurrent) {
-                    applied = last.copy(lexiconVersion = lexiconVersion)
+            when (result) {
+                AddWordResult.ADDED -> {
+                    lexiconVersion++
+                    incrementalWords++
+                    if (wasCurrent) {
+                        applied = last.copy(lexiconVersion = lexiconVersion)
+                    }
+                }
+                AddWordResult.NOOP -> {
+                    incrementalNoops++
+                }
+                AddWordResult.REJECTED -> {
+                    incrementalRejected++
+                    invalidateLexicon()
                 }
             }
-            onDone()
+            onDone(result)
         }
     }
 

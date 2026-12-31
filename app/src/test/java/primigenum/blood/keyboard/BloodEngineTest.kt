@@ -44,7 +44,8 @@ class BloodEngineTest {
         var onSuggest: () -> Unit = {}
         var onClose: () -> Unit = {}
         var knownResult: Boolean = false
-        var userAddResult: Boolean = true
+        var userAddResult: AddWordResult = AddWordResult.ADDED
+        val userAddByWord = HashMap<String, AddWordResult>()
         var userClearResult: Boolean = true
         var learnResult: Boolean = true
         var learnClearResult: Boolean = true
@@ -120,12 +121,12 @@ class BloodEngineTest {
             return knownResult
         }
 
-        override fun userAdd(handle: Long, word: String): Boolean {
+        override fun userAdd(handle: Long, word: String): AddWordResult {
             calls.add("userAdd:$handle:$word")
             mutationThreads.add(Thread.currentThread().name)
             failMutation?.let { throw it }
             userAddThrowFor?.let { if (word == it) throw RuntimeException("userAdd item boom") }
-            return userAddResult
+            return userAddByWord[word] ?: userAddResult
         }
 
         override fun userClear(handle: Long): Boolean {
@@ -975,6 +976,17 @@ class BloodEngineTest {
         return results[0]
     }
 
+    private fun addWordAndAwait(call: ((AddWordResult) -> Unit) -> Unit): AddWordResult {
+        val results = CopyOnWriteArrayList<AddWordResult>()
+        val latch = CountDownLatch(1)
+        call { result ->
+            results.add(result)
+            latch.countDown()
+        }
+        assertTrue("addWord callback timed out", latch.await(3, TimeUnit.SECONDS))
+        return results[0]
+    }
+
     @Test
     fun wordRequestReportsKnownAndCacheHitSkipsIsKnown() {
         val backend = FakeBackend()
@@ -1053,7 +1065,7 @@ class BloodEngineTest {
         assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
         backend.knownResult = true
 
-        assertTrue(mutateAndAwait { done -> engine.userAdd("Xkopr", done) })
+        assertEquals(AddWordResult.ADDED, addWordAndAwait { done -> engine.userAdd("Xkopr", done) })
         assertTrue(backend.calls.contains("userAdd:42:Xkopr"))
         assertEquals(BloodEngine.CacheStats(hits = 0, misses = 0), engine.cacheStats())
         val afterAdd = requestWord(engine, "hol", false)
@@ -1078,10 +1090,52 @@ class BloodEngineTest {
     }
 
     @Test
+    fun addWordResultFromNativeMapsTriStateAndUnknownCodes() {
+        assertEquals(AddWordResult.ADDED, AddWordResult.fromNative(1))
+        assertEquals(AddWordResult.NOOP, AddWordResult.fromNative(0))
+        assertEquals(AddWordResult.REJECTED, AddWordResult.fromNative(-1))
+        assertEquals(AddWordResult.REJECTED, AddWordResult.fromNative(-7))
+        assertEquals(AddWordResult.REJECTED, AddWordResult.fromNative(2))
+    }
+
+    @Test
+    fun userAddPropagatesTriStateAndOnlyAddedClearsCache() {
+        val backend = FakeBackend()
+        backend.userAddByWord["procesador"] = AddWordResult.NOOP
+        backend.userAddByWord["bad"] = AddWordResult.REJECTED
+        val engine = startReady(backend)
+        backend.calls.clear()
+        backend.knownResult = true
+
+        requestWord(engine, "hol", false)
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
+
+        // A no-op and a rejection must not touch the cache: the next identical
+        // request still hits it without querying the backend again.
+        assertEquals(AddWordResult.NOOP, addWordAndAwait { done -> engine.userAdd("procesador", done) })
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
+        assertEquals(AddWordResult.REJECTED, addWordAndAwait { done -> engine.userAdd("bad", done) })
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
+        requestWord(engine, "hol", false)
+        assertEquals(BloodEngine.CacheStats(hits = 1, misses = 1), engine.cacheStats())
+        assertEquals(1, backend.calls.count { it.startsWith("suggestExCtx:") })
+
+        // Only an accepted add invalidates the cache.
+        assertEquals(AddWordResult.ADDED, addWordAndAwait { done -> engine.userAdd("nueva", done) })
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 0), engine.cacheStats())
+        assertEquals(
+            setOf("userAdd:42:procesador", "userAdd:42:bad", "userAdd:42:nueva"),
+            backend.calls.filter { it.startsWith("userAdd:") }.toSet(),
+        )
+        assertEquals(setOf("blood-engine"), backend.mutationThreads.toSet())
+        engine.close()
+    }
+
+    @Test
     fun mutationFailureAndNotReadyReturnFalseWithoutBackendCalls() {
         val idle = FakeBackend()
         val idleEngine = directEngine(idle)
-        assertFalse(mutateAndAwait { done -> idleEngine.userAdd("Xkopr", done) })
+        assertEquals(AddWordResult.REJECTED, addWordAndAwait { done -> idleEngine.userAdd("Xkopr", done) })
         assertFalse(mutateAndAwait { done -> idleEngine.userClear(done) })
         assertFalse(mutateAndAwait { done -> idleEngine.learn("a", "b", "c", 1, done) })
         assertFalse(mutateAndAwait { done -> idleEngine.learnClear(done) })
@@ -1093,13 +1147,13 @@ class BloodEngineTest {
         unavailableEngine.start { "/pack" }
         awaitUntil { unavailableEngine.status == BloodEngine.Status.UNAVAILABLE }
         unavailable.calls.clear()
-        assertFalse(mutateAndAwait { done -> unavailableEngine.userAdd("Xkopr", done) })
+        assertEquals(AddWordResult.REJECTED, addWordAndAwait { done -> unavailableEngine.userAdd("Xkopr", done) })
         assertTrue(unavailable.calls.isEmpty())
         unavailableEngine.close()
 
         val failing = FakeBackend(failMutation = RuntimeException("mutation boom"))
         val engine = startReady(failing)
-        assertFalse(mutateAndAwait { done -> engine.userAdd("Xkopr", done) })
+        assertEquals(AddWordResult.REJECTED, addWordAndAwait { done -> engine.userAdd("Xkopr", done) })
         assertFalse(mutateAndAwait { done -> engine.userClear(done) })
         assertFalse(mutateAndAwait { done -> engine.learn("a", "b", "c", 1, done) })
         assertFalse(mutateAndAwait { done -> engine.learnClear(done) })
@@ -1465,6 +1519,44 @@ class BloodEngineTest {
         assertEquals(listOf(false), clearDone)
         assertEquals(listOf("userClear:42"), clearFailing.calls)
         clearEngine.close()
+    }
+
+    @Test
+    fun replayPersonalCountsTriStateAndEmitsReplayDiagnostics() {
+        val backend = FakeBackend()
+        backend.userAddByWord["a"] = AddWordResult.ADDED
+        backend.userAddByWord["b"] = AddWordResult.NOOP
+        backend.userAddByWord["c"] = AddWordResult.REJECTED
+        backend.userAddThrowFor = "boom"
+        val events = CopyOnWriteArrayList<Triple<DiagEvent, Int, Int>>()
+        val engine = BloodEngine(
+            backend = backend,
+            postToMain = { it.run() },
+            onDiag = { event, value, detail -> events.add(Triple(event, value, detail)) },
+        )
+        engine.start { "/pack" }
+        awaitUntil { engine.status == BloodEngine.Status.READY }
+        assertNull(engine.lastReplayStats)
+        events.clear()
+        backend.calls.clear()
+
+        val done = CopyOnWriteArrayList<Boolean>()
+        engine.replayPersonal(
+            listOf("a", "b", "c", "boom"),
+            listOf(LearningEntry("", "hola", "mundo", 1, 20_000L)),
+        ) { done.add(it) }
+        awaitUntil { done.size == 1 }
+
+        assertEquals(listOf(true), done)
+        assertEquals(BloodEngine.ReplayPersonalStats(added = 1, noop = 1, rejected = 2), engine.lastReplayStats)
+        assertEquals(
+            listOf(
+                Triple(DiagEvent.REPLAY_PERSONAL, 1, 1),
+                Triple(DiagEvent.REPLAY_PERSONAL_REJECTED, 2, 0),
+            ),
+            events.toList(),
+        )
+        engine.close()
     }
 
     @Test

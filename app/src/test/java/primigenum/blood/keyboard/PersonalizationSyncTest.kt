@@ -12,7 +12,7 @@ class PersonalizationSyncTest {
         val addedWords = mutableListOf<String>()
         val learnedRows = mutableListOf<String>()
         var replayResult = true
-        var userAddResult = true
+        var userAddResult = AddWordResult.ADDED
         var learnResult = true
         var deferReplay = false
         private var pendingReplay: ((Boolean) -> Unit)? = null
@@ -30,7 +30,7 @@ class PersonalizationSyncTest {
             }
         }
 
-        override fun userAdd(word: String, onDone: (Boolean) -> Unit) {
+        override fun userAdd(word: String, onDone: (AddWordResult) -> Unit) {
             addedWords.add(word)
             onDone(userAddResult)
         }
@@ -117,10 +117,14 @@ class PersonalizationSyncTest {
     fun promotionAddsWordWithoutFullReplay() {
         val h = Harness()
         assertTrue(h.apply())
-        h.sync.addWord("es", "nueva")
+        var outcome: AddWordResult? = null
+        h.sync.addWord("es", "nueva") { outcome = it }
+        assertEquals(AddWordResult.ADDED, outcome)
         assertEquals(listOf("nueva"), h.engine.addedWords)
         assertEquals(1, h.engine.replayCalls.size)
         assertEquals(1, h.sync.incrementalWords)
+        assertEquals(0, h.sync.incrementalNoops)
+        assertEquals(0, h.sync.incrementalRejected)
 
         assertFalse(h.apply())
         assertEquals(1, h.engine.replayCalls.size)
@@ -130,16 +134,53 @@ class PersonalizationSyncTest {
     }
 
     @Test
+    fun noOpIncrementalAddKeepsSnapshotCurrentWithoutCountingAsAdded() {
+        val h = Harness()
+        assertTrue(h.apply())
+        h.engine.userAddResult = AddWordResult.NOOP
+        var outcome: AddWordResult? = null
+        h.sync.addWord("es", "procesador") { outcome = it }
+        assertEquals(AddWordResult.NOOP, outcome)
+        assertEquals(0, h.sync.incrementalWords)
+        assertEquals(1, h.sync.incrementalNoops)
+        assertEquals(0, h.sync.incrementalRejected)
+
+        // No lexicon change happened, so the next field does not force a replay.
+        assertFalse(h.apply())
+        assertEquals(1, h.engine.replayCalls.size)
+        assertEquals(1, h.sync.fullReplays)
+    }
+
+    @Test
     fun rejectedIncrementalAddForcesNextFieldReplay() {
         val h = Harness()
         assertTrue(h.apply())
-        h.engine.userAddResult = false
-        h.sync.addWord("es", "nueva")
+        h.engine.userAddResult = AddWordResult.REJECTED
+        var outcome: AddWordResult? = null
+        h.sync.addWord("es", "nueva") { outcome = it }
+        assertEquals(AddWordResult.REJECTED, outcome)
         assertEquals(0, h.sync.incrementalWords)
+        assertEquals(0, h.sync.incrementalNoops)
+        assertEquals(1, h.sync.incrementalRejected)
         assertTrue(h.apply())
         assertEquals(2, h.engine.replayCalls.size)
         assertEquals(2, h.loadWordsCalls)
         assertEquals(2, h.sync.fullReplays)
+    }
+
+    @Test
+    fun addWordWithUnboundOrUnreadyEngineReportsRejected() {
+        val h = Harness()
+        h.engine.ready = false
+        var result: AddWordResult? = null
+        h.sync.addWord("es", "nueva") { result = it }
+        assertEquals(AddWordResult.REJECTED, result)
+        assertTrue(h.engine.addedWords.isEmpty())
+
+        val unbound = PersonalizationSync()
+        var unboundResult: AddWordResult? = null
+        unbound.addWord("es", "nueva") { unboundResult = it }
+        assertEquals(AddWordResult.REJECTED, unboundResult)
     }
 
     @Test

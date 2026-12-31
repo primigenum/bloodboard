@@ -21,6 +21,8 @@ data class LexiconImportResult(
     val error: String?,
     // Non-empty lines ignored because the word failed validation (spaces, controls, >32 scalars).
     val invalid: Int = 0,
+    // Non-empty lines read from the file (header and blank lines excluded).
+    val totalRead: Int = 0,
 )
 
 data class LearningImportResult(
@@ -35,7 +37,7 @@ object UserDataTransfer {
     const val MAX_IMPORT_BYTES = 4 * 1024 * 1024
     const val MAX_IMPORT_LINES = 20_000
 
-    private const val HEADER_ERROR_LEXICON =
+    internal const val LEXICON_HEADER_ERROR =
         "Cabecera de diccionario no reconocida (se esperaba ${UserLexiconStore.HEADER})"
     private const val HEADER_ERROR_LEARNING =
         "Cabecera de aprendizaje no reconocida (se esperaba ${LearningStore.HEADER} o ${LearningStore.LEGACY_HEADER_V1})"
@@ -75,9 +77,10 @@ object UserDataTransfer {
     fun exportLearning(entries: List<LearningEntry>): String = LearningStore.format(entries)
 
     // Lines are decoded with CRLF or LF; empty lines are ignored, invalid words are
-    // counted in `invalid` and dropped, and duplicate folded keys count as `existing`
-    // (first surface wins, with current words taking precedence). Exceeding
-    // UserLexiconStore.MAX_WORDS returns an error without partial words.
+    // counted in `invalid` and dropped, and duplicate folded keys (case and ES vowel
+    // accents, keeping ñ) count as `existing` (first surface wins, with current words
+    // taking precedence). Exceeding UserLexiconStore.MAX_WORDS returns an error
+    // without partial words.
     fun importLexicon(
         current: List<String>,
         text: String,
@@ -86,23 +89,25 @@ object UserDataTransfer {
         val lines = text.split('\n')
         val header = lines.firstOrNull()?.removeSuffix("\r") ?: ""
         if (header != UserLexiconStore.HEADER) {
-            return LexiconImportResult(emptyList(), 0, 0, 0, HEADER_ERROR_LEXICON)
+            return LexiconImportResult(emptyList(), 0, 0, 0, LEXICON_HEADER_ERROR)
         }
         val merged = LinkedHashMap<String, String>()
         for (word in UserLexiconStore.normalize(current)) {
-            merged[word.lowercase(Locale.ROOT)] = word
+            merged[UserLexiconStore.foldKey(word)] = word
         }
         var added = 0
         var existing = 0
         var invalid = 0
+        var totalRead = 0
         for (rawLine in lines.drop(1)) {
             val line = rawLine.removeSuffix("\r")
             if (line.isEmpty()) continue
+            totalRead++
             if (!UserLexiconStore.isValidWord(line, rules)) {
                 invalid++
                 continue
             }
-            val key = line.lowercase(Locale.ROOT)
+            val key = UserLexiconStore.foldKey(line)
             if (merged.containsKey(key)) {
                 existing++
             } else {
@@ -128,6 +133,7 @@ object UserDataTransfer {
             resultWords = words.size,
             error = null,
             invalid = invalid,
+            totalRead = totalRead,
         )
     }
 

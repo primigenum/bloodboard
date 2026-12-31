@@ -128,6 +128,35 @@ class UserLexiconStoreTest {
     }
 
     @Test
+    fun foldKeyLowercasesStripsEsVowelAccentsAndKeepsN() {
+        assertEquals("cafe", UserLexiconStore.foldKey("café"))
+        assertEquals("cafe", UserLexiconStore.foldKey("Café"))
+        assertEquals("casa", UserLexiconStore.foldKey("CASA"))
+        assertEquals("pinguino", UserLexiconStore.foldKey("pingüino"))
+        assertEquals("ñandu", UserLexiconStore.foldKey("ñandú"))
+        assertEquals("ñandu", UserLexiconStore.foldKey("ÑANDÚ"))
+        assertTrue(UserLexiconStore.foldKey("nandu") != UserLexiconStore.foldKey("ñandú"))
+        assertTrue(UserLexiconStore.containsWord(listOf("cafe"), "café"))
+        assertTrue(UserLexiconStore.containsWord(listOf("Café"), "cafe"))
+        assertFalse(UserLexiconStore.containsWord(listOf("nandu"), "ñandú"))
+    }
+
+    @Test
+    fun normalizeWithWordAndWithoutWordDeduplicateFoldedKeysKeepingFirstSurface() {
+        val normalized = UserLexiconStore.normalize(
+            listOf("cafe", "café", "Café", "Casa", "casa", "nandu", "ñandú"),
+        )
+        assertEquals(listOf("cafe", "Casa", "nandu", "ñandú"), normalized)
+        assertEquals(listOf("cafe"), UserLexiconStore.withWord(listOf("cafe"), "café"))
+        assertEquals(listOf("Café"), UserLexiconStore.withWord(listOf("Café"), "cafe"))
+        assertEquals(emptyList<String>(), UserLexiconStore.withoutWord(listOf("cafe"), "café"))
+        assertEquals(
+            listOf("Casa"),
+            UserLexiconStore.withoutWord(listOf("cafe", "Casa"), "Café"),
+        )
+    }
+
+    @Test
     fun normalizeKeepsStoredLegacyTokensAndCompounds() {
         val normalized = UserLexiconStore.normalize(
             listOf("O'Connor", "nueva frase", "deep-research", "a--b", "emoji", "\uD83D\uDE00", "Jean-Luc"),
@@ -232,6 +261,42 @@ class UserLexiconStoreTest {
         val file = UserLexiconStore.fileFor(temp.root, "es")!!
         assertEquals("${UserLexiconStore.HEADER}\n", file.readText(Charsets.UTF_8))
         assertEquals(emptyList<String>(), UserLexiconStore.load(temp.root, "es"))
+    }
+
+    @Test
+    fun snapshotAndRestoreKeepExactBytesAndAbsence() {
+        val file = UserLexiconStore.fileFor(temp.root, "es")!!
+        assertTrue(file.parentFile!!.mkdirs())
+        // Raw bytes that save() would normalize (extra blank line, CRLF), so a
+        // rewrite-based restore would not be byte-identical.
+        val raw = "${UserLexiconStore.HEADER}\r\nhola\r\n\r\n".toByteArray(Charsets.UTF_8)
+        file.writeBytes(raw)
+
+        val snapshot = UserLexiconStore.snapshotFile(temp.root, "es")
+        assertNotNull(snapshot)
+        assertTrue(snapshot!!.existed)
+        assertTrue(raw.contentEquals(snapshot.bytes))
+
+        // Tentative add on top, then restore: the file matches the raw bytes again.
+        assertTrue(UserLexiconStore.save(temp.root, "es", listOf("hola", "procesador")))
+        assertFalse(raw.contentEquals(file.readBytes()))
+        assertTrue(UserLexiconStore.restoreFile(temp.root, "es", snapshot))
+        assertTrue(raw.contentEquals(file.readBytes()))
+        assertFalse(File(file.parentFile, "lexicon.txt.tmp").exists())
+
+        // Absent file: snapshot records absence and restore removes the tentative file.
+        val missing = UserLexiconStore.snapshotFile(temp.root, "en")
+        assertNotNull(missing)
+        assertFalse(missing!!.existed)
+        assertTrue(UserLexiconStore.save(temp.root, "en", listOf("palabra")))
+        val enFile = UserLexiconStore.fileFor(temp.root, "en")!!
+        assertTrue(enFile.isFile)
+        assertTrue(UserLexiconStore.restoreFile(temp.root, "en", missing))
+        assertFalse(enFile.exists())
+
+        assertNull(UserLexiconStore.snapshotFile(temp.root, "../es"))
+        assertFalse(UserLexiconStore.restoreFile(temp.root, "../es", snapshot))
+        assertFalse(UserLexiconStore.restoreFile(temp.root, "es", null))
     }
 
     @Test
