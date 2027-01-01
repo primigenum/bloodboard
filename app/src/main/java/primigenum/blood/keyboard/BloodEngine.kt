@@ -241,6 +241,12 @@ class BloodEngine(
     @Volatile
     private var personalizationEnabled: Boolean = true
 
+    // Known words from every installed pack; read on the engine thread. Swapping the
+    // snapshot invalidates the result cache because `known` and correction/split
+    // suppression depend on it.
+    @Volatile
+    private var extraKnownWords: InstalledKnownWords? = null
+
     private val generation = AtomicLong(0L)
     private val closeStarted = AtomicBoolean(false)
 
@@ -420,6 +426,17 @@ class BloodEngine(
         submit { clearCacheInternal() }
     }
 
+    /**
+     * Replaces the multi-pack known-word index used by word requests and isKnown.
+     * A different snapshot clears cached results on the engine thread so older
+     * known flags or correction chips are never served again.
+     */
+    fun setExtraKnownWords(words: InstalledKnownWords?) {
+        if (extraKnownWords === words) return
+        extraKnownWords = words
+        if (!closed) submit { clearCacheInternal() }
+    }
+
     // Read-only pack membership query. Every backend call runs on the engine thread
     // because the native layer shares static buffers with suggest/learn; callers off
     // that thread wait at most IS_KNOWN_TIMEOUT_MS and get false on timeout,
@@ -450,11 +467,12 @@ class BloodEngine(
         if (closed || status != Status.READY) return false
         val activeHandle = handle
         if (activeHandle == 0L) return false
-        return try {
+        val engineKnown = try {
             backend.isKnown(activeHandle, word)
         } catch (t: Throwable) {
             false
         }
+        return engineKnown || extraKnownWords?.isKnown(word) == true
     }
 
     override fun userAdd(word: String, onDone: (AddWordResult) -> Unit) {
@@ -651,18 +669,31 @@ class BloodEngine(
                 request.wantCorrections,
             )
             var complete = true
-            val known = try {
+            val engineKnown = try {
                 backend.isKnown(activeHandle, request.word)
             } catch (t: Throwable) {
                 // An isKnown failure must not look like a valid "unknown" word.
                 complete = false
                 false
             }
+            // Only a word known exclusively by another pack loses its corrections and
+            // splits: the active pack never produced them for a pack-known word. A failed
+            // active-pack query stays incomplete and never marks the word as known.
+            val extraKnown = complete && !engineKnown &&
+                extraKnownWords?.isKnown(request.word) == true
             EngineResult(
-                corrections = items.filter { it.kind == SuggestionKind.CORRECTION },
-                splits = items.filter { it.kind == SuggestionKind.SPLIT },
+                corrections = if (extraKnown) {
+                    emptyList()
+                } else {
+                    items.filter { it.kind == SuggestionKind.CORRECTION }
+                },
+                splits = if (extraKnown) {
+                    emptyList()
+                } else {
+                    items.filter { it.kind == SuggestionKind.SPLIT }
+                },
                 prefixes = items.filter { it.kind == SuggestionKind.PREFIX },
-                known = known,
+                known = engineKnown || extraKnown,
                 complete = complete,
             )
         }

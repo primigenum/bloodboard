@@ -61,7 +61,7 @@ class LayoutRegistryTest {
         val switch = key(LayoutRegistry.QWERTY_EN, Layer.LETTERS, "switch_language")
         assertEquals(InputAction.SwitchLanguage, controller.tap(switch))
         assertEquals(Layer.LETTERS, controller.layer)
-        assertEquals(LongPressAction.NONE, controller.longPressAction(switch))
+        assertEquals(LongPressAction.SWITCH_IME, controller.longPressAction(switch))
         assertEquals(
             InputAction.Commit(" "),
             controller.tap(key(LayoutRegistry.QWERTY_EN, Layer.LETTERS, "space")),

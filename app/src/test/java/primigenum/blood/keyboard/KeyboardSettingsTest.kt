@@ -573,6 +573,78 @@ class KeyboardSettingsTest {
         assertTrue(store.learningEnabled)
     }
 
+    @Test
+    fun enabledPacksDefaultEmptyAndParseCsvDroppingGarbage() {
+        assertEquals("enabled_packs", KeyboardSettings.KEY_ENABLED_PACKS)
+        assertEquals(emptySet<String>(), KeyboardSettings().enabledPackIds)
+        assertEquals(emptySet<String>(), KeyboardSettings.DEFAULT_ENABLED_PACK_IDS)
+        assertEquals(emptySet<String>(), KeyboardSettings.parseEnabledPacks(null))
+        assertEquals(emptySet<String>(), KeyboardSettings.parseEnabledPacks(""))
+        assertEquals(emptySet<String>(), KeyboardSettings.parseEnabledPacks(" , ,"))
+        assertEquals(emptySet<String>(), KeyboardSettings.parseEnabledPacks("es;en"))
+        assertEquals(setOf("es"), KeyboardSettings.parseEnabledPacks(" ES "))
+        assertEquals(setOf("es", "en"), KeyboardSettings.parseEnabledPacks("es,,EN;x, en"))
+        assertEquals(setOf("es", "en"), KeyboardSettings.parseEnabledPacks("es,es,EN,en"))
+        assertEquals(
+            emptySet<String>(),
+            KeyboardSettings.fromRaw(true, true, "blood", "drop", "es").enabledPackIds,
+        )
+        val positionals = KeyboardSettings.fromRaw(
+            false, true, "classic", "round", "en", false, "jpy", "#00ff00", "#aBcDeF",
+            "#123abc", "#ffeE00",
+        )
+        assertEquals(emptySet<String>(), positionals.enabledPackIds)
+        val enabled = KeyboardSettings.fromRaw(
+            autocorrect = null,
+            suggestions = null,
+            theme = null,
+            enabledPacks = "es, en",
+        )
+        assertEquals(setOf("es", "en"), enabled.enabledPackIds)
+        assertEquals(setOf("es", "en"), enabled.copy(autocorrect = true).enabledPackIds)
+    }
+
+    @Test
+    fun preferencesPersistEnabledPacksAsSortedCsvAndRemoveEmptyKey() {
+        val prefs = FakeSharedPreferences()
+        val store = KeyboardPreferences(prefs)
+        assertEquals(emptySet<String>(), store.load().enabledPackIds)
+
+        val saved = KeyboardSettings(enabledPackIds = setOf("ru", "es"))
+        assertTrue(store.save(saved))
+        assertEquals("es,ru", prefs.values[KeyboardSettings.KEY_ENABLED_PACKS])
+        assertEquals(setOf("es", "ru"), store.load().enabledPackIds)
+        assertEquals(saved, store.load())
+
+        prefs.values[KeyboardSettings.KEY_ENABLED_PACKS] = "es,,EN;x, en"
+        assertEquals(setOf("es", "en"), store.load().enabledPackIds)
+
+        assertTrue(store.save(KeyboardSettings(enabledPackIds = setOf("en", "es", "en"))))
+        assertEquals("en,es", prefs.values[KeyboardSettings.KEY_ENABLED_PACKS])
+
+        assertTrue(store.save(KeyboardSettings()))
+        assertFalse(prefs.values.containsKey(KeyboardSettings.KEY_ENABLED_PACKS))
+        assertEquals(emptySet<String>(), store.load().enabledPackIds)
+    }
+
+    @Test
+    fun legacySettingsWithoutEnabledKeyKeepOnlyActivePackEnabled() {
+        val prefs = FakeSharedPreferences()
+        prefs.values[KeyboardSettings.KEY_ACTIVE_PACK] = "es"
+        val loaded = KeyboardPreferences(prefs).load()
+        assertEquals("es", loaded.activePack)
+        assertEquals(emptySet<String>(), loaded.enabledPackIds)
+        val catalog = listOf("es", "en", "ru")
+        assertEquals(
+            listOf("es"),
+            PackSelection.effectiveEnabled(listOf("es", "en"), catalog, loaded.enabledPackIds, loaded.activePack),
+        )
+        assertEquals(
+            "es",
+            PackSelection.resolveActive(listOf("es", "en"), catalog, loaded.enabledPackIds, loaded.activePack),
+        )
+    }
+
     private class FakeSharedPreferences : SharedPreferences {
         val values = linkedMapOf<String, Any?>()
 

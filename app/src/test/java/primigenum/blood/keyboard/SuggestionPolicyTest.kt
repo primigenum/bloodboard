@@ -3425,4 +3425,49 @@ class SuggestionPolicyTest {
         assertEquals(listOf(SuggestionChip("deep-research", SuggestionKind.ADD_WORD)), chips2)
         assertEquals("deep-research", compoundSession.unknownWord?.word)
     }
+
+    @Test
+    fun extraKnownResultKeepsPrefixChipWithoutAddChipOrUnknownMenu() {
+        val es = PackRules.load(repoFile("teclado_blood_core/packs/es/rules.json"))!!
+        val request = SuggestionRequest.ForWord("deploy", true)
+
+        val knownElsewhere = EngineResult(
+            prefixes = prefixes("deploying"),
+            known = true,
+            complete = true,
+        )
+        assertEquals(
+            listOf(SuggestionChip("deploying", SuggestionKind.PREFIX)),
+            SuggestionPolicy.buildChips(request, knownElsewhere, rules = es),
+        )
+        assertEquals(
+            emptyList<WordMenuItem>(),
+            SuggestionPolicy.buildWordMenu(request, knownElsewhere, rules = es),
+        )
+
+        val unknownEverywhere = EngineResult(
+            prefixes = prefixes("deploying"),
+            known = false,
+            complete = true,
+        )
+        assertEquals(
+            listOf(
+                SuggestionChip("deploying", SuggestionKind.PREFIX),
+                SuggestionChip("deploy", SuggestionKind.ADD_WORD),
+            ),
+            SuggestionPolicy.buildChips(request, unknownEverywhere, rules = es),
+        )
+        assertEquals(
+            listOf(
+                WordMenuItem(
+                    WordMenuItemKind.ADD_WORD,
+                    "deploy",
+                    SuggestionPolicy.wordMenuAddLabel("deploy"),
+                ),
+                WordMenuItem(WordMenuItemKind.PREFIX, "deploying", "deploying"),
+                WordMenuItem(WordMenuItemKind.DISMISS, "", SuggestionPolicy.WORD_MENU_DISMISS_LABEL),
+            ),
+            SuggestionPolicy.buildWordMenu(request, unknownEverywhere, rules = es),
+        )
+    }
 }

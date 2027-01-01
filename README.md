@@ -14,14 +14,14 @@ la app no tiene permiso `INTERNET` ni codigo de red.
 |---|---|
 | Paquete | `primigenum.blood.keyboard` |
 | Servicio IME | `primigenum.blood.keyboard/.TecladoBloodService` |
-| Version | `0.2.0-blood` (versionCode `37`) |
+| Version | `0.2.1-blood` (versionCode `38`) |
 | ABI de la release | `arm64-v8a` |
 | Android | minSdk 28 (Android 9), targetSdk 35, compileSdk 35 |
 | Permisos | ninguno (sin `INTERNET`) |
-| APK release | `bloodboard-0.2.0-blood.apk`, 1327561 bytes |
-| SHA-256 del APK | `3a2d278d6cff53f5feeabf1d0f12a64cafc3c43626c4d16722183e680dbf554d` |
-| APK debug | `bloodboard-0.2.0-blood-debug.apk`, 4820916 bytes, SHA-256 `8a9f9b69e0a788d29c81b1954b1e4eec0f9f80b621f19196a811c373d719d654` |
-| `mapping.txt` release | 3284163 bytes, SHA-256 `277c445c5bb78e97b173955da100f85197090b73a499f7ef49e22f8662964c91` |
+| APK release | `bloodboard-0.2.1-blood.apk`, 1377993 bytes |
+| SHA-256 del APK | `af1b4bfd14e2905b873018716ef9945313e01bb88c55c29daee9762925334fcd` |
+| APK debug | `bloodboard-0.2.1-blood-debug.apk`, 4971872 bytes, SHA-256 `69c4743ddfda68079d76c5c7ca340a1b7bc066963edc3b2406d3e65dcccf380a` |
+| `mapping.txt` release | 3703570 bytes, SHA-256 `c23369bfd24cb443ed672a2b0766a4247258911220a0669e16283885144b8300` |
 | Packs del catalogo | ES `0.2.4` (`es-0.2.4.zip`, 723851 bytes), EN `0.2.0` (`en-0.2.0.zip`, 778814 bytes), RU `0.2.0` (`ru-0.2.0.zip`, 716451 bytes) |
 | Licencia | MIT-0 (ver `LICENSE` y `NOTICE`) |
 
@@ -112,8 +112,8 @@ descarga nada: los zips se bajan con el navegador o
 con `gh`/`curl` y se importan desde Ajustes. Las filas de `v0.2.1`/`v0.2.2` son
 historicas, no se publicaron y se conservan como referencia. Copias locales para
 desarrollo en `teclado_blood_core/build/packs/es-0.2.4.zip`,
-`en-0.2.0.zip` y `ru-0.2.0.zip`; `teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.2.0-blood.apk`
-y `teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.2.0-blood-debug.apk`.
+`en-0.2.0.zip` y `ru-0.2.0.zip`; `teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.2.1-blood.apk`
+y `teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.2.1-blood-debug.apk`.
 
 ### Verificar integridad
 
@@ -185,6 +185,12 @@ Estado publicado hoy: la APK publicada es `0.2.0-blood` (`v0.2.0`) con packs EN/
 0.2.0; el pack ES 0.2.4 esta en el release `v0.2.4`. Los releases `v0.2.4` y
 `v0.2.0` ya contienen todos los assets del catalogo embebido.
 
+Los pasos 5 y 6 describen la interfaz de `0.2.1-blood` (DICCIONARIOS con packs
+habilitados, **Importar diccionario**, **Usar ahora** y espacio largo que abre el
+selector de diccionarios habilitados, con **Cambiar de teclado** si hay otro teclado
+habilitado); en la APK publicada `0.2.0-blood` la seccion DICCIONARIOS usa el boton
+**Activo** por pack y el espacio largo abre el selector de teclado del sistema.
+
 1. Descarga `bloodboard-0.2.0-blood.apk` desde
    `https://github.com/primigenum/bloodboard/releases/tag/v0.2.0` en el navegador
    del movil.
@@ -200,14 +206,18 @@ Estado publicado hoy: la APK publicada es `0.2.0-blood` (`v0.2.0`) con packs EN/
 5. Importa un pack: descarga en el navegador el zip que quieras
    (`es-0.2.4.zip` desde `v0.2.4` para espanol; `en-0.2.0.zip` o
    `ru-0.2.0.zip` desde `v0.2.0` para ingles o ruso), abre Ajustes de BloodBoard
-   -> **DICCIONARIOS** -> **Importar pack** y elige el zip descargado en el
-   selector de archivos del sistema. La app comprueba tamano y SHA-256 contra el
-   catalogo; si no coinciden rechaza el archivo y conserva el pack anterior. Al
-   terminar aparece `Pack es 0.2.4 instalado` (o el idioma correspondiente); si
-   no estaba activo, pulsa **Activo** en ese pack para seleccionarlo.
-6. Cambia de idioma con la tecla `ES`/`EN`/`RU` (si esta visible) o desde Ajustes;
-   el espacio sigue mostrando el idioma activo. El pack ES es el recomendado para
-   empezar.
+   -> **DICCIONARIOS** -> **Importar diccionario** y elige el zip descargado en
+   el selector de archivos del sistema. La app comprueba tamano y SHA-256 contra
+   el catalogo; si no coinciden rechaza el archivo y conserva el pack anterior.
+   Al terminar aparece `Pack es 0.2.4 instalado` (o el idioma correspondiente);
+   el pack importado queda habilitado y, si no habia otro activo, pasa a ser el
+   activo (si ya habia uno, pulsa **Usar ahora** en la fila para activarlo).
+6. Cambia de idioma con la tecla `ES`/`EN`/`RU` (si esta visible; al mantenerla
+   pulsada con otro teclado habilitado abre el selector de teclado del sistema), con
+   la pulsacion larga del espacio (abre el selector de los diccionarios habilitados;
+   con uno solo abre el selector de teclado del sistema si hay otro teclado y si no
+   no hace nada) o desde Ajustes; el espacio sigue mostrando el idioma activo. El
+   pack ES es el recomendado para empezar.
 7. Opcional: instala [Obtainium](https://github.com/ImranR98/Obtainium) en el movil
    y anade `https://github.com/primigenum/bloodboard` para seguir las releases y
    actualizar comodamente. Obtainium es una app aparte y usa red para consultar
@@ -406,7 +416,7 @@ Estado publicado hoy: la APK publicada es `0.2.0-blood` (`v0.2.0`) con packs EN/
   aprenderse; la lista negra no se exporta.
 - **Promoción automática al diccionario**: una palabra nueva que el motor del pack
   no conoce (y que no esté en tu diccionario ni en la lista negra) se añade sola a
-  MI DICCIONARIO tras **3 usos confirmados** (espacio/signo o Enter sobre la palabra;
+  Mi diccionario tras **3 usos confirmados** (espacio/signo o Enter sobre la palabra;
   nunca cuentan tocar chips, `+ Añadir`, borrar ni seleccionar). Solo cuentan
   palabras de letras Unicode de 2 a 32 escalares con el interruptor **Aprender de
   cómo escribes** activo; en campos de contraseña o restringidos no se cuenta, y
@@ -425,19 +435,20 @@ Estado publicado hoy: la APK publicada es `0.2.0-blood` (`v0.2.0`) con packs EN/
   si no hay ninguna desalojable la candidata queda en 3 sin añadirse. Añadir una
   palabra a mano la deja manual y nunca se desaloja. Exportar/importar no mueven
   estas marcas: al importar diccionario las palabras importadas quedan manuales.
-- **Tarjetas MI DICCIONARIO y APRENDIZAJE LOCAL**: en Ajustes, separadas entre si,
-  muestran el contenido del pack activo. MI DICCIONARIO lista las palabras y tiene
-  `Borrar` por palabra, `Borrar todo` con confirmacion, **Exportar** e **Importar**.
-  APRENDIZAJE LOCAL muestra el resumen (`N palabras · M contextos · 4000 máximo ·
-  se limpian solas tras 90 días sin uso`), el interruptor **Aprender de cómo
-  escribes** (persistente, activado por defecto; apagado no aprende ni personaliza
-  el motor y no borra datos, al reactivarlo se reaplica y se reenvía el
-  aprendizaje) y el interruptor **Mostrar palabras
-  aprendidas**, desactivado por defecto y no persistente; con un pack activo
-  **Exportar** e **Importar** estan siempre visibles y `Borrar todo` mientras hay
-  filas, independientemente del interruptor, y la lista con `Borrar` por palabra
-  aparece solo al activarlo (sin pack activo se ocultan resumen, interruptor,
-  acciones y lista). `Borrar` sobre una palabra
+- **Mi diccionario y Palabras aprendidas**: en Ajustes, la seccion APRENDIZAJE Y
+  PALABRAS muestra el contenido del pack activo en pantallas hijas: la fila **Mi
+  diccionario** (recuento de palabras propias) abre la lista de palabras con
+  `Borrar` por palabra, `Borrar todo` con confirmacion, **Exportar** e **Importar**;
+  la fila **Aprendizaje local** (recuento de palabras aprendidas) contiene el
+  interruptor **Aprender de cómo escribes** (persistente, activado por defecto;
+  apagado no aprende ni personaliza el motor y no borra datos, al reactivarlo se
+  reaplica y se reenvía el aprendizaje) y la fila **Palabras aprendidas** abre el
+  resumen (`N palabras · M contextos · 4000 máximo · se limpian solas tras 90 días
+  sin uso`), **Exportar**, **Importar** y la lista con `Borrar` por palabra y
+  `Borrar todo` (siempre visible; ya no existe el interruptor «Mostrar palabras
+  aprendidas»). Con un pack activo **Exportar** e **Importar** estan siempre
+  visibles y `Borrar todo` mientras hay filas (sin pack activo se muestra el aviso
+  de que no hay diccionario activo y se ocultan acciones y lista). `Borrar` sobre una palabra
   aprendida la anade a la lista negra y elimina sus filas y su candidata a
   promocion (no vuelve a aprenderse ni a promocionarse); `Borrar todo` limpia
   filas, lista negra y candidatas, pero conserva el diccionario y las palabras
@@ -465,11 +476,13 @@ Estado publicado hoy: la APK publicada es `0.2.0-blood` (`v0.2.0`) con packs EN/
   metadatos y la exportacion no incluye promociones ni candidatas; al importar
   diccionario las palabras nuevas son manuales y se reconcilian las marcas de
   promocion locales.
-- **DIAGNÓSTICO**: tras **APRENDIZAJE LOCAL** y antes de **CREDITOS**, la tarjeta
-  **DIAGNÓSTICO** reúne el registro técnico local y las trazas de escritura:
+- **DIAGNÓSTICO**: la fila **Diagnóstico y trazas** de la sección **SISTEMA** abre
+  la pantalla hija **DIAGNÓSTICO**, que reúne el registro técnico local y las
+  trazas de escritura:
   explica que nada se envía y que se pueden exportar o borrar, y muestra el resumen
   (`Diagnóstico: N eventos / B` y `Trazas: activadas|desactivadas · N eventos / B`).
-  En la cabecera, siempre visible, el botón **Compartir diagnóstico y trazas** pide
+  En la barra superior de la pantalla raíz de Ajustes, siempre visible, el botón de
+  icono **Compartir diagnóstico y trazas** pide
   confirmación de texto plano que avisa si se envían trazas (cancelar no escribe ni
   abre selector); prepara fuera del hilo principal los textos en `cacheDir/share/`
   (`bloodboard-diagnostico.txt` y, solo si hay trazas con eventos >0,
@@ -529,24 +542,25 @@ Estado publicado hoy: la APK publicada es `0.2.0-blood` (`v0.2.0`) con packs EN/
   desde 320dp aunque la tecla esté en el borde derecho; deslizar y soltar una
   alternativa inserta esa moneda sin cambiar la predeterminada, y soltar sin
   deslizar inserta la predeterminada. La pag. 2 ya no muestra `$`, `£` ni `¥`.
-  En Ajustes -> **TECLADO**, tras **Tecla de idioma** (la tarjeta queda:
-  corrección automática, sugerencias, tecla de idioma y moneda), el desplegable
-  **Moneda predeterminada** (`Spinner` de plataforma con las 4 opciones) guarda la
-  elección en `shared_prefs/bloodboard_settings.xml` (clave `currency`, valores
-  `eur`/`usd`/`gbp`/`jpy`) y actualiza el teclado en vivo sin recrear Ajustes;
+  En Ajustes -> **TECLADO**, tras **Tecla de idioma** y al final de la sección
+  (corrección automática, sugerencias, tecla de idioma y moneda), la fila
+  **Moneda** muestra el valor actual y abre un diálogo de opción única con las 4
+  monedas (`€`, `$`, `£`, `¥`); la elección se guarda en
+  `shared_prefs/bloodboard_settings.xml` (clave `currency`, valores
+  `eur`/`usd`/`gbp`/`jpy`) y se aplica al teclado en vivo sin recrear Ajustes;
   datos antiguos sin la clave o con valores desconocidos usan `€`.
 - **Tecla de idioma**: muestra u oculta la tecla ES/EN/RU de la fila inferior.
-- **APARIENCIA**: tras **TECLADO**, esta tarjeta reúne **Tema** (Blood oscuro o
-  Clásico), **Personalización de «<Tema>»** con dos filas (**Color de acento** y
-  **Color de la letra**) y **Forma de teclas** (Gota, Cuadrado o Redondo,
-  compartida por ambos temas); TECLADO ya no muestra Tema ni Forma. Cada fila
-  muestra una muestra, el hex guardado del tema activo o «Por defecto» si no hay
-  override, el botón **Elegir color** y, si hay color guardado, **Restablecer** en
-  línea. **Elegir color** abre el diálogo **Color de acento** o **Color de la
-  letra** según la fila: preview en vivo (con ambos colores guardados), rueda de
-  color, deslizador **Brillo** (0-100), muestra con el hex, **Restablecer** (borra
-  solo el color del tema y la fila activos y vuelve al valor por defecto; en el
-  diálogo de letra se rotula **Restablecer letra**) y **Hecho**. Cada tema
+- **APARIENCIA**: sección tras **DICCIONARIOS**, reúne **Tema** (Blood oscuro o
+  Clásico, segmento en fila), **Forma de teclas** (Gota, Cuadrado o Redondo,
+  segmento compartido por ambos temas) y dos filas, **Color de acento** y **Color
+  de la letra**; TECLADO no contiene Tema ni Forma. Cada fila muestra una muestra,
+  el hex guardado del tema activo o «Por defecto» si no hay override y un chevron;
+  tocarla abre directamente el diálogo **Color de acento** o **Color de la letra**
+  (ya no hay botón **Elegir color** ni **Restablecer** en línea): preview en vivo
+  (con ambos colores guardados), rueda de color, deslizador **Brillo** (0-100),
+  muestra con el hex, **Restablecer** (borra solo el color del tema y la fila
+  activos y vuelve al valor por defecto; en el diálogo de letra se rotula
+  **Restablecer letra**) y **Hecho**. Cada tema
   recuerda sus dos colores al alternar Tema (`border_color_blood`/`border_color_classic`
   para el acento y `text_color_blood`/`text_color_classic` para la letra en
   `bloodboard_settings`, `#RRGGBB` en mayúsculas; sin clave o inválido se usa el
@@ -566,16 +580,45 @@ Estado publicado hoy: la APK publicada es `0.2.0-blood` (`v0.2.0`) con packs EN/
   (Clásico conserva pressed/popup rojos). No cambian los fondos de las teclas de
   letras, la tecla de moneda dorada, la línea de la franja de sugerencias ni los
   textos de popups/menú; el teclado aplica los cambios en vivo.
-- **DICCIONARIOS**: lista los packs del catalogo, muestra `Instalado`, `No
-  instalado` o `Actualizable`, permite activar, importar con el selector SAF,
-  borrar el pack instalado y abrir la pagina del pack en el navegador.
-- **CREDITOS Y LICENCIAS**: textos completos de las licencias incluidas.
+- **DICCIONARIOS y multi-diccionario**: se pueden instalar y habilitar varios
+  packs a la vez; solo el pack activo alimenta predicciones, sugerencias,
+  autocorrección, siguiente palabra y aprendizaje (`enabled_packs` guarda los
+  habilitados como CSV y `active_pack` el activo; sin `enabled_packs` previo solo
+  queda habilitado el activo). La sección muestra el hero `EN USO` con el pack
+  activo y las filas de los packs instalados en orden de catálogo: insignia de dos
+  letras, estado (En uso, Habilitado o Deshabilitado), interruptor para habilitar
+  o deshabilitar (deshabilitar el último habilitado se rechaza), **Usar ahora** en
+  los habilitados no activos, chevron al detalle del pack (Id, Versión, Tamaño,
+  Licencia, Origen, Atribución, Estado, interruptor **Habilitar**, **Usar ahora**,
+  **Abrir web**, **Página** y **Borrar diccionario** con confirmación) y **Importar
+  diccionario** con el selector SAF. Importar un pack lo habilita y conserva el
+  activo previo (solo pasa a activo si no había otro activo); borrar o deshabilitar
+  el activo pasa el activo al siguiente habilitado. El rojo de palabra desconocida,
+  «Nueva», `+ Añadir`, el menú y la promoción consultan todos los packs instalados
+  (índice `InstalledKnownWords`), aunque solo el activo prediga: una palabra
+  conocida por otro pack instalado no sale en rojo ni ofrece añadirse.
+  **Mantener pulsado el espacio** abre el selector de los diccionarios habilitados
+  cuando hay más de uno (con una fila **Cambiar de teclado** solo si hay otro
+  teclado habilitado); con cero o uno abre el selector de teclado del sistema si
+  hay otro teclado y, si no, no hace nada. La tecla de idioma visible
+  (`ES`/`EN`/`RU`) cicla igual entre los habilitados y, mantenida pulsada, abre el
+  selector de teclado del sistema si hay otro teclado.
+- **CREDITOS Y LICENCIAS**: pantalla hija (fila de **SISTEMA**) con la versión,
+  atribución, privacidad y el botón **Licencias** con los textos completos de las
+  licencias incluidas.
 - Mantener pulsada una letra con alternativas (por ejemplo `a`) muestra un popup
   con tildes; mantener pulsado **Intro** muestra un popup con **Ajustes**; mantener
-  pulsado el espacio abre el selector de teclado; deslizar sobre el espacio mueve
-  el cursor; mantener pulsado borrar repite.
+  pulsado el espacio abre el selector de diccionarios habilitados si hay más de uno
+  o, si no, el selector de teclado del sistema si hay otro teclado; deslizar sobre
+  el espacio mueve el cursor; mantener pulsado borrar repite.
 - **Ajustes**: se abre solo desde el popup de **Intro** (mantener pulsado); la
   franja de sugerencias no tiene boton de engranaje y los chips usan todo el ancho.
+  El panel tiene barra superior `AJUSTES` con el botón de icono **Compartir
+  diagnóstico y trazas**, hero `EN USO`, las secciones TECLADO, DICCIONARIOS,
+  APARIENCIA, APRENDIZAJE Y PALABRAS y SISTEMA, y el pie `BLOODBOARD · PRIMIGENUM`;
+  las filas abren pantallas hijas con cabecera de volver (detalle de diccionario,
+  Mi diccionario, Palabras aprendidas, Diagnóstico y trazas, Créditos y
+  licencias).
 
 ### Prueba en movil (0.1.33-blood)
 
@@ -906,14 +949,14 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   gestor de archivos y confirma.
 - **Error al importar un pack**: solo se aceptan los zips oficiales cuyo tamano y
   SHA-256 coinciden con el catalogo; descargalo de la URL exacta de la tabla
-  (con `0.2.0-blood`: ES en `v0.2.4`, EN/RU en `v0.2.0`; con el
+  (con `0.2.1-blood`: ES en `v0.2.4`, EN/RU en `v0.2.0`; con el
   `0.1.33-blood` historico: ES `v0.2.3`, EN/RU `v0.1.0`). Un
   import fallido no rompe el pack que ya estuviera instalado.
 - **No hay sugerencias**: importa el pack ES (u otro); sin pack el teclado funciona
   para escribir pero sin sugerencias. Comprueba que **Sugerencias** esta activo y
   que hay un pack instalado en Ajustes. Con **Sugerencias** desactivado tampoco hay
   chips, chip `+ Añadir` ni aprendizaje local.
-- **No aparece `+ Añadir` o no crece APRENDIZAJE LOCAL**: el chip solo aparece si
+- **No aparece `+ Añadir` o no crece Palabras aprendidas**: el chip solo aparece si
   el token es valido (>=2 caracteres), el motor no lo conoce, hay motor listo
   (`READY`) y pack activo, **Sugerencias** esta activo, no llega
   `noSuggestions`/`noPersonalizedLearning` del campo y queda hueco entre los 3
@@ -922,30 +965,30 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   actua con **Sugerencias** y **Aprender de cómo escribes** activos, fuera de
   seleccion, borrados, movimiento de cursor y campos de contraseña o con
   `noSuggestions`/`noPersonalizedLearning`.
-  Los datos son por pack activo y se ven en las tarjetas
-  MI DICCIONARIO / APRENDIZAJE LOCAL de Ajustes.
+  Los datos son por pack activo y se ven en las pantallas Mi diccionario y
+  Palabras aprendidas de Ajustes.
 - **Chip de prefijo que duplicaba la palabra**: corregido en `0.1.23-blood`; tocar
   un chip de prefijo sobre una palabra confirmada la reemplaza (no la duplica) y
   la readopcion de la palabra completa evita perder el contexto tras un callback
   atrasado del campo. Si ves `deberdeberías`, comprueba que la version instalada
-  es `0.2.0-blood` (`versionCode 37`).
+  es `0.2.1-blood` (`versionCode 38`).
 - **Chip que duplicaba texto o dejaba restos de composición en WhatsApp**: corregido
   en `0.1.28-blood`; el chip cierra la composición del host, comprueba cuánto borra
   y que el texto escrito coincide con lo esperado, restaura lo perdido si el campo
   borra de menos o de más y retira lo insertado si el host conservó una región más
   ancha. Si ves `Por cuertocierto` o restos al tocar un chip, comprueba que la
-  versión instalada es `0.2.0-blood` (`versionCode 37`).
+  versión instalada es `0.2.1-blood` (`versionCode 38`).
 - **Tecleo con bloqueos o letras perdidas**: corregido en `0.1.28-blood`; la
   promoción al diccionario se hace en segundo plano (el hilo del teclado no espera
   al motor ni al disco) y los callbacks atrasados u offsets obsoletos del campo ya
   no descartan la composición válida. Si notas pausas o letras perdidas, comprueba
-  que la versión instalada es `0.2.0-blood` (`versionCode 37`).
+  que la versión instalada es `0.2.1-blood` (`versionCode 38`).
 - **Tecleo con pausas con trazas activas o al borrar**: mejorado en `0.1.29-blood`;
   las lecturas del campo se reutilizan por accion (sin lecturas extra con trazas),
   la selección se pide acotada (sin ventanas de 1 M), el ack de selección propio es
   fast path y el aprendizaje/diagnóstico/trazas escriben en segundo plano sin
   bloquear el hilo del teclado. Si notas pausas al escribir, comprueba que la
-  versión instalada es `0.2.0-blood` (`versionCode 37`).
+  versión instalada es `0.2.1-blood` (`versionCode 38`).
 - **Chip de prefijo igual a la palabra escrita**: corregido en `0.1.30-blood`; la
   franja ya no muestra ningun chip `PREFIX` igual a la palabra tecleada (el motor
   puede repetir la palabra exacta en `P`) y, con composicion activa, un `PREFIX`
@@ -954,8 +997,8 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   predicciones `PREFIX` (incluidas tildes o erratas que no extienden la palabra)
   siguen insertando con composicion activa como en `0.1.29`, y sin composicion solo
   se reemplaza la palabra si el chip la extiende estrictamente. Si ves un chip que
-  repite el texto, comprueba que la version instalada es `0.2.0-blood`
-  (`versionCode 37`).
+  repite el texto, comprueba que la version instalada es `0.2.1-blood`
+  (`versionCode 38`).
 - **Subrayado rojo en el texto de otra app**: solo está garantizado en la franja
   del teclado (ondulado rojo). En el texto del host la app envía `UnderlineSpan` y
   `ForegroundColorSpan` con el color de peligro del tema, pero Android no da a un
@@ -1005,8 +1048,8 @@ export ANDROID_HOME=/opt/android-sdk   # o crea local.properties con sdk.dir=...
 
 La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 4.13.2; despues puedes anadir `--offline`. Resultado esperado: `BUILD SUCCESSFUL`,
-43 suites y 1070 tests por variante (los mismos en Debug y Release), y
-`app/build/outputs/apk/debug/bloodboard-0.2.0-blood-debug.apk` (incluye
+48 suites y 1164 tests por variante (los mismos en Debug y Release), y
+`app/build/outputs/apk/debug/bloodboard-0.2.1-blood-debug.apk` (incluye
 `arm64-v8a` y un stub x86_64 para emulador).
 
 `assembleRelease` aplica R8 y shrink de recursos y exige la configuracion de firma
@@ -1017,9 +1060,13 @@ con v2/v3 por el mantenimiento del proyecto; no se incluye keystore ni contrasen
 en el repositorio. El APK 0.1.33-blood (`versionCode 34`) se verifico reproducible
 byte a byte en una copia limpia (`./gradlew clean :app:assembleDebug
 :app:assembleRelease --offline --no-build-cache --rerun-tasks`) y se publico como
-asset del release `v0.1.0`. Para `0.2.0-blood` (`versionCode 37`) no se ha
-rehecho la comprobacion de rebuild limpio byte-identico; hashes verificados en
-"Mediciones reales".
+asset del release `v0.1.0`. El APK 0.2.1-blood (`versionCode 38`) tambien se
+verifico reproducible byte a byte en una copia limpia (sin `build/`, `app/build/`,
+`.gradle/` ni `.kotlin/`, con `./gradlew :app:assembleRelease --offline
+--no-build-cache --rerun-tasks`): el APK release y `mapping.txt` salen identicos a
+los publicados (hashes en "Mediciones reales"). Para `0.2.0-blood` (`versionCode 37`)
+no se ha rehecho la comprobacion de rebuild limpio byte-identico; hashes verificados
+en "Mediciones reales".
 
 ### Reconstruir `libblood_jni.so` (NDK)
 
@@ -1070,8 +1117,13 @@ app/src/main/assets/catalog.json                catalogo de packs embebido
 app/src/main/assets/licenses/                   textos OFL y CC BY 2.0 FR
 app/src/main/jniLibs/arm64-v8a/                 libteclado_blood.so (motor) y libblood_jni.so
 app/src/debug/                                  DebugActivity y stub x86_64 para emulador
-app/src/test/                                   tests JVM (JUnit 4), 43 suites / 1070 tests
+app/src/test/                                   tests JVM (JUnit 4), 48 suites / 1164 tests
                                                 (incluye EditorSessionTest.kt,
+                                                InstalledKnownWordsTest.kt,
+                                                PackSelectionTest.kt,
+                                                SpacePickerTest.kt,
+                                                SettingsPackRowsTest.kt,
+                                                SettingsTokensTest.kt,
                                                 SentenceTypingTest.kt,
                                                 SuggestionPolicyTest.kt,
                                                 WordSessionTest.kt,
@@ -1304,6 +1356,27 @@ propias de carga de packs, evaluacion y latencia host.
 
 ### Mediciones reales (2027-01-01; lib y tests del core del 2027-01-01)
 
+- APK release 0.2.1-blood: **1377993 bytes** (objetivo <= 2 MB cumplido, 1.31 MiB,
+  sin diccionarios dentro), 42 entradas en el zip, 1 dex (`classes.dex` 477136
+  bytes, SHA-256
+  `2a56eaabaef669c9e28bc75f9f0a33ae7df9acff6effbf50b8c6c6d75006681f`), firmada
+  v2/v3 (`apksigner verify --min-sdk-version 26 --verbose` da v2 y v3 true),
+  `zipalign -c -v 4` correcto en release y debug, 0 permisos (`aapt2 dump
+  permissions` solo `package: primigenum.blood.keyboard`), `aapt2 dump badging`
+  `versionCode='38' versionName='0.2.1-blood'`, minSdk 28, targetSdk 35, `ime`,
+  `arm64-v8a`; sin packs, sin `DebugActivity` y sin `classes2.dex`; SHA-256
+  `af1b4bfd14e2905b873018716ef9945313e01bb88c55c29daee9762925334fcd`, copia local
+  `bloodboard-0.2.1-blood.apk` en la raiz del proyecto (en desarrollo, no
+  publicado); `mapping.txt`: 3703570 bytes, SHA-256
+  `c23369bfd24cb443ed672a2b0766a4247258911220a0669e16283885144b8300`; hashes de
+  `libteclado_blood.so` `a73e91dd…` 472440 bytes, `libblood_jni.so` `5c163372…`
+  13568 bytes y `catalog.json` `65733384…` 1848 bytes identicos a los del APK
+  0.2.0 y a `AGENTS.md`.
+- APK debug 0.2.1-blood: 4971872 bytes, SHA-256
+  `69c4743ddfda68079d76c5c7ca340a1b7bc066963edc3b2406d3e65dcccf380a` (45 entradas,
+  3 dex: `classes.dex` 2626000 bytes, `classes2.dex` 11764 bytes, `classes3.dex`
+  1266692 bytes; `arm64-v8a` con `libteclado_blood.so` 472440 bytes `a73e91dd…` y
+  stub x86_64 `libteclado_blood.so` 5160 bytes / `libblood_jni.so` 12624 bytes).
 - APK release 0.2.0-blood: **1327561 bytes** (objetivo <= 2 MB, sin diccionarios
   dentro), 42 entradas en el zip, 1 dex (`classes.dex` 428544 bytes, SHA-256
   `0268585ad1634d6734adf47a2c8b1fa53c338ca602665b233bb1d5cef9cf334f`), firmada
@@ -1341,9 +1414,10 @@ propias de carga de packs, evaluacion y latencia host.
   publicados en `v0.2.4` (ES) y `v0.2.0` (EN/RU); hashes de los zips `b51ddfe6…`,
   `afe1bb9e…`, `3e3a1c56…`; la evaluacion carga ES 25509 palabras / 134542
   n-gramas, EN 31383 / 129779 y RU 55361 / 78152.
-- Tests JVM: **43 suites, 1070 tests en Debug** (0 fallos, 0 omitidos; `--rerun-tasks`;
-  desglose por suite en los XML de `app/build/test-results/`; Release no
-  re-ejecutado en esta ronda). Tests del core Blood: **91/91** (0 fallos; detalle en
+- Tests JVM: **48 suites, 1164 tests por variante** en Debug y Release (0 fallos,
+  0 errores, 0 omitidos; `--rerun`; desglose por suite en los XML de
+  `app/build/test-results/testDebugUnitTest` y
+  `app/build/test-results/testReleaseUnitTest`). Tests del core Blood: **91/91** (0 fallos; detalle en
   el repo del core), lint 0.
 - Evaluacion del motor: **285/285** casos (ES **182/182** con `prefix` 20/20,
   `next_words` 18/18, `autocorrect` 24/24, `segment` 5/5, `suggest_ex` 71/71,

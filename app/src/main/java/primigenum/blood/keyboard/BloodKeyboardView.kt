@@ -37,7 +37,21 @@ class BloodKeyboardView(
         /** Absolute index in the active unknown-word menu (candidate or ADD_WORD). */
         fun onWordMenuItemSelected(index: Int) {}
 
-        fun onRequestNextInputMethod()
+        /** Long press on the spacebar; the service decides between pack picker and IME picker. */
+        fun onSpaceLongPress()
+
+        /** Long press on the language key; the service opens the IME picker when another IME exists. */
+        fun onLanguageKeyLongPress() {}
+
+        /** A pack row of the spacebar picker was tapped; [packId] is installed and enabled. */
+        fun onSpacePickerPackSelected(packId: String) {}
+
+        /** The switch-keyboard row of the spacebar picker was tapped. */
+        fun onSpacePickerSwitchIme() {}
+
+        /** Any modal overlay (word menu or pack picker) opened or closed; refreshes the insets. */
+        fun onModalOverlayVisibilityChanged(open: Boolean) {}
+
         fun onSettingsRequested()
         fun onSwitchLanguage()
 
@@ -121,6 +135,19 @@ class BloodKeyboardView(
     private var wordMenu: UnknownWordState? = null
     private var wordMenuUi: WordMenuUiState = WordMenuUiState.CLOSED
     private var wordMenuPointerId: Int? = null
+    private var spacePickerUi: SpacePickerUiState = SpacePickerUiState.CLOSED
+    private var spacePickerRows: List<SpacePickerRow> = emptyList()
+    private var spacePickerPointerId: Int? = null
+    // Pointer whose long press opened the picker; its remaining events are swallowed
+    // until it lifts so the finger that triggered the overlay never selects a row.
+    private var spacePickerTriggerId: Int? = null
+    private var pendingSpacePickerTriggerId: Int? = null
+    private var spacePickerLayoutCache: SpacePickerLayout? = null
+    private var spacePickerLayoutRows: Int = -1
+    private var spacePickerLayoutWidth: Int = -1
+    private var spacePickerLayoutHeight: Int = -1
+    private var spacePickerLabelKey: Int? = null
+    private var spacePickerLabels: List<String> = emptyList()
     private var addWordNotice: AddWordNotice? = null
     private var noticePointerId: Int? = null
     private var noticeCacheConfirmation: String = ""
@@ -204,6 +231,14 @@ class BloodKeyboardView(
         textAlign = Paint.Align.LEFT
         typeface = typefaces.bodyMedium
     }
+    private val checkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val spacePickerRowPadX = 12f * density
+    private val spacePickerCheckWidth = 18f * density
+    private val spacePickerCheckGap = 6f * density
     private val rect = RectF()
     private val localKeyRect = RectF()
     private val keyPath = Path()
@@ -302,8 +337,9 @@ class BloodKeyboardView(
             changed = true
         }
         if (changed) {
-            // Any visible settings change resets the modal menu and its pressed state.
+            // Any visible settings change resets the modal overlays and pressed state.
             resetWordMenu("strip_change")
+            resetSpacePicker()
             invalidate()
         }
     }
@@ -357,6 +393,7 @@ class BloodKeyboardView(
         stripWordCacheViewWidth = -1
         stripWordLayout = null
         resetWordMenu("strip_change")
+        resetSpacePicker()
         val strip = activePointers.firstOfKind(PointerKind.STRIP)
         if (strip != null) {
             removePointer(strip)
@@ -410,6 +447,26 @@ class BloodKeyboardView(
         menuCacheKey = null
     }
 
+    private fun resetSpacePicker() {
+        setSpacePickerUi(SpacePickerInteraction.close())
+        spacePickerRows = emptyList()
+        spacePickerPointerId = null
+        spacePickerTriggerId = null
+        pendingSpacePickerTriggerId = null
+        spacePickerLayoutCache = null
+        spacePickerLayoutRows = -1
+        spacePickerLayoutWidth = -1
+        spacePickerLayoutHeight = -1
+        spacePickerLabelKey = null
+        spacePickerLabels = emptyList()
+    }
+
+    private fun setSpacePickerUi(next: SpacePickerUiState) {
+        val wasOpen = spacePickerUi.open
+        spacePickerUi = next
+        if (wasOpen != next.open) listener.onModalOverlayVisibilityChanged(next.open)
+    }
+
     private fun updateWordMenuUi(next: WordMenuUiState, reason: String = "other", origin: String? = null) {
         val wasOpen = wordMenuUi.open
         wordMenuUi = next
@@ -457,8 +514,11 @@ class BloodKeyboardView(
     /** Transparent area above the keyboard where the unknown-word panel is drawn. */
     private fun headroomHeight(): Int = (height - keyboardHeight()).coerceAtLeast(0)
 
-    /** Whether the modal unknown-word menu is open; drives the window touchable region. */
+    /** Whether the modal unknown-word menu is open. */
     fun wordMenuOpen(): Boolean = wordMenuUi.open
+
+    /** Whether any modal overlay is open; drives the window touchable region. */
+    fun modalOverlayOpen(): Boolean = wordMenuUi.open || spacePickerUi.open
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -473,6 +533,13 @@ class BloodKeyboardView(
                 invalidate()
             } else if (layout.scrollOffset != wordMenuUi.scrollOffset) {
                 updateWordMenuUi(wordMenuUi.copy(scrollOffset = layout.scrollOffset))
+                invalidate()
+            }
+        }
+        if (spacePickerUi.open) {
+            val layout = spacePickerLayout(spacePickerRows.size)
+            if (!SpacePickerGeometry.isUsable(layout)) {
+                resetSpacePicker()
                 invalidate()
             }
         }
@@ -532,6 +599,7 @@ class BloodKeyboardView(
         cancelPressReveal()
         animatePressScale(1f)
         resetWordMenu(reason)
+        resetSpacePicker()
     }
 
     private fun cancelPointerTasks(gesture: PointerGesture) {
@@ -638,6 +706,7 @@ class BloodKeyboardView(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (wordMenuUi.open) return handleWordMenuTouch(event)
+        if (spacePickerUi.open) return handleSpacePickerTouch(event)
         val headroom = headroomHeight().toFloat()
         if (headroom <= 0f) return handleKeyboardTouch(event)
         // Keyboard routing works in keyboard-local coordinates; the head-room sits at
@@ -880,10 +949,18 @@ class BloodKeyboardView(
                         override fun run() {
                             if (activePointers.get(pointerId) !== gesture) return
                             val anchor = gesture.key ?: return
-                            if (anchor.key.id != KeyboardController.KEY_SPACE) return
+                            val isSpace = anchor.key.id == KeyboardController.KEY_SPACE
+                            val isLanguage = anchor.key.action == KeyAction.SWITCH_LANGUAGE
+                            if (!isSpace && !isLanguage) return
                             gesture.spaceLongPressFired = true
                             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                            listener.onRequestNextInputMethod()
+                            if (isSpace) {
+                                pendingSpacePickerTriggerId = pointerId
+                                listener.onSpaceLongPress()
+                                if (!spacePickerUi.open) pendingSpacePickerTriggerId = null
+                            } else {
+                                listener.onLanguageKeyLongPress()
+                            }
                             invalidate()
                         }
                     }
@@ -993,6 +1070,136 @@ class BloodKeyboardView(
             }
             PointerKind.KEY, PointerKind.SPACE -> finishKeyGesture(gesture, x, y)
         }
+    }
+
+    /**
+     * Opens the pack picker overlay with the rows delivered by the service. An empty list
+     * or a head-room too short for one row leaves the picker closed; opening drops any
+     * live key gesture and remembers the long-press pointer whose tail must be ignored.
+     */
+    fun showSpacePicker(rows: List<SpacePickerRow>) {
+        val trigger = pendingSpacePickerTriggerId
+        pendingSpacePickerTriggerId = null
+        if (rows.isEmpty()) return
+        val layout = spacePickerLayout(rows.size)
+        if (!SpacePickerGeometry.isUsable(layout)) return
+        clearGesture()
+        spacePickerRows = rows
+        spacePickerPointerId = null
+        spacePickerTriggerId = trigger
+        spacePickerLabelKey = null
+        setSpacePickerUi(SpacePickerInteraction.open())
+        invalidate()
+    }
+
+    /** Modal touch handling for the open pack picker; the trigger pointer tail is swallowed. */
+    private fun handleSpacePickerTouch(event: MotionEvent): Boolean {
+        val trigger = spacePickerTriggerId
+        if (trigger != null) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_CANCEL -> {
+                    spacePickerTriggerId = null
+                    dispatchSpacePickerTouch(SpacePickerTouchPhase.CANCEL, event.x, event.y)
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                    if (event.getPointerId(event.actionIndex) == trigger) {
+                        spacePickerTriggerId = null
+                    }
+                    return true
+                }
+                else -> return true
+            }
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (spacePickerPointerId != null) return true
+                val pointerId = event.getPointerId(event.actionIndex)
+                spacePickerPointerId = pointerId
+                dispatchSpacePickerTouch(
+                    SpacePickerTouchPhase.DOWN,
+                    event.getX(event.actionIndex),
+                    event.getY(event.actionIndex),
+                )
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> return true
+            MotionEvent.ACTION_MOVE -> {
+                val pointerId = spacePickerPointerId ?: return true
+                val index = event.findPointerIndex(pointerId)
+                if (index < 0) return true
+                dispatchSpacePickerTouch(SpacePickerTouchPhase.MOVE, event.getX(index), event.getY(index))
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                val index = event.actionIndex
+                val pointerId = event.getPointerId(index)
+                if (spacePickerPointerId != null && pointerId != spacePickerPointerId) return true
+                dispatchSpacePickerTouch(SpacePickerTouchPhase.UP, event.getX(index), event.getY(index))
+                spacePickerPointerId = null
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                dispatchSpacePickerTouch(SpacePickerTouchPhase.CANCEL, event.x, event.y)
+                spacePickerPointerId = null
+                return true
+            }
+            else -> return true
+        }
+    }
+
+    private fun dispatchSpacePickerTouch(phase: SpacePickerTouchPhase, x: Float, y: Float) {
+        if (!spacePickerUi.open) return
+        val layout = spacePickerLayout(spacePickerRows.size)
+        if (!SpacePickerGeometry.isUsable(layout)) {
+            resetSpacePicker()
+            invalidate()
+            return
+        }
+        val outcome = SpacePickerInteraction.dispatch(spacePickerUi, phase, layout, x, y)
+        if (!outcome.consumed) return
+        setSpacePickerUi(outcome.state)
+        if (!outcome.state.open) {
+            spacePickerPointerId = null
+            spacePickerTriggerId = null
+        }
+        when (val action = outcome.action) {
+            SpacePickerTouchAction.None -> Unit
+            is SpacePickerTouchAction.SelectRow -> {
+                val row = spacePickerRows.getOrNull(action.index)
+                if (row != null) {
+                    when (row.kind) {
+                        SpacePickerRowKind.PACK -> row.packId?.let { listener.onSpacePickerPackSelected(it) }
+                        SpacePickerRowKind.SWITCH_IME -> listener.onSpacePickerSwitchIme()
+                    }
+                }
+            }
+        }
+        invalidate()
+    }
+
+    private fun spacePickerLayout(rowCount: Int): SpacePickerLayout {
+        val headroom = headroomHeight()
+        if (width <= 0 || headroom <= 0 || rowCount <= 0) return SpacePickerGeometry.empty()
+        val cached = spacePickerLayoutCache
+        if (cached != null &&
+            spacePickerLayoutRows == rowCount &&
+            spacePickerLayoutWidth == width &&
+            spacePickerLayoutHeight == headroom
+        ) {
+            return cached
+        }
+        val layout = SpacePickerGeometry.layout(
+            rowCount = rowCount,
+            viewWidth = width.toFloat(),
+            headroomHeight = headroom.toFloat(),
+            density = density,
+        )
+        spacePickerLayoutCache = layout
+        spacePickerLayoutRows = rowCount
+        spacePickerLayoutWidth = width
+        spacePickerLayoutHeight = headroom
+        return layout
     }
 
     /**
@@ -1107,6 +1314,14 @@ class BloodKeyboardView(
                 resetWordMenu("other")
             } else {
                 drawWordMenu(canvas, layout, menu, wordMenuUi)
+            }
+        }
+        if (spacePickerUi.open) {
+            val layout = spacePickerLayout(spacePickerRows.size)
+            if (!SpacePickerGeometry.isUsable(layout)) {
+                resetSpacePicker()
+            } else {
+                drawSpacePicker(canvas, layout)
             }
         }
     }
@@ -1954,6 +2169,103 @@ class BloodKeyboardView(
             rowIndex++
         }
         menuRowLabels = labels
+    }
+
+    /**
+     * Draws the pack picker overlay: rounded panel, one row per enabled pack (active in
+     * bold with a check mark) and the switch-keyboard row below a theme divider.
+     */
+    private fun drawSpacePicker(canvas: Canvas, layout: SpacePickerLayout) {
+        val panel = layout.panel
+        if (panel.width <= 0f || panel.height <= 0f) return
+        rect.set(panel.left, panel.top, panel.right, panel.bottom)
+        fillPaint.color = palette.popupBackground
+        canvas.drawRoundRect(rect, windowCornerRadius, windowCornerRadius, fillPaint)
+        strokePaint.color = palette.popupBorder
+        strokePaint.strokeWidth = 1.5f * density
+        canvas.drawRoundRect(rect, windowCornerRadius, windowCornerRadius, strokePaint)
+        strokePaint.strokeWidth = strokeWidth
+        updateSpacePickerLabels(layout)
+        val pressedRow = spacePickerUi.pressedRow
+        val gap = SpacePickerGeometry.GAP_DP * density
+        var index = 0
+        while (index < layout.rows.size) {
+            val row = layout.rows[index]
+            val item = spacePickerRows.getOrNull(index)
+            if (item?.kind == SpacePickerRowKind.SWITCH_IME) {
+                val lineY = row.top - gap / 2f
+                rect.set(row.left, lineY - strokeWidth / 2f, row.right, lineY + strokeWidth / 2f)
+                fillPaint.color = palette.stripDivider
+                canvas.drawRect(rect, fillPaint)
+            }
+            val pressed = pressedRow == index
+            if (pressed) {
+                rect.set(
+                    row.left + strokeWidth,
+                    row.top + strokeWidth,
+                    row.right - strokeWidth,
+                    row.bottom - strokeWidth,
+                )
+                fillPaint.color = palette.popupSelectedFill
+                canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
+            }
+            if (item != null) {
+                val color = if (pressed) palette.popupSelectedText else palette.popupText
+                val label = spacePickerLabels.getOrNull(index) ?: item.label
+                menuTextPaint.typeface = if (item.active) typefaces.bodyBold else typefaces.bodyMedium
+                menuTextPaint.textSize = menuRowTextSize
+                menuTextPaint.textAlign = Paint.Align.LEFT
+                menuTextPaint.color = color
+                if (label.isNotEmpty() && row.height > 0f) {
+                    val baseline = row.top + row.height / 2f -
+                        (menuTextPaint.ascent() + menuTextPaint.descent()) / 2f
+                    canvas.drawText(label, row.left + spacePickerRowPadX, baseline, menuTextPaint)
+                }
+                if (item.active) drawSpacePickerCheck(canvas, row, color)
+            }
+            index++
+        }
+    }
+
+    private fun drawSpacePickerCheck(canvas: Canvas, row: KeyRect, color: Int) {
+        val size = minOf(12f * density, row.height * 0.3f)
+        if (!(size > 0f)) return
+        val centerX = row.right - spacePickerRowPadX - spacePickerCheckWidth / 2f
+        val centerY = row.top + row.height / 2f
+        keyPath.reset()
+        keyPath.moveTo(centerX - 0.38f * size, centerY + 0.02f * size)
+        keyPath.lineTo(centerX - 0.1f * size, centerY + 0.3f * size)
+        keyPath.lineTo(centerX + 0.4f * size, centerY - 0.32f * size)
+        checkPaint.color = color
+        checkPaint.strokeWidth = 1.8f * density
+        canvas.drawPath(keyPath, checkPaint)
+    }
+
+    private fun updateSpacePickerLabels(layout: SpacePickerLayout) {
+        val rowWidth = layout.rows.firstOrNull()?.width ?: 0f
+        if (rowWidth <= 0f) {
+            spacePickerLabels = emptyList()
+            return
+        }
+        var hash = 1
+        for (row in spacePickerRows) {
+            hash = 31 * hash + row.kind.ordinal
+            hash = 31 * hash + row.label.hashCode()
+            hash = 31 * hash + if (row.active) 1 else 0
+        }
+        val key = 31 * hash + rowWidth.toBits()
+        if (spacePickerLabelKey == key) return
+        spacePickerLabelKey = key
+        val available = (rowWidth - 2f * spacePickerRowPadX - spacePickerCheckWidth - spacePickerCheckGap)
+            .coerceAtLeast(0f)
+        val measure: (String) -> Float = { candidate -> menuTextPaint.measureText(candidate) }
+        val labels = ArrayList<String>(spacePickerRows.size)
+        for (row in spacePickerRows) {
+            menuTextPaint.typeface = if (row.active) typefaces.bodyBold else typefaces.bodyMedium
+            menuTextPaint.textSize = menuRowTextSize
+            labels.add(WordTextFit.fit(row.label, available, measure))
+        }
+        spacePickerLabels = labels
     }
 
     private fun drawCenteredTextBounds(

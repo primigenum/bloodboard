@@ -65,12 +65,17 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     private var catalog: Catalog? = null
     private var activePack: InstalledPack? = null
     private var packRules: PackRules? = null
+    // Last applied installed-pack digest and multi-pack known-word index; reused by
+    // preparePack when no installed pack signature changed.
+    private var installedKnownDigest: String? = null
+    private var installedKnownIndex: InstalledKnownWords? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var destroyed = false
     private var startupExecutor: ExecutorService? = null
     private var startupGeneration = 0L
     private var packScanInFlight = false
-    private var pendingPackId: String? = null
+    // Selection (requested active pack + enabled set) the pending preparation resolves.
+    private var pendingSelection: PackSelection.State? = null
     // Language key presses before the initial catalog/pack preparation completes.
     private var pendingLanguageSwitch = false
     private var shownChips: List<SuggestionChip?> = emptyList()
@@ -335,12 +340,13 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         null
     }
 
-    private fun startEngine(installed: InstalledPack?, rules: PackRules?) {
+    private fun startEngine(installed: InstalledPack?, rules: PackRules?, extraKnown: InstalledKnownWords?) {
         packRules = rules
         val bloodEngine = BloodEngine(
             postToMain = { runnable -> mainHandler.post(runnable) },
             onDiag = { event, value, detail -> recordDiag(event, value, detail) },
         )
+        bloodEngine.setExtraKnownWords(extraKnown)
         engine = bloodEngine
         personalizationSync.bind(bloodEngine)
         suggestionEngine = object : SuggestionEngine {
@@ -373,6 +379,8 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         val catalog: Catalog?,
         val installed: InstalledPack?,
         val rules: PackRules?,
+        val installedDigest: String,
+        val extraKnown: InstalledKnownWords?,
     )
 
     /**
@@ -384,42 +392,83 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     private fun schedulePackPreparation(initial: Boolean) {
         val executor = startupExecutor ?: return
         val token = ++startupGeneration
-        val packId = settings.activePack
+        val selection = PackSelection.State(settings.activePack, settings.enabledPackIds)
         val baseCatalog = if (initial) null else catalog
+        val knownDigest = installedKnownDigest
+        val knownIndex = installedKnownIndex
         packScanInFlight = true
-        pendingPackId = packId
+        pendingSelection = selection
         try {
             executor.execute {
-                val prepared = preparePack(baseCatalog, packId)
+                val prepared = preparePack(
+                    baseCatalog,
+                    selection.activePack,
+                    selection.enabledPackIds,
+                    knownDigest,
+                    knownIndex,
+                )
                 mainHandler.post { applyPackPreparation(token, initial, prepared) }
             }
         } catch (_: Throwable) {
             // Executor rejected (shutdown): keep the current state without a scan.
             if (token == startupGeneration) {
                 packScanInFlight = false
-                pendingPackId = null
+                pendingSelection = null
             }
         }
     }
 
-    private fun preparePack(baseCatalog: Catalog?, packId: String?): PackPreparation {
+    private fun preparePack(
+        baseCatalog: Catalog?,
+        requestedActiveId: String?,
+        enabledIds: Set<String>,
+        previousKnownDigest: String?,
+        previousKnownIndex: InstalledKnownWords?,
+    ): PackPreparation {
         val loadedCatalog = baseCatalog ?: loadCatalog()
-        val installed = try {
-            loadedCatalog?.let { PackStore.findInstalled(filesDir, it, packId) }
+        var installed: InstalledPack? = null
+        var digest = ""
+        var extraKnown: InstalledKnownWords? = null
+        try {
+            if (loadedCatalog != null) {
+                val installedPacks = PackStore.installedPacks(filesDir, loadedCatalog)
+                // Resolve the pack to load from settings, installed packs and catalog
+                // order so stale active_pack state can never load a disabled pack.
+                val resolvedId = PackSelection.resolveActive(
+                    installedPacks.map { it.id },
+                    loadedCatalog.packs.map { it.id },
+                    enabledIds,
+                    requestedActiveId,
+                )
+                installed = installedPacks.firstOrNull { it.id == resolvedId }
+                digest = installedPacksDigest(installedPacks)
+                extraKnown = if (digest == previousKnownDigest && previousKnownIndex != null) {
+                    previousKnownIndex
+                } else {
+                    InstalledKnownWords.fromPackDirectories(installedPacks.map { it.dir })
+                }
+            }
         } catch (_: Throwable) {
-            null
+            installed = null
+            digest = ""
+            extraKnown = null
         }
         val rules = installed?.let { PackRules.load(File(it.dir, PackRules.RULES_FILE)) }
-        return PackPreparation(loadedCatalog, installed, rules)
+        return PackPreparation(loadedCatalog, installed, rules, digest, extraKnown)
     }
 
     private fun applyPackPreparation(token: Long, initial: Boolean, prepared: PackPreparation) {
         if (destroyed || token != startupGeneration) return
         packScanInFlight = false
-        pendingPackId = null
+        pendingSelection = null
+        // Keep the persisted active pack in step with the resolved one; stale or
+        // inconsistent settings (e.g. a disabled active pack) are corrected here.
+        prepared.installed?.id?.let { persistActivePack(it) }
         if (initial) {
             catalog = prepared.catalog
-            startEngine(prepared.installed, prepared.rules)
+            installedKnownDigest = prepared.installedDigest
+            installedKnownIndex = prepared.extraKnown
+            startEngine(prepared.installed, prepared.rules, prepared.extraKnown)
             retryPendingLanguageSwitch()
             return
         }
@@ -427,8 +476,11 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         val installed = prepared.installed
         if (installed?.signature == activePack?.signature && installed?.layout == activePack?.layout) {
             keyboardView?.setHasDictionary(installed != null)
+            applyInstalledKnownWords(prepared)
             return
         }
+        installedKnownDigest = prepared.installedDigest
+        installedKnownIndex = prepared.extraKnown
         clearAddWordNotice()
         flushLearning()
         learning?.resetForPackChange()
@@ -443,8 +495,26 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         renderSuggestions()
         keyboardView?.setLayout(installed?.layout ?: LayoutRegistry.FALLBACK_ID)
         keyboardView?.resetState()
-        startEngine(installed, prepared.rules)
+        startEngine(installed, prepared.rules, prepared.extraKnown)
         refreshAutoCapitalize()
+    }
+
+    // Installed packs can change while the active pack stays the same (importing or
+    // deleting another language). Swapping the first-known index in place keeps the
+    // engine and active pack, but clears cached known flags and refreshes what is shown.
+    private fun applyInstalledKnownWords(prepared: PackPreparation) {
+        val previousDigest = installedKnownDigest
+        val previousIndex = installedKnownIndex
+        installedKnownDigest = prepared.installedDigest
+        installedKnownIndex = prepared.extraKnown
+        if (prepared.installedDigest == previousDigest && prepared.extraKnown === previousIndex) {
+            return
+        }
+        val bloodEngine = engine ?: return
+        bloodEngine.setExtraKnownWords(prepared.extraKnown)
+        session.invalidateRequestCache()
+        renderSuggestions()
+        requestSuggestions()
     }
 
     // Replays a language key press captured while catalog was still null. Clears the
@@ -462,10 +532,26 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
      * and resets the layout, composing region, word state, chips and capitalization.
      */
     private fun refreshPackIfChanged() {
-        // A pending preparation already covers this pack and will apply its result on
-        // main, so re-showing the keyboard while it runs must not queue a duplicate scan.
-        if (packScanInFlight && pendingPackId == settings.activePack) return
+        // A pending preparation already covers this selection and will apply its result
+        // on main, so re-showing the keyboard while it runs must not queue a duplicate scan.
+        val selection = PackSelection.State(settings.activePack, settings.enabledPackIds)
+        if (packScanInFlight && pendingSelection == selection) return
         schedulePackPreparation(initial = false)
+    }
+
+    /** Persists the resolved active pack; an already stored value is a no-op. */
+    private fun persistActivePack(packId: String) {
+        val updated = settings.copy(activePack = packId)
+        if (updated == settings) return
+        settings = updated
+        preferences?.save(settings)
+    }
+
+    /** Installed pack ids in catalog order; an unreadable pack is skipped, never fatal. */
+    private fun installedPackIds(currentCatalog: Catalog): List<String> = try {
+        PackStore.installedPacks(filesDir, currentCatalog).map { it.id }
+    } catch (_: Throwable) {
+        emptyList()
     }
 
     override fun onDestroy() {
@@ -486,7 +572,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         destroyed = true
         startupGeneration++
         packScanInFlight = false
-        pendingPackId = null
+        pendingSelection = null
         pendingLanguageSwitch = false
         flushLearning()
         learning?.close()
@@ -941,7 +1027,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         val view = keyboardView ?: return
         if (view.width <= 0 || view.height <= 0) return
         val windowInsets = ImeWindowGeometry.insets(
-            menuOpen = view.wordMenuOpen(),
+            menuOpen = view.modalOverlayOpen(),
             windowWidth = view.width,
             windowHeight = view.height,
             keyboardHeight = view.keyboardHeight(),
@@ -958,6 +1044,10 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     }
 
     override fun onWordMenuVisibilityChanged(open: Boolean) {
+        keyboardView?.requestLayout()
+    }
+
+    override fun onModalOverlayVisibilityChanged(open: Boolean) {
         keyboardView?.requestLayout()
     }
 
@@ -1206,7 +1296,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         } else if (!previous.suggestions) {
             renderSuggestions()
         }
-        if (loaded.activePack != previous.activePack) {
+        if (loaded.activePack != previous.activePack || loaded.enabledPackIds != previous.enabledPackIds) {
             refreshPackIfChanged()
         }
     }
@@ -1797,8 +1887,88 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
         learning?.flush(activePack?.id)
     }
 
-    override fun onRequestNextInputMethod() {
+    // Another IME counts as enabled only while the system lists more than this one.
+    private fun hasOtherEnabledIme(): Boolean =
+        getSystemService(InputMethodManager::class.java)
+            ?.enabledInputMethodList
+            ?.let { it.size > 1 } == true
+
+    private fun showImePicker() {
         getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
+    }
+
+    override fun onSpaceLongPress() {
+        val currentCatalog = catalog
+        val installedIds = currentCatalog?.let { installedPackIds(it) } ?: emptyList()
+        val catalogOrder = currentCatalog?.packs?.map { it.id } ?: emptyList()
+        val enabledIds = PackSelection.effectiveEnabled(
+            installedIds,
+            catalogOrder,
+            settings.enabledPackIds,
+            settings.activePack,
+        )
+        val hasOtherIme = hasOtherEnabledIme()
+        when (spaceLongPress(enabledIds.size, hasOtherIme)) {
+            SpaceLongPress.NONE -> Unit
+            SpaceLongPress.IME_PICKER -> showImePicker()
+            SpaceLongPress.PACK_PICKER, SpaceLongPress.PACK_PICKER_WITH_IME -> {
+                val names = currentCatalog?.packs?.associate { it.id to it.name } ?: emptyMap()
+                val activeId = PackSelection.resolveActive(
+                    installedIds,
+                    catalogOrder,
+                    settings.enabledPackIds,
+                    activePack?.id ?: settings.activePack,
+                )
+                val rows = SpacePicker.rows(
+                    enabledIds = enabledIds,
+                    names = names,
+                    activePackId = activeId,
+                    includeSwitchIme = hasOtherIme,
+                    switchImeLabel = getString(R.string.space_picker_switch_ime),
+                )
+                keyboardView?.showSpacePicker(rows)
+            }
+        }
+    }
+
+    override fun onLanguageKeyLongPress() {
+        when (languageKeyLongPress(hasOtherEnabledIme())) {
+            LanguageKeyLongPress.IME_PICKER -> showImePicker()
+            LanguageKeyLongPress.NONE -> Unit
+        }
+    }
+
+    override fun onSpacePickerPackSelected(packId: String) {
+        activatePackFromPicker(packId)
+    }
+
+    override fun onSpacePickerSwitchIme() {
+        showImePicker()
+    }
+
+    // Pack picker selection: activating the current pack is a no-op; any other enabled
+    // pack becomes active through the same persistence and refresh path as onSwitchLanguage.
+    private fun activatePackFromPicker(packId: String) {
+        val currentCatalog = catalog ?: return
+        val installedIds = installedPackIds(currentCatalog)
+        val order = currentCatalog.packs.map { it.id }
+        val activeId = PackSelection.resolveActive(
+            installedIds,
+            order,
+            settings.enabledPackIds,
+            activePack?.id ?: settings.activePack,
+        )
+        if (packId == activeId) return
+        val enabledIds = PackSelection.effectiveEnabled(
+            installedIds,
+            order,
+            settings.enabledPackIds,
+            settings.activePack,
+        )
+        if (packId !in enabledIds) return
+        clearAddWordNotice()
+        persistActivePack(packId)
+        refreshPackIfChanged()
     }
 
     override fun onSwitchLanguage() {
@@ -1810,14 +1980,22 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             pendingLanguageSwitch = true
             return
         }
-        val currentId = activePack?.id ?: settings.activePack
-        val nextId = PackStore.nextActiveId(filesDir, currentCatalog, currentId) ?: return
-        val updated = settings.copy(activePack = nextId)
-        if (updated != settings) {
-            settings = updated
-            preferences?.save(settings)
-        }
-        if (nextId == activePack?.id) return
+        val installedIds = installedPackIds(currentCatalog)
+        val order = currentCatalog.packs.map { it.id }
+        val currentId = PackSelection.resolveActive(
+            installedIds,
+            order,
+            settings.enabledPackIds,
+            activePack?.id ?: settings.activePack,
+        ) ?: return
+        val nextId = PackSelection.nextEnabledId(
+            installedIds,
+            order,
+            settings.enabledPackIds,
+            currentId,
+        ) ?: return
+        if (nextId == currentId) return
+        persistActivePack(nextId)
         refreshPackIfChanged()
     }
 
