@@ -62,6 +62,56 @@ class SuggestionPolicyTest {
     }
 
     @Test
+    fun textContextKeepsTwoMaxLengthWordsWithinLookbehind() {
+        val max = TextContextParser.MAX_WORD_CHARS
+        val prev2 = "a".repeat(max)
+        val prev1 = "b".repeat(max)
+        val current = "c".repeat(max)
+        // A 64-char lookbehind truncates prev2; the window must deliver both words whole.
+        val boundary = TextContextParser.parse("$prev2 $prev1 ")
+        assertEquals("", boundary.currentWord)
+        assertEquals(prev1, boundary.lastWord)
+        assertEquals(prev2, boundary.prevWord)
+        assertFalse(boundary.wordOverflow)
+
+        val accented = TextContextParser.parse("${"é".repeat(max)} ${"ñ".repeat(max)}, ")
+        assertEquals("ñ".repeat(max), accented.lastWord)
+        assertEquals("é".repeat(max), accented.prevWord)
+
+        // Text beyond the window drops older words only, never the two nearest ones.
+        val older = TextContextParser.parse("${"x".repeat(200)} $prev2 $prev1 ")
+        assertEquals(prev1, older.lastWord)
+        assertEquals(prev2, older.prevWord)
+
+        // The window also holds a full current word next to two full previous words.
+        val typing = TextContextParser.parse("$prev2 $prev1 $current")
+        assertEquals(current, typing.currentWord)
+        assertEquals(prev1, typing.lastWord)
+        assertEquals(prev2, typing.prevWord)
+        assertFalse(typing.wordOverflow)
+    }
+
+    @Test
+    fun planCarriesFullPrevWordsAndKeepsOverflowBoundary() {
+        val max = TextContextParser.MAX_WORD_CHARS
+        val prev2 = "d".repeat(max)
+        val prev1 = "e".repeat(max)
+        val current = "f".repeat(max)
+        val context = TextContextParser.parse("$prev2 $prev1 $current")
+        assertEquals(
+            SuggestionRequest.ForWord(current, true, prev1, prev2),
+            SuggestionPolicy.plan(context, EditorFlags()),
+        )
+
+        val overflowWord = "g".repeat(max + 1)
+        val overflow = TextContextParser.parse("$prev2 $overflowWord")
+        assertTrue(overflow.wordOverflow)
+        assertEquals(max, overflow.currentWord.length)
+        assertEquals(prev2, overflow.lastWord)
+        assertEquals(SuggestionRequest.None, SuggestionPolicy.plan(overflow, EditorFlags()))
+    }
+
+    @Test
     fun editorFlagBitsMatchAndroidConstants() {
         assertEquals(0x00080000, EditorFlags.FLAG_NO_SUGGESTIONS)
         assertEquals(0x01000000, EditorFlags.FLAG_NO_PERSONALIZED_LEARNING)
@@ -617,10 +667,10 @@ class SuggestionPolicyTest {
         )
         assertEquals(
             listOf(
+                WordMenuItemKind.ADD_WORD to ChipOrigin.UNKNOWN,
                 WordMenuItemKind.CORRECTION to ChipOrigin.USER,
                 WordMenuItemKind.SPLIT to ChipOrigin.PACK,
                 WordMenuItemKind.PREFIX to ChipOrigin.LEARNED,
-                WordMenuItemKind.ADD_WORD to ChipOrigin.UNKNOWN,
                 WordMenuItemKind.DISMISS to ChipOrigin.UNKNOWN,
             ),
             menu.map { it.kind to it.origin },
@@ -851,7 +901,7 @@ class SuggestionPolicyTest {
             listOf("flurbadora", "flurbadores"),
             menu.filter { it.kind == WordMenuItemKind.PREFIX }.map { it.text },
         )
-        assertEquals(WordMenuItemKind.ADD_WORD, menu[menu.size - 2].kind)
+        assertEquals(WordMenuItemKind.ADD_WORD, menu[0].kind)
         assertEquals(WordMenuItemKind.DISMISS, menu.last().kind)
     }
 
@@ -1525,6 +1575,392 @@ class SuggestionPolicyTest {
                     previousTextMatches = true,
                 ),
             )
+        }
+    }
+
+    @Test
+    fun prefixChipEligibilityMatchesChipCommitDecide() {
+        val word = "hola"
+        val request = SuggestionRequest.ForWord(word, true)
+        val result = EngineResult(known = true, prefixes = prefixes("holas", "HOLAS", "hola", "cosas"))
+
+        // Over a committed word (no active composition) only strictly extending prefixes
+        // survive; anything ChipCommit.decide would ignore is never offered.
+        val committed = SuggestionPolicy.buildChips(request, result, compositionActive = false)
+        assertEquals(listOf("holas", "HOLAS"), committed.map { it.text })
+        assertTrue(committed.all { it.kind == SuggestionKind.PREFIX })
+        for (chip in committed) {
+            assertTrue(
+                ChipCommit.decide(
+                    request,
+                    chip,
+                    compositionActive = false,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ) is ChipTapDecision.Replace,
+            )
+        }
+        for (text in listOf("hola", "cosas")) {
+            val chip = SuggestionChip(text, SuggestionKind.PREFIX)
+            assertEquals(
+                ChipTapDecision.Ignore,
+                ChipCommit.decide(
+                    request,
+                    chip,
+                    compositionActive = false,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ),
+            )
+            assertEquals(
+                "prefix_not_extending",
+                ChipCommit.ignoreReason(
+                    request,
+                    chip,
+                    compositionActive = false,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ),
+            )
+        }
+
+        // With an active composition only the exact echo is unofferable; any other
+        // prefix prediction still inserts on tap.
+        val composing = SuggestionPolicy.buildChips(request, result, compositionActive = true)
+        assertEquals(listOf("holas", "HOLAS", "cosas"), composing.map { it.text })
+        for (chip in composing) {
+            assertEquals(
+                ChipTapDecision.Insert,
+                ChipCommit.decide(
+                    request,
+                    chip,
+                    compositionActive = true,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun wordMenuPrefixEligibilityFollowsCompositionState() {
+        val word = "Xkopr"
+        val request = SuggestionRequest.ForWord(word, true)
+        val result = EngineResult(
+            known = false,
+            complete = true,
+            prefixes = prefixes("XKOPR", "cosas", "xkopra"),
+        )
+
+        // Confirmed word (no active composition): equal-length case-insensitive echoes and
+        // unrelated prefixes are never rows because ChipCommit.decide ignores the tap.
+        val confirmed = SuggestionPolicy.buildWordMenu(request, result, compositionActive = false)
+        val confirmedPrefixes = confirmed.filter { it.kind == WordMenuItemKind.PREFIX }
+        assertEquals(listOf("xkopra"), confirmedPrefixes.map { it.text })
+        for (row in confirmedPrefixes) {
+            assertTrue(
+                ChipCommit.decide(
+                    request,
+                    SuggestionChip(row.text, SuggestionKind.PREFIX),
+                    compositionActive = false,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ) is ChipTapDecision.Replace,
+            )
+        }
+        for (text in listOf("XKOPR", "cosas")) {
+            assertEquals(
+                ChipTapDecision.Ignore,
+                ChipCommit.decide(
+                    request,
+                    SuggestionChip(text, SuggestionKind.PREFIX),
+                    compositionActive = false,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ),
+            )
+        }
+        val onlyIgnorable = SuggestionPolicy.buildWordMenu(
+            request,
+            EngineResult(known = false, complete = true, prefixes = prefixes("XKOPR")),
+            compositionActive = false,
+        )
+        assertTrue(onlyIgnorable.none { it.kind == WordMenuItemKind.PREFIX })
+        assertTrue(onlyIgnorable.any { it.kind == WordMenuItemKind.ADD_WORD })
+
+        // Active composition (menu while typing): unrelated predictions stay because
+        // decide inserts them; only the exact echo is dropped.
+        val composing = SuggestionPolicy.buildWordMenu(
+            request,
+            result,
+            compositionActive = true,
+        )
+        val composingPrefixes = composing.filter { it.kind == WordMenuItemKind.PREFIX }
+        assertEquals(listOf("XKOPR", "cosas", "xkopra"), composingPrefixes.map { it.text })
+        for (row in composingPrefixes) {
+            assertEquals(
+                ChipTapDecision.Insert,
+                ChipCommit.decide(
+                    request,
+                    SuggestionChip(row.text, SuggestionKind.PREFIX),
+                    compositionActive = true,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ),
+            )
+        }
+        assertTrue(
+            SuggestionPolicy.buildWordMenu(
+                request,
+                EngineResult(known = false, complete = true, prefixes = prefixes("Xkopr")),
+                compositionActive = true,
+            ).none { it.kind == WordMenuItemKind.PREFIX },
+        )
+    }
+
+    @Test
+    fun stripShowsOnlyPrefixesEligibleForCompositionState() {
+        val word = "Hola"
+        val request = SuggestionRequest.ForWord(word, true)
+        val result = EngineResult(known = true, prefixes = prefixes("Hola", "cosas", "holanda", "HOLANDA"))
+
+        // Production builds chips first with the session composition state; stripSlots and
+        // placeInSlots only lay them out, so no ignorable prefix ever reaches the strip.
+        val committed = SuggestionPolicy.buildChips(request, result, compositionActive = false)
+        assertEquals(listOf("holanda", "HOLANDA"), committed.map { it.text })
+        val committedSlots = stripSlots(committed)
+        assertEquals(
+            listOf(
+                SuggestionSlot.Chip(committed[1]),
+                SuggestionSlot.Chip(committed[0]),
+                SuggestionSlot.Empty,
+            ),
+            committedSlots,
+        )
+        assertEquals(
+            SuggestionPolicy.placeInSlots(committed),
+            committedSlots.map { (it as? SuggestionSlot.Chip)?.chip },
+        )
+        for (chip in committed) {
+            assertTrue(
+                ChipCommit.decide(
+                    request,
+                    chip,
+                    compositionActive = false,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ) is ChipTapDecision.Replace,
+            )
+        }
+
+        // Active composition keeps unrelated predictions (decide inserts) and drops only
+        // the exact echo.
+        val composing = SuggestionPolicy.buildChips(request, result, compositionActive = true)
+        assertEquals(listOf("cosas", "holanda", "HOLANDA"), composing.map { it.text })
+        assertEquals(
+            SuggestionPolicy.placeInSlots(composing),
+            stripSlots(composing).map { (it as? SuggestionSlot.Chip)?.chip },
+        )
+        for (chip in composing) {
+            assertEquals(
+                ChipTapDecision.Insert,
+                ChipCommit.decide(
+                    request,
+                    chip,
+                    compositionActive = true,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun unknownWordStripAndMenuOfferOnlyEligiblePrefixes() {
+        val word = "Xkopr"
+        val request = SuggestionRequest.ForWord(word, true)
+        val result = EngineResult(
+            known = false,
+            complete = true,
+            prefixes = prefixes("XKOPR", "cosas", "xkopra"),
+        )
+
+        // Typing (composition active): menu rows and strip quick chips insert on tap.
+        val typingChips = SuggestionPolicy.buildChips(request, result, compositionActive = true)
+        val typingMenu = SuggestionPolicy.buildWordMenu(request, result, compositionActive = true)
+        val typingSlots = stripSlots(typingChips, UnknownWordState(word, typingMenu))
+        assertEquals(SuggestionSlot.UnknownWord(word), typingSlots[0])
+        val typingVisible = typingSlots.drop(1).mapNotNull { (it as? SuggestionSlot.Chip)?.chip }
+            .filter { it.kind == SuggestionKind.PREFIX }
+        assertTrue(typingVisible.isNotEmpty())
+        for (chip in typingVisible) {
+            assertEquals(
+                ChipTapDecision.Insert,
+                ChipCommit.decide(
+                    request,
+                    chip,
+                    compositionActive = true,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ),
+            )
+        }
+        val typingRows = typingMenu.filter { it.kind == WordMenuItemKind.PREFIX }
+        assertEquals(listOf("XKOPR", "cosas", "xkopra"), typingRows.map { it.text })
+
+        // Committed word: strip and menu keep only the strict extension, so every shown
+        // PREFIX is one decide replaces in place.
+        val committedChips = SuggestionPolicy.buildChips(request, result, compositionActive = false)
+        val committedMenu = SuggestionPolicy.buildWordMenu(request, result, compositionActive = false)
+        val committedSlots = stripSlots(committedChips, UnknownWordState(word, committedMenu))
+        assertEquals(SuggestionSlot.UnknownWord(word), committedSlots[0])
+        val committedVisible = committedSlots.mapNotNull { (it as? SuggestionSlot.Chip)?.chip }
+            .filter { it.kind == SuggestionKind.PREFIX }
+        assertEquals(listOf("xkopra"), committedVisible.map { it.text })
+        for (chip in committedVisible) {
+            assertTrue(
+                ChipCommit.decide(
+                    request,
+                    chip,
+                    compositionActive = false,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ) is ChipTapDecision.Replace,
+            )
+        }
+        val committedRows = committedMenu.filter { it.kind == WordMenuItemKind.PREFIX }
+        assertEquals(listOf("xkopra"), committedRows.map { it.text })
+    }
+
+    @Test
+    fun chipCommitIgnoreReasonMatchesDecidePrecedence() {
+        val word = SuggestionRequest.ForWord("hola", true)
+        val prefixExtending = SuggestionChip("holas", SuggestionKind.PREFIX)
+        val prefixExact = SuggestionChip("hola", SuggestionKind.PREFIX)
+        val correction = SuggestionChip("hola2", SuggestionKind.CORRECTION)
+        val addWord = SuggestionChip("hola", SuggestionKind.ADD_WORD)
+        data class Case(
+            val label: String,
+            val request: SuggestionRequest,
+            val chip: SuggestionChip,
+            val compositionActive: Boolean,
+            val hasSelection: Boolean = false,
+            val cursorAtWordEnd: Boolean = true,
+            val midWord: Boolean = false,
+            val previousTextMatches: Boolean? = true,
+            val expected: String,
+        )
+        val cases = listOf(
+            Case("add word", word, addWord, compositionActive = true, expected = "other"),
+            Case(
+                "selection outranks prefix",
+                word,
+                prefixExact,
+                compositionActive = true,
+                hasSelection = true,
+                expected = "selection",
+            ),
+            Case("mid word", word, correction, compositionActive = false, midWord = true, expected = "mid_word"),
+            Case("exact echo", word, prefixExact, compositionActive = true, expected = "prefix_not_extending"),
+            Case(
+                "prefix not at word end",
+                word,
+                prefixExtending,
+                compositionActive = false,
+                cursorAtWordEnd = false,
+                expected = "cursor_not_word_end",
+            ),
+            Case(
+                "prefix previous mismatch",
+                word,
+                prefixExtending,
+                compositionActive = false,
+                previousTextMatches = false,
+                expected = "previous_mismatch",
+            ),
+            Case("prefix equal length", word, prefixExact, compositionActive = false, expected = "prefix_not_extending"),
+            Case(
+                "prefix unrelated",
+                word,
+                SuggestionChip("cosas", SuggestionKind.PREFIX),
+                compositionActive = false,
+                expected = "prefix_not_extending",
+            ),
+            Case(
+                "correction not at word end",
+                word,
+                correction,
+                compositionActive = false,
+                cursorAtWordEnd = false,
+                expected = "cursor_not_word_end",
+            ),
+            Case(
+                "correction previous mismatch",
+                word,
+                correction,
+                compositionActive = false,
+                previousTextMatches = false,
+                expected = "previous_mismatch",
+            ),
+            Case(
+                "next word not at word end",
+                word,
+                SuggestionChip("que", SuggestionKind.NEXT_WORD),
+                compositionActive = false,
+                cursorAtWordEnd = false,
+                expected = "cursor_not_word_end",
+            ),
+            Case(
+                "long prefix",
+                SuggestionRequest.ForWord("a".repeat(33), true),
+                SuggestionChip("a".repeat(34), SuggestionKind.PREFIX),
+                compositionActive = false,
+                expected = "other",
+            ),
+            Case(
+                "none request prefix",
+                SuggestionRequest.None,
+                prefixExtending,
+                compositionActive = false,
+                expected = "other",
+            ),
+        )
+        for (case in cases) {
+            assertEquals(
+                case.label,
+                ChipTapDecision.Ignore,
+                ChipCommit.decide(
+                    case.request,
+                    case.chip,
+                    compositionActive = case.compositionActive,
+                    hasSelection = case.hasSelection,
+                    cursorAtWordEnd = case.cursorAtWordEnd,
+                    midWord = case.midWord,
+                    previousTextMatches = case.previousTextMatches,
+                ),
+            )
+            val reason = ChipCommit.ignoreReason(
+                case.request,
+                case.chip,
+                compositionActive = case.compositionActive,
+                hasSelection = case.hasSelection,
+                cursorAtWordEnd = case.cursorAtWordEnd,
+                midWord = case.midWord,
+                previousTextMatches = case.previousTextMatches,
+            )
+            assertEquals(case.label, case.expected, reason)
+            assertTrue(case.label, reason in TraceRecorder.TRACE_IGNORE_REASONS)
         }
     }
 
@@ -2585,6 +3021,11 @@ class SuggestionPolicyTest {
         val menu = SuggestionPolicy.buildWordMenu(request, result)
         assertEquals(
             listOf(
+                WordMenuItem(
+                    WordMenuItemKind.ADD_WORD,
+                    "Xkopr",
+                    "A\u00f1adir \u00abXkopr\u00bb al diccionario",
+                ),
                 WordMenuItem(WordMenuItemKind.CORRECTION, "cor1", "cor1", 50, true),
                 WordMenuItem(WordMenuItemKind.CORRECTION, "cor2", "cor2", 40, false),
                 WordMenuItem(WordMenuItemKind.CORRECTION, "cor3", "cor3", 30, false),
@@ -2593,11 +3034,6 @@ class SuggestionPolicyTest {
                 WordMenuItem(WordMenuItemKind.SPLIT, "xo pr", "xo pr", 8, false),
                 WordMenuItem(WordMenuItemKind.PREFIX, "pre1", "pre1", 0, false),
                 WordMenuItem(WordMenuItemKind.PREFIX, "pre2", "pre2", 0, false),
-                WordMenuItem(
-                    WordMenuItemKind.ADD_WORD,
-                    "Xkopr",
-                    "A\u00f1adir \u00abXkopr\u00bb al diccionario",
-                ),
                 WordMenuItem(WordMenuItemKind.DISMISS, "", "Desistir"),
             ),
             menu,
@@ -2723,16 +3159,16 @@ class SuggestionPolicyTest {
         // The rest of the rows, order, dedupe and labels stay intact.
         assertEquals(
             listOf(
-                WordMenuItem(WordMenuItemKind.CORRECTION, "cor1", "cor1", 50, false),
-                WordMenuItem(WordMenuItemKind.SPLIT, "xo pr", "xo pr", 8, false),
-                WordMenuItem(WordMenuItemKind.PREFIX, "XkoprPlus", "XkoprPlus", 0, false),
-                WordMenuItem(WordMenuItemKind.PREFIX, "xkopr", "xkopr", 0, false),
-                WordMenuItem(WordMenuItemKind.PREFIX, "pre1", "pre1", 0, false),
                 WordMenuItem(
                     WordMenuItemKind.ADD_WORD,
                     "Xkopr",
                     "A\u00f1adir \u00abXkopr\u00bb al diccionario",
                 ),
+                WordMenuItem(WordMenuItemKind.CORRECTION, "cor1", "cor1", 50, false),
+                WordMenuItem(WordMenuItemKind.SPLIT, "xo pr", "xo pr", 8, false),
+                WordMenuItem(WordMenuItemKind.PREFIX, "XkoprPlus", "XkoprPlus", 0, false),
+                WordMenuItem(WordMenuItemKind.PREFIX, "xkopr", "xkopr", 0, false),
+                WordMenuItem(WordMenuItemKind.PREFIX, "pre1", "pre1", 0, false),
                 WordMenuItem(WordMenuItemKind.DISMISS, "", "Desistir"),
             ),
             menu,
@@ -2760,7 +3196,11 @@ class SuggestionPolicyTest {
         assertEquals(maxWord, ConfirmedWordTap.suffixBefore(maxWord))
         assertNull(ConfirmedWordTap.suffixBefore("a".repeat(33)))
         assertNull(ConfirmedWordTap.suffixBefore("a".repeat(64)))
+        assertNull(ConfirmedWordTap.suffixBefore("a".repeat(TextContextParser.LOOKBEHIND_CHARS)))
         assertEquals("b", ConfirmedWordTap.suffixBefore("a".repeat(63) + " b"))
+        val prev2 = "a".repeat(TextContextParser.MAX_WORD_CHARS)
+        val prev1 = "b".repeat(TextContextParser.MAX_WORD_CHARS)
+        assertEquals(prev1, ConfirmedWordTap.suffixBefore("$prev2 $prev1"))
     }
 
     @Test

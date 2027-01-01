@@ -42,6 +42,47 @@ class WordSessionTest {
     }
 
     @Test
+    fun requestForReusesAnAlreadyPlannedRequestWithoutReplanning() {
+        val session = WordSession()
+        session.resetField(EditorFlags())
+        typeWord(session, "hol")
+        val planned = SuggestionRequest.ForWord("hol", true, "previo", "")
+        val (token, request) = session.requestFor(planned)
+        assertEquals(planned, request)
+        assertEquals(planned, session.currentRequest)
+        assertEquals(token, session.currentToken)
+        assertEquals(emptyList<SuggestionChip>(), session.chips)
+        val (nextToken, nextRequest) = session.requestFor(planned)
+        assertTrue(nextToken > token)
+        assertEquals(planned, nextRequest)
+    }
+
+    @Test
+    fun prefixEligibilityFollowsCompositionState() {
+        val result = EngineResult(
+            known = true,
+            prefixes = prefixes("holas", "hola", "cosas"),
+        )
+        // Empty composition (request over a committed word): only strict extensions stay.
+        val committed = WordSession()
+        committed.resetField(EditorFlags())
+        val committedChips = committed.onResult(
+            committed.currentToken,
+            SuggestionRequest.ForWord("hola", true),
+            result,
+        )
+        assertEquals(listOf("holas"), committedChips.map { it.text })
+
+        // Active composition: the exact echo is dropped, other prefix predictions stay.
+        val composing = WordSession()
+        composing.resetField(EditorFlags())
+        typeWord(composing, "hola")
+        val (token, request) = composing.requestFor(TextContext("hola", "", ""))
+        val chips = composing.onResult(token, request, result)
+        assertEquals(listOf("holas", "cosas"), chips.map { it.text })
+    }
+
+    @Test
     fun requestPassesPreviousCommittedWordFromContext() {
         val session = WordSession()
         session.resetField(EditorFlags())
@@ -1040,7 +1081,7 @@ class WordSessionTest {
         val dismiss = state.menu.last()
         assertEquals(WordMenuItemKind.DISMISS, dismiss.kind)
         assertEquals("Desistir", dismiss.label)
-        assertEquals(WordMenuItemKind.ADD_WORD, state.menu[state.menu.size - 2].kind)
+        assertEquals(WordMenuItemKind.ADD_WORD, state.menu.first().kind)
     }
 
     @Test

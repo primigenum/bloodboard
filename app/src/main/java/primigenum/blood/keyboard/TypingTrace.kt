@@ -28,6 +28,8 @@ enum class TraceAction {
     STOP,
     RESULT,
     HOST,
+    WORD_MENU,
+    CHIP_DROPPED,
 }
 
 data class TraceChip(
@@ -92,6 +94,18 @@ data class TraceEvent(
     val stopReason: String? = null,
     // Closed cancellation token, only serialized on RESULT with outcome "cancelled".
     val cancelReason: String? = null,
+    // Additive v2 no-text diagnostics: WORD_MENU open flag with closed reason/origin,
+    // CHIP_DROPPED reason, ignored-chip reason and code-unit lengths, and the skipped
+    // reason of a HOST sync_composition. Closed tokens/booleans/integers only.
+    val menuOpen: Boolean? = null,
+    val reason: String? = null,
+    val origin: String? = null,
+    val ignoreReason: String? = null,
+    val compositionLen: Long? = null,
+    val wordLen: Long? = null,
+    val skippedReason: String? = null,
+    // Closed token of the plain rewrite attempted after ADD_WORD (ADD_WORD only).
+    val plainRewrite: String? = null,
 )
 
 class TraceRecorder(
@@ -231,6 +245,14 @@ class TraceRecorder(
         deleteCount: Long? = null,
         stopReason: String? = null,
         cancelReason: String? = null,
+        menuOpen: Boolean? = null,
+        reason: String? = null,
+        origin: String? = null,
+        ignoreReason: String? = null,
+        compositionLen: Long? = null,
+        wordLen: Long? = null,
+        skippedReason: String? = null,
+        plainRewrite: String? = null,
     ) {
         try {
             synchronized(lock) {
@@ -273,6 +295,36 @@ class TraceRecorder(
                                 if (it in TRACE_DECISIONS) it else "other"
                             },
                             deleteCount = deleteCount?.coerceAtLeast(0L),
+                            ignoreReason = ignoreReason?.let {
+                                if (it in TRACE_IGNORE_REASONS) it else "other"
+                            },
+                            compositionLen = compositionLen?.coerceAtLeast(0L),
+                            wordLen = wordLen?.coerceAtLeast(0L),
+                            skippedReason = skippedReason?.let {
+                                if (it in TRACE_SKIPPED_REASONS) it else "other"
+                            },
+                        )
+                    }
+                    TraceAction.WORD_MENU -> {
+                        val rawOpen = menuOpen ?: return
+                        TraceEvent(
+                            tMs = elapsed,
+                            action = action,
+                            menuOpen = rawOpen,
+                            reason = reason?.let { if (it in TRACE_MENU_REASONS) it else "other" },
+                            origin = origin?.let { if (it in TRACE_MENU_ORIGINS) it else "unknown" },
+                        )
+                    }
+                    TraceAction.CHIP_DROPPED -> {
+                        val rawReason = reason ?: return
+                        TraceEvent(
+                            tMs = elapsed,
+                            action = action,
+                            kind = kind?.let { if (it in TRACE_CHIP_KINDS) it else "other" },
+                            slot = slot,
+                            reason = if (rawReason in TRACE_CHIP_DROPPED_REASONS) rawReason else "other",
+                            compositionLen = compositionLen?.coerceAtLeast(0L),
+                            wordLen = wordLen?.coerceAtLeast(0L),
                         )
                     }
                     TraceAction.STOP -> TraceEvent(
@@ -289,6 +341,14 @@ class TraceRecorder(
                         kind = kind?.let { sanitizeScalars(it, MAX_FIELD_SCALARS, keepLast = false) },
                         slot = slot,
                         label = label?.let { sanitizeScalars(it, MAX_FIELD_SCALARS, keepLast = false) },
+                        ignoreReason = ignoreReason?.let {
+                            if (it in TRACE_IGNORE_REASONS) it else "other"
+                        },
+                        compositionLen = compositionLen?.coerceAtLeast(0L),
+                        wordLen = wordLen?.coerceAtLeast(0L),
+                        plainRewrite = plainRewrite?.let {
+                            if (it in TRACE_PLAIN_REWRITES) it else "failed_other"
+                        },
                     )
                 }
                 entries.addLast(Entry(++seqCounter, event, sanitizeState(state)))
@@ -730,6 +790,8 @@ class TraceRecorder(
         }
         val parsed = ArrayList<Entry>()
         var formatOk = true
+        var diskVersionCode: Long? = null
+        var sawHeader = false
         for (rawLine in lines) {
             val line = rawLine.removeSuffix("\r").trim()
             if (line.isEmpty()) continue
@@ -743,11 +805,17 @@ class TraceRecorder(
                     formatOk = false
                     break
                 }
+                sawHeader = true
+                diskVersionCode = obj["app_code"] as? Long
                 continue
             }
             parseEntry(obj)?.let { parsed.add(it) }
         }
-        val accepted = if (formatOk) parsed else emptyList()
+        // A build upgrade rotates the log: events written by another app_code are
+        // dropped instead of mixed with the current one, and the next flush rewrites
+        // the file because canonical stays false.
+        val sameBuild = header == null || !sawHeader || diskVersionCode == header.versionCode.toLong()
+        val accepted = if (formatOk && sameBuild) parsed else emptyList()
         val canonical = exists && runCatching {
             val rebuilt = StringBuilder()
             header?.let { rebuilt.append(TraceJson.headerLine(it)).append('\n') }
@@ -931,6 +999,15 @@ class TraceRecorder(
         var deleteCount: Long? = null
         var stopReason: String? = null
         var cancelReason: String? = null
+        var menuOpen: Boolean? = null
+        var chipKind: String? = null
+        var reason: String? = null
+        var origin: String? = null
+        var ignoreReason: String? = null
+        var compositionLen: Long? = null
+        var wordLen: Long? = null
+        var skippedReason: String? = null
+        var plainRewrite: String? = null
         when (action) {
             TraceAction.RESULT -> {
                 val rawRequestId = obj["request_id"] as? Long ?: return null
@@ -983,6 +1060,60 @@ class TraceRecorder(
                 failed = failedList
                 decision = mappedDecision
                 deleteCount = mappedDelete
+                ignoreReason = when (val raw = obj["ignore_reason"]) {
+                    null -> null
+                    is String -> if (raw in TRACE_IGNORE_REASONS) raw else "other"
+                    else -> return null
+                }
+                compositionLen = when (val raw = obj["composition_len"]) {
+                    null -> null
+                    is Long -> if (raw < 0L) return null else raw
+                    else -> return null
+                }
+                wordLen = when (val raw = obj["word_len"]) {
+                    null -> null
+                    is Long -> if (raw < 0L) return null else raw
+                    else -> return null
+                }
+                skippedReason = when (val raw = obj["skipped_reason"]) {
+                    null -> null
+                    is String -> if (raw in TRACE_SKIPPED_REASONS) raw else "other"
+                    else -> return null
+                }
+            }
+            TraceAction.WORD_MENU -> {
+                menuOpen = obj["open"] as? Boolean ?: return null
+                reason = when (val raw = obj["reason"]) {
+                    null -> null
+                    is String -> if (raw in TRACE_MENU_REASONS) raw else "other"
+                    else -> return null
+                }
+                origin = when (val raw = obj["origin"]) {
+                    null -> null
+                    is String -> if (raw in TRACE_MENU_ORIGINS) raw else "unknown"
+                    else -> return null
+                }
+            }
+            TraceAction.CHIP_DROPPED -> {
+                reason = when (val raw = obj["reason"]) {
+                    is String -> if (raw in TRACE_CHIP_DROPPED_REASONS) raw else "other"
+                    else -> return null
+                }
+                chipKind = when (val raw = obj["kind"]) {
+                    null -> null
+                    is String -> if (raw in TRACE_CHIP_KINDS) raw else "other"
+                    else -> return null
+                }
+                compositionLen = when (val raw = obj["composition_len"]) {
+                    null -> null
+                    is Long -> if (raw < 0L) return null else raw
+                    else -> return null
+                }
+                wordLen = when (val raw = obj["word_len"]) {
+                    null -> null
+                    is Long -> if (raw < 0L) return null else raw
+                    else -> return null
+                }
             }
             TraceAction.STOP -> {
                 stopReason = when (val rawReason = obj["reason"]) {
@@ -991,13 +1122,38 @@ class TraceRecorder(
                     else -> return null
                 }
             }
-            else -> Unit
+            else -> {
+                ignoreReason = when (val raw = obj["ignore_reason"]) {
+                    null -> null
+                    is String -> if (raw in TRACE_IGNORE_REASONS) raw else "other"
+                    else -> return null
+                }
+                compositionLen = when (val raw = obj["composition_len"]) {
+                    null -> null
+                    is Long -> if (raw < 0L) return null else raw
+                    else -> return null
+                }
+                wordLen = when (val raw = obj["word_len"]) {
+                    null -> null
+                    is Long -> if (raw < 0L) return null else raw
+                    else -> return null
+                }
+                plainRewrite = when (val raw = obj["plain_rewrite"]) {
+                    null -> null
+                    is String -> if (raw in TRACE_PLAIN_REWRITES) raw else "failed_other"
+                    else -> return null
+                }
+            }
         }
         val event = TraceEvent(
             tMs = tMs,
             action = action,
             char = rawChar?.let { sanitizeScalars(it, MAX_CHAR_SCALARS, keepLast = false) },
-            kind = rawKind?.let { sanitizeScalars(it, MAX_FIELD_SCALARS, keepLast = false) },
+            kind = if (action == TraceAction.CHIP_DROPPED) {
+                chipKind
+            } else {
+                rawKind?.let { sanitizeScalars(it, MAX_FIELD_SCALARS, keepLast = false) }
+            },
             slot = rawSlot,
             label = rawLabel?.let { sanitizeScalars(it, MAX_FIELD_SCALARS, keepLast = false) },
             requestId = requestId,
@@ -1010,6 +1166,14 @@ class TraceRecorder(
             deleteCount = deleteCount,
             stopReason = stopReason,
             cancelReason = cancelReason,
+            menuOpen = menuOpen,
+            reason = reason,
+            origin = origin,
+            ignoreReason = ignoreReason,
+            compositionLen = compositionLen,
+            wordLen = wordLen,
+            skippedReason = skippedReason,
+            plainRewrite = plainRewrite,
         )
         Entry(0L, event, sanitizeState(rawState))
     } catch (_: Throwable) {
@@ -1126,37 +1290,161 @@ class TraceRecorder(
             "close",
             "other",
         )
+        val TRACE_MENU_REASONS = setOf(
+            "strip_tap",
+            "confirmed_tap",
+            "dismiss",
+            "outside",
+            "strip_change",
+            "field_end",
+            "popup_blocked",
+            "other",
+        )
+        val TRACE_MENU_ORIGINS = setOf("strip", "confirmed", "unknown")
+        val TRACE_IGNORE_REASONS = setOf(
+            "selection",
+            "mid_word",
+            "cursor_not_word_end",
+            "previous_mismatch",
+            "prefix_not_extending",
+            "stale_composition",
+            "composition_partial",
+            "host_rejected",
+            "not_current",
+            "applying",
+            "other",
+        )
+        val TRACE_CHIP_DROPPED_REASONS = setOf(
+            "not_current",
+            "applying",
+            "tap_blocked_notice",
+            "popup_blocked",
+            "other",
+        )
+        val TRACE_SKIPPED_REASONS = setOf(
+            "host_uncertain",
+            "host_unverified",
+            "empty_composition",
+            "other",
+        )
+        val TRACE_PLAIN_REWRITES = setOf(
+            "ok",
+            "failed_not_confirmed",
+            "failed_not_allowed",
+            "failed_composition",
+            "failed_selection",
+            "failed_host_uncertain",
+            "failed_caret",
+            "failed_unverified",
+            "failed_word_end",
+            "failed_no_window",
+            "failed_mismatch",
+            "failed_finish",
+            "failed_delete",
+            "failed_commit",
+            "failed_other",
+        )
+        val TRACE_CHIP_KINDS = setOf(
+            "CORRECTION",
+            "SPLIT",
+            "PREFIX",
+            "NEXT_WORD",
+            "ADD_WORD",
+            "other",
+        )
     }
 }
 
-private fun sanitizeState(state: TraceState): TraceState = TraceState(
-    textBefore = sanitizeScalars(state.textBefore, TraceRecorder.MAX_BEFORE_SCALARS, keepLast = true),
-    textAfter = sanitizeScalars(state.textAfter, TraceRecorder.MAX_AFTER_SCALARS, keepLast = false),
-    word = sanitizeScalars(state.word, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
-    composition = sanitizeScalars(state.composition, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
-    prev1 = sanitizeScalars(state.prev1, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
-    prev2 = sanitizeScalars(state.prev2, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
-    request = sanitizeScalars(state.request, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
-    chips = state.chips.take(TraceRecorder.MAX_CHIPS).map { chip ->
-        TraceChip(
-            kind = sanitizeScalars(chip.kind, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
-            slot = chip.slot,
-            label = sanitizeScalars(chip.label, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
-            // The origin is a closed token: anything unexpected collapses to unknown.
-            origin = ChipOrigin.fromTraceName(chip.origin).traceName,
-            score = chip.score.coerceAtLeast(0L),
-        )
-    },
-    pack = sanitizeScalars(state.pack, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
-    engine = sanitizeScalars(state.engine, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false),
-    autocorrect = state.autocorrect,
-    suggestions = state.suggestions,
+// Runs for every field of every event on the main thread: a state already clean and
+// within the caps is returned as the same instance instead of rebuilding every list.
+private fun sanitizeState(state: TraceState): TraceState {
+    val textBefore = sanitizeScalars(state.textBefore, TraceRecorder.MAX_BEFORE_SCALARS, keepLast = true)
+    val textAfter = sanitizeScalars(state.textAfter, TraceRecorder.MAX_AFTER_SCALARS, keepLast = false)
+    val word = sanitizeScalars(state.word, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false)
+    val composition = sanitizeScalars(state.composition, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false)
+    val prev1 = sanitizeScalars(state.prev1, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false)
+    val prev2 = sanitizeScalars(state.prev2, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false)
+    val request = sanitizeScalars(state.request, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false)
+    val chips = sanitizeChips(state.chips)
+    val pack = sanitizeScalars(state.pack, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false)
+    val engine = sanitizeScalars(state.engine, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false)
     // Closed tokens only: anything outside the strip enum collapses to OTHER.
-    stripKinds = state.stripKinds.take(TraceRecorder.MAX_STRIP_KINDS).map {
-        if (it in TraceRecorder.TRACE_STRIP_KINDS) it else "OTHER"
-    },
-    unknownWord = state.unknownWord,
-)
+    val stripKinds = sanitizeStripKinds(state.stripKinds)
+    if (textBefore === state.textBefore && textAfter === state.textAfter &&
+        word === state.word && composition === state.composition &&
+        prev1 === state.prev1 && prev2 === state.prev2 && request === state.request &&
+        chips === state.chips && pack === state.pack && engine === state.engine &&
+        stripKinds === state.stripKinds
+    ) {
+        return state
+    }
+    return TraceState(
+        textBefore = textBefore,
+        textAfter = textAfter,
+        word = word,
+        composition = composition,
+        prev1 = prev1,
+        prev2 = prev2,
+        request = request,
+        chips = chips,
+        pack = pack,
+        engine = engine,
+        autocorrect = state.autocorrect,
+        suggestions = state.suggestions,
+        stripKinds = stripKinds,
+        unknownWord = state.unknownWord,
+    )
+}
+
+// Keeps the caps, scalar sanitization and closed-token rules of the state chips while
+// reusing the original list (and chips) when nothing needed rewriting.
+private fun sanitizeChips(chips: List<TraceChip>): List<TraceChip> {
+    val count = minOf(chips.size, TraceRecorder.MAX_CHIPS)
+    var changed = count != chips.size
+    var out: ArrayList<TraceChip>? = null
+    for (index in 0 until count) {
+        val chip = chips[index]
+        val kind = sanitizeScalars(chip.kind, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false)
+        val label = sanitizeScalars(chip.label, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false)
+        // The origin is a closed token: anything unexpected collapses to unknown.
+        val origin = ChipOrigin.fromTraceName(chip.origin).traceName
+        val score = chip.score.coerceAtLeast(0L)
+        if (kind === chip.kind && label === chip.label && origin === chip.origin && score == chip.score) {
+            out?.add(chip)
+        } else {
+            changed = true
+            if (out == null) {
+                out = ArrayList(count)
+                for (prior in 0 until index) out.add(chips[prior])
+            }
+            out.add(TraceChip(kind, chip.slot, label, origin, score))
+        }
+    }
+    if (!changed) return chips
+    return out ?: ArrayList(chips.subList(0, count))
+}
+
+private fun sanitizeStripKinds(kinds: List<String>): List<String> {
+    val count = minOf(kinds.size, TraceRecorder.MAX_STRIP_KINDS)
+    var changed = count != kinds.size
+    var out: ArrayList<String>? = null
+    for (index in 0 until count) {
+        val raw = kinds[index]
+        val token = if (raw in TraceRecorder.TRACE_STRIP_KINDS) raw else "OTHER"
+        if (token === raw) {
+            out?.add(raw)
+        } else {
+            changed = true
+            if (out == null) {
+                out = ArrayList(count)
+                for (prior in 0 until index) out.add(kinds[prior])
+            }
+            out.add(token)
+        }
+    }
+    if (!changed) return kinds
+    return out ?: ArrayList(kinds.subList(0, count))
+}
 
 private fun normalizeScalars(value: String): List<Int> {
     val out = ArrayList<Int>(value.length)
@@ -1170,18 +1458,34 @@ private fun normalizeScalars(value: String): List<Int> {
 }
 
 // Truncates by code points (never splits surrogate pairs) and replaces lone
-// surrogates with U+FFFD so the result is always valid UTF-8.
-private fun sanitizeScalars(value: String, maxScalars: Int, keepLast: Boolean): String {
-    val scalars = normalizeScalars(value)
-    val kept = if (scalars.size <= maxScalars) {
-        scalars
-    } else if (keepLast) {
-        scalars.subList(scalars.size - maxScalars, scalars.size)
-    } else {
-        scalars.subList(0, maxScalars)
+// surrogates with U+FFFD so the result is always valid UTF-8. Clean values within
+// the cap return the same instance: this runs for every field of every event on the
+// main thread, so building a boxed scalar list there would allocate per code point.
+internal fun sanitizeScalars(value: String, maxScalars: Int, keepLast: Boolean): String {
+    val length = value.length
+    var scalars = 0
+    var dirty = false
+    var index = 0
+    while (index < length) {
+        val codePoint = value.codePointAt(index)
+        index += Character.charCount(codePoint)
+        if (codePoint in 0xD800..0xDFFF) dirty = true
+        scalars++
     }
-    val out = StringBuilder(kept.size)
-    for (codePoint in kept) out.appendCodePoint(codePoint)
+    if (!dirty && scalars <= maxScalars) return value
+    val skip = if (keepLast && scalars > maxScalars) scalars - maxScalars else 0
+    val end = minOf(scalars, skip + maxScalars)
+    val out = StringBuilder(minOf(length, end - skip) + 1)
+    index = 0
+    var scalar = 0
+    while (index < length && scalar < end) {
+        val codePoint = value.codePointAt(index)
+        index += Character.charCount(codePoint)
+        if (scalar >= skip) {
+            out.appendCodePoint(if (codePoint in 0xD800..0xDFFF) 0xFFFD else codePoint)
+        }
+        scalar++
+    }
     return out.toString()
 }
 
@@ -1211,7 +1515,34 @@ private object TraceJson {
         TraceAction.STOP -> stopLine(event)
         TraceAction.RESULT -> resultLine(event, state)
         TraceAction.HOST -> hostLine(event, state)
+        TraceAction.WORD_MENU -> menuLine(event)
+        TraceAction.CHIP_DROPPED -> chipDroppedLine(event)
         else -> stateLine(event, state)
+    }
+
+    // WORD_MENU and CHIP_DROPPED are read-free diagnostics: no state and no text.
+    private fun menuLine(event: TraceEvent): String {
+        val out = StringBuilder()
+        out.append("{\"t\":").append(event.tMs)
+        out.append(",\"action\":\"WORD_MENU\"")
+        out.append(",\"open\":").append(event.menuOpen ?: false)
+        event.reason?.let { out.append(",\"reason\":").append(quote(it)) }
+        event.origin?.let { out.append(",\"origin\":").append(quote(it)) }
+        out.append('}')
+        return out.toString()
+    }
+
+    private fun chipDroppedLine(event: TraceEvent): String {
+        val out = StringBuilder()
+        out.append("{\"t\":").append(event.tMs)
+        out.append(",\"action\":\"CHIP_DROPPED\"")
+        event.kind?.let { out.append(",\"kind\":").append(quote(it)) }
+        event.slot?.let { out.append(",\"slot\":").append(it) }
+        out.append(",\"reason\":").append(quote(event.reason ?: "other"))
+        event.compositionLen?.let { out.append(",\"composition_len\":").append(it) }
+        event.wordLen?.let { out.append(",\"word_len\":").append(it) }
+        out.append('}')
+        return out.toString()
     }
 
     // STOP is a delimiter only: no state, no snapshot, no text of any kind.
@@ -1263,6 +1594,10 @@ private object TraceJson {
         out.append(']')
         event.decision?.let { out.append(",\"decision\":").append(quote(it)) }
         event.deleteCount?.let { out.append(",\"delete_count\":").append(it) }
+        event.ignoreReason?.let { out.append(",\"ignore_reason\":").append(quote(it)) }
+        event.compositionLen?.let { out.append(",\"composition_len\":").append(it) }
+        event.wordLen?.let { out.append(",\"word_len\":").append(it) }
+        event.skippedReason?.let { out.append(",\"skipped_reason\":").append(quote(it)) }
         out.append(",\"before\":").append(quote(state.textBefore))
         out.append(",\"after\":").append(quote(state.textAfter))
         out.append(",\"word\":").append(quote(state.word))
@@ -1288,6 +1623,10 @@ private object TraceJson {
         event.kind?.let { out.append(",\"kind\":").append(quote(it)) }
         event.slot?.let { out.append(",\"slot\":").append(it) }
         event.label?.let { out.append(",\"label\":").append(quote(it)) }
+        event.ignoreReason?.let { out.append(",\"ignore_reason\":").append(quote(it)) }
+        event.compositionLen?.let { out.append(",\"composition_len\":").append(it) }
+        event.wordLen?.let { out.append(",\"word_len\":").append(it) }
+        event.plainRewrite?.let { out.append(",\"plain_rewrite\":").append(quote(it)) }
         out.append(",\"before\":").append(quote(state.textBefore))
         out.append(",\"after\":").append(quote(state.textAfter))
         out.append(",\"word\":").append(quote(state.word))

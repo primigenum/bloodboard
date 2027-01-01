@@ -3,6 +3,7 @@ package primigenum.blood.keyboard
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -2212,6 +2213,473 @@ class TypingTraceTest {
             stripKindOf(SuggestionSlot.Chip(SuggestionChip("a", it, 1)))
         } + listOf(stripKindOf(SuggestionSlot.Empty), stripKindOf(SuggestionSlot.UnknownWord("a")))
         assertTrue(tokens.all { it in TraceRecorder.TRACE_STRIP_KINDS })
+    }
+
+    @Test
+    fun wordMenuAndChipDroppedLinesAreReadFreeAndRoundTrip() {
+        val marker = "zzmarker"
+        val recorder = TraceRecorder(temp.root, { 1_000L }, header = header())
+        recorder.enabled = true
+        val secretState = state(
+            before = marker,
+            after = marker,
+            word = marker,
+            composition = marker,
+            prev1 = marker,
+            prev2 = marker,
+            request = marker,
+        )
+        recorder.record(
+            TraceAction.WORD_MENU,
+            secretState,
+            menuOpen = true,
+            reason = "strip_tap",
+            origin = "strip",
+        )
+        recorder.record(
+            TraceAction.WORD_MENU,
+            secretState,
+            menuOpen = false,
+            reason = "confirmed_tap",
+        )
+        recorder.record(
+            TraceAction.CHIP_DROPPED,
+            secretState,
+            kind = "CORRECTION",
+            slot = 1,
+            reason = "not_current",
+            compositionLen = 5L,
+            wordLen = 4L,
+        )
+        recorder.record(
+            TraceAction.CHIP_DROPPED,
+            secretState,
+            reason = "popup_blocked",
+        )
+
+        val exported = recorder.exportText(header())
+        val lines = eventLines(exported)
+        assertEquals(4, lines.size)
+        assertEquals(
+            "{\"t\":0,\"action\":\"WORD_MENU\",\"open\":true,\"reason\":\"strip_tap\",\"origin\":\"strip\"}",
+            lines[0],
+        )
+        assertEquals(
+            "{\"t\":0,\"action\":\"WORD_MENU\",\"open\":false,\"reason\":\"confirmed_tap\"}",
+            lines[1],
+        )
+        assertEquals(
+            "{\"t\":0,\"action\":\"CHIP_DROPPED\",\"kind\":\"CORRECTION\",\"slot\":1," +
+                "\"reason\":\"not_current\",\"composition_len\":5,\"word_len\":4}",
+            lines[2],
+        )
+        assertEquals(
+            "{\"t\":0,\"action\":\"CHIP_DROPPED\",\"reason\":\"popup_blocked\"}",
+            lines[3],
+        )
+        assertEquals(setOf("t", "action", "open", "reason", "origin"), topLevelKeys(lines[0]))
+        assertEquals(setOf("t", "action", "open", "reason"), topLevelKeys(lines[1]))
+        assertEquals(
+            setOf("t", "action", "kind", "slot", "reason", "composition_len", "word_len"),
+            topLevelKeys(lines[2]),
+        )
+        assertEquals(setOf("t", "action", "reason"), topLevelKeys(lines[3]))
+        for (line in lines) {
+            assertFalse("user text leaked: $line", line.contains(marker))
+            assertFalse(line.contains("\"before\""))
+            assertFalse(line.contains("\"word\""))
+        }
+
+        recorder.flush()
+        val reloaded = TraceRecorder(temp.root, { 1_000L }, header = header()).also { it.load() }
+        assertEquals(4, reloaded.eventCount())
+        assertEquals(exported, reloaded.exportText(header()))
+    }
+
+    @Test
+    fun hostIgnoreReasonLengthsAndSkippedReasonAreAdditiveAndRoundTrip() {
+        var now = 0L
+        val recorder = TraceRecorder(temp.root, { now }, header = header())
+        recorder.enabled = true
+        now = 10L
+        recorder.record(
+            TraceAction.HOST,
+            state(request = "ForWord"),
+            op = "chip_apply",
+            hostOk = true,
+            failed = emptyList(),
+            decision = "Ignore",
+            deleteCount = 0L,
+            ignoreReason = "prefix_not_extending",
+            compositionLen = 4L,
+            wordLen = 4L,
+        )
+        now = 20L
+        recorder.record(
+            TraceAction.HOST,
+            state(request = "ForWord"),
+            op = "sync_composition",
+            hostOk = true,
+            skippedReason = "host_uncertain",
+        )
+        now = 30L
+        recorder.record(
+            TraceAction.HOST,
+            state(request = "ForWord"),
+            op = "chip_apply",
+            hostOk = true,
+            failed = emptyList(),
+            decision = "Replace",
+            deleteCount = 4L,
+        )
+        now = 40L
+        recorder.record(
+            TraceAction.CHIP,
+            state(before = "hola", word = "hola"),
+            kind = "PREFIX",
+            slot = 2,
+            label = "hola",
+            ignoreReason = "prefix_not_extending",
+            compositionLen = 4L,
+            wordLen = 4L,
+        )
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(4, lines.size)
+        assertEquals(
+            "{\"t\":10,\"action\":\"HOST\",\"op\":\"chip_apply\",\"ok\":true,\"failed\":[]," +
+                "\"decision\":\"Ignore\",\"delete_count\":0," +
+                "\"ignore_reason\":\"prefix_not_extending\",\"composition_len\":4,\"word_len\":4," +
+                "\"before\":\"\",\"after\":\"\",\"word\":\"\",\"composition\":\"\"," +
+                "\"prev1\":\"\",\"prev2\":\"\",\"request\":\"ForWord\",\"pack\":\"es 0.2.3\"," +
+                "\"engine\":\"READY\",\"autocorrect\":false,\"suggestions\":true,\"chips\":[]}",
+            lines[0],
+        )
+        assertTrue(
+            lines[1].startsWith(
+                "{\"t\":20,\"action\":\"HOST\",\"op\":\"sync_composition\",\"ok\":true," +
+                    "\"failed\":[],\"skipped_reason\":\"host_uncertain\",\"before\":\"\"",
+            ),
+        )
+        // Without the new fields the host line keeps its previous shape exactly.
+        assertFalse(lines[2].contains("\"ignore_reason\""))
+        assertFalse(lines[2].contains("\"composition_len\""))
+        assertFalse(lines[2].contains("\"word_len\""))
+        assertFalse(lines[2].contains("\"skipped_reason\""))
+        assertEquals(
+            "{\"t\":40,\"action\":\"CHIP\",\"kind\":\"PREFIX\",\"slot\":2,\"label\":\"hola\"," +
+                "\"ignore_reason\":\"prefix_not_extending\",\"composition_len\":4,\"word_len\":4," +
+                "\"before\":\"hola\",\"after\":\"\",\"word\":\"hola\",\"composition\":\"\"," +
+                "\"prev1\":\"\",\"prev2\":\"\",\"request\":\"\",\"pack\":\"es 0.2.3\"," +
+                "\"engine\":\"READY\",\"autocorrect\":false,\"suggestions\":true,\"chips\":[]}",
+            lines[3],
+        )
+        recorder.flush()
+        val reloaded = TraceRecorder(temp.root, { now }, header = header()).also { it.load() }
+        assertEquals(4, reloaded.eventCount())
+        assertEquals(recorder.exportText(header()), reloaded.exportText(header()))
+    }
+
+    @Test
+    fun recordDropsInvalidDiagnosticShapesAndNormalizesEnums() {
+        val recorder = TraceRecorder(temp.root, { 100L }, header = header())
+        recorder.enabled = true
+        // Missing required fields are never buffered.
+        recorder.record(TraceAction.WORD_MENU, state(), reason = "strip_tap", origin = "strip")
+        recorder.record(TraceAction.CHIP_DROPPED, state(), kind = "CORRECTION", slot = 0)
+        assertEquals(0, recorder.eventCount())
+
+        recorder.record(
+            TraceAction.WORD_MENU,
+            state(),
+            menuOpen = true,
+            reason = "bogus",
+            origin = "bogus",
+        )
+        recorder.record(
+            TraceAction.CHIP_DROPPED,
+            state(),
+            kind = "bogus",
+            slot = null,
+            reason = "bogus",
+            compositionLen = -3L,
+            wordLen = -1L,
+        )
+        recorder.record(
+            TraceAction.HOST,
+            state(),
+            op = "chip_apply",
+            hostOk = true,
+            decision = "Ignore",
+            deleteCount = 0L,
+            ignoreReason = "bogus",
+            compositionLen = -2L,
+            wordLen = -4L,
+            skippedReason = "bogus",
+        )
+        recorder.record(
+            TraceAction.CHIP,
+            state(),
+            kind = "CORRECTION",
+            ignoreReason = "bogus",
+            compositionLen = -5L,
+            wordLen = -6L,
+        )
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(4, lines.size)
+        assertEquals(
+            "{\"t\":0,\"action\":\"WORD_MENU\",\"open\":true,\"reason\":\"other\",\"origin\":\"unknown\"}",
+            lines[0],
+        )
+        assertEquals(
+            "{\"t\":0,\"action\":\"CHIP_DROPPED\",\"kind\":\"other\",\"reason\":\"other\"," +
+                "\"composition_len\":0,\"word_len\":0}",
+            lines[1],
+        )
+        assertTrue(lines[2].contains("\"ignore_reason\":\"other\""))
+        assertTrue(lines[2].contains("\"composition_len\":0,\"word_len\":0,\"skipped_reason\":\"other\""))
+        assertTrue(lines[3].contains("\"ignore_reason\":\"other\",\"composition_len\":0,\"word_len\":0,"))
+    }
+
+    @Test
+    fun diagnosticFixtureNormalizesUnknownTokensAndRejectsBadShapes() {
+        val root = temp.newFolder("diagnostic-fixture")
+        val file = tracesFile(root)
+        file.parentFile?.mkdirs()
+        val marker = "zzmarker"
+        val validMenu = "{\"t\":1,\"action\":\"WORD_MENU\",\"open\":true,\"reason\":\"strip_tap\"," +
+            "\"origin\":\"strip\"}"
+        val normalizedMenu = "{\"t\":2,\"action\":\"WORD_MENU\",\"open\":false," +
+            "\"reason\":\"$marker\",\"origin\":\"$marker\"}"
+        val normalizedDrop = "{\"t\":3,\"action\":\"CHIP_DROPPED\",\"kind\":\"$marker\"," +
+            "\"slot\":0,\"reason\":\"$marker\",\"composition_len\":2,\"word_len\":3}"
+        val normalizedHost = "{\"t\":4,\"action\":\"HOST\",\"op\":\"chip_apply\",\"ok\":true," +
+            "\"failed\":[],\"decision\":\"Ignore\",\"delete_count\":0,\"ignore_reason\":\"$marker\"," +
+            "\"composition_len\":4,\"word_len\":4,\"skipped_reason\":\"$marker\"," +
+            "\"before\":\"\",\"after\":\"\",\"word\":\"\",\"composition\":\"\",\"prev1\":\"\"," +
+            "\"prev2\":\"\",\"request\":\"\",\"pack\":\"\",\"engine\":\"\",\"autocorrect\":false," +
+            "\"suggestions\":true,\"chips\":[]}"
+        val text = buildString {
+            append(HEADER_LINE).append('\n')
+            append(validMenu).append('\n')
+            append(normalizedMenu).append('\n')
+            append(normalizedDrop).append('\n')
+            append(normalizedHost).append('\n')
+            append("{\"t\":5,\"action\":\"WORD_MENU\",\"open\":\"yes\"}\n")
+            append("{\"t\":6,\"action\":\"WORD_MENU\",\"reason\":\"strip_tap\"}\n")
+            append("{\"t\":7,\"action\":\"WORD_MENU\",\"open\":true,\"reason\":5}\n")
+            append("{\"t\":8,\"action\":\"WORD_MENU\",\"open\":true,\"origin\":5}\n")
+            append("{\"t\":9,\"action\":\"CHIP_DROPPED\"}\n")
+            append("{\"t\":10,\"action\":\"CHIP_DROPPED\",\"reason\":5}\n")
+            append("{\"t\":11,\"action\":\"CHIP_DROPPED\",\"reason\":\"not_current\",\"kind\":5}\n")
+            append("{\"t\":12,\"action\":\"CHIP_DROPPED\",\"reason\":\"not_current\",\"composition_len\":-1}\n")
+            append("{\"t\":13,\"action\":\"CHIP_DROPPED\",\"reason\":\"not_current\",\"word_len\":\"x\"}\n")
+            append("{\"t\":14,\"action\":\"HOST\",\"op\":\"chip_apply\",\"ok\":true,\"failed\":[]," +
+                "\"ignore_reason\":5}\n")
+            append("{\"t\":15,\"action\":\"HOST\",\"op\":\"chip_apply\",\"ok\":true,\"failed\":[]," +
+                "\"composition_len\":-1}\n")
+            append("{\"t\":16,\"action\":\"HOST\",\"op\":\"chip_apply\",\"ok\":true,\"failed\":[]," +
+                "\"skipped_reason\":5}\n")
+        }
+        file.writeText(text)
+
+        val recorder = TraceRecorder(root, { 0L }, header = header()).also { it.load() }
+        assertEquals(4, recorder.eventCount())
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(
+            listOf(
+                "{\"t\":1,\"action\":\"WORD_MENU\",\"open\":true,\"reason\":\"strip_tap\",\"origin\":\"strip\"}",
+                "{\"t\":2,\"action\":\"WORD_MENU\",\"open\":false,\"reason\":\"other\",\"origin\":\"unknown\"}",
+                "{\"t\":3,\"action\":\"CHIP_DROPPED\",\"kind\":\"other\",\"slot\":0,\"reason\":\"other\"," +
+                    "\"composition_len\":2,\"word_len\":3}",
+            ),
+            lines.subList(0, 3),
+        )
+        assertTrue(
+            lines[3].contains(
+                "\"ignore_reason\":\"other\",\"composition_len\":4,\"word_len\":4,\"skipped_reason\":\"other\"",
+            ),
+        )
+        val combined = lines.joinToString("\n")
+        assertFalse(combined.contains(marker))
+    }
+
+    @Test
+    fun buildUpgradeRotatesTracesInsteadOfMixingBuilds() {
+        val oldHeader = header(versionCode = 26)
+        val newHeader = header(versionName = "0.1.36-blood", versionCode = 27)
+        val old = TraceRecorder(temp.root, { 0L }, header = oldHeader)
+        old.enabled = true
+        old.record(TraceAction.START, state())
+        old.record(TraceAction.LETTER, state(word = "h"), char = "h")
+        old.flush()
+        assertTrue(tracesFile().readText().startsWith(HEADER_LINE + "\n"))
+        assertEquals(
+            2,
+            TraceRecorder(temp.root, { 0L }, header = oldHeader).also { it.load() }.eventCount(),
+        )
+
+        // Same build code keeps the log; another build drops the old events on load.
+        val upgraded = TraceRecorder(temp.root, { 0L }, header = newHeader).also { it.load() }
+        assertEquals(0, upgraded.eventCount())
+
+        // The next flush rotates the file to the new build header without the old events.
+        upgraded.enabled = true
+        upgraded.record(TraceAction.START, state())
+        upgraded.flush()
+        val rotated = tracesFile().readText()
+        assertTrue(
+            rotated.startsWith(
+                "{\"format\":\"bloodboard-traces-v2\",\"app\":\"0.1.36-blood\",\"app_code\":27,",
+            ),
+        )
+        assertFalse(rotated.contains("\"char\":\"h\""))
+        assertEquals(upgraded.exportText(newHeader), rotated)
+        assertEquals(1, upgraded.rewriteFlushes)
+        assertEquals(0, upgraded.appendFlushes)
+
+        val reloaded = TraceRecorder(temp.root, { 0L }, header = newHeader).also { it.load() }
+        assertEquals(1, reloaded.eventCount())
+        assertEquals(upgraded.exportText(newHeader), reloaded.exportText(newHeader))
+
+        // A recorder without a header cannot compare builds and keeps the events.
+        assertEquals(
+            1,
+            TraceRecorder(temp.root, { 0L }, header = null).also { it.load() }.eventCount(),
+        )
+    }
+
+    @Test
+    fun popupBlockedDiagnosticTokensRoundTrip() {
+        var now = 0L
+        val recorder = TraceRecorder(temp.root, { now }, header = header())
+        recorder.enabled = true
+        now = 10L
+        recorder.record(TraceAction.WORD_MENU, state(), menuOpen = false, reason = "popup_blocked")
+        now = 20L
+        recorder.record(TraceAction.CHIP_DROPPED, state(), slot = 0, reason = "popup_blocked")
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(
+            "{\"t\":10,\"action\":\"WORD_MENU\",\"open\":false,\"reason\":\"popup_blocked\"}",
+            lines[0],
+        )
+        assertEquals(
+            "{\"t\":20,\"action\":\"CHIP_DROPPED\",\"slot\":0,\"reason\":\"popup_blocked\"}",
+            lines[1],
+        )
+        recorder.flush()
+        val reloaded = TraceRecorder(temp.root, { now }, header = header()).also { it.load() }
+        assertEquals(2, reloaded.eventCount())
+        assertEquals(recorder.exportText(header()), reloaded.exportText(header()))
+    }
+
+    @Test
+    fun plainRewriteTokenIsAdditiveAndRoundTrips() {
+        var now = 100L
+        val recorder = TraceRecorder(temp.root, { now }, header = header())
+        recorder.enabled = true
+        now = 110L
+        recorder.record(TraceAction.ADD_WORD, state(word = "Xkopr"), label = "Xkopr")
+        for (token in TraceRecorder.TRACE_PLAIN_REWRITES) {
+            now += 10L
+            recorder.record(
+                TraceAction.ADD_WORD,
+                state(word = "Xkopr"),
+                label = "Xkopr",
+                plainRewrite = token,
+            )
+        }
+        now = 410L
+        recorder.record(
+            TraceAction.ADD_WORD,
+            state(word = "Xkopr"),
+            label = "Xkopr",
+            plainRewrite = "zzmarker",
+        )
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(2 + TraceRecorder.TRACE_PLAIN_REWRITES.size, lines.size)
+        assertFalse(topLevelKeys(lines[0]).contains("plain_rewrite"))
+        TraceRecorder.TRACE_PLAIN_REWRITES.forEachIndexed { index, token ->
+            assertEquals(
+                token,
+                Regex("\"plain_rewrite\":\"([^\"]*)\"").find(lines[index + 1])?.groupValues?.get(1),
+            )
+        }
+        assertTrue(lines.last().contains("\"plain_rewrite\":\"failed_other\""))
+        assertFalse(recorder.exportText(header()).contains("zzmarker"))
+
+        recorder.flush()
+        val reloaded = TraceRecorder(temp.root, { now }, header = header()).also { it.load() }
+        assertEquals(lines.size, reloaded.eventCount())
+        assertEquals(recorder.exportText(header()), reloaded.exportText(header()))
+        assertEquals(lines.last(), eventLines(reloaded.exportText(header())).last())
+    }
+
+    @Test
+    fun diagnosticFixtureNormalizesPlainRewriteAndSkipsReasonTokens() {
+        val root = temp.newFolder("plain-rewrite-fixture")
+        val file = tracesFile(root)
+        file.parentFile?.mkdirs()
+        val marker = "zzmarker"
+        val validRewrite = "{\"t\":1,\"action\":\"ADD_WORD\",\"plain_rewrite\":\"ok\"}"
+        val normalizedRewrite = "{\"t\":2,\"action\":\"ADD_WORD\",\"plain_rewrite\":\"$marker\"}"
+        val validSkip = "{\"t\":3,\"action\":\"HOST\",\"op\":\"sync_composition\",\"ok\":true," +
+            "\"failed\":[],\"skipped_reason\":\"host_uncertain\"}"
+        val normalizedSkip = "{\"t\":4,\"action\":\"HOST\",\"op\":\"sync_composition\",\"ok\":true," +
+            "\"failed\":[],\"skipped_reason\":\"$marker\"}"
+        val text = buildString {
+            append(HEADER_LINE).append('\n')
+            append(validRewrite).append('\n')
+            append(normalizedRewrite).append('\n')
+            append(validSkip).append('\n')
+            append(normalizedSkip).append('\n')
+            append("{\"t\":5,\"action\":\"ADD_WORD\",\"plain_rewrite\":5}\n")
+            append("{\"t\":6,\"action\":\"HOST\",\"op\":\"sync_composition\",\"ok\":true," +
+                "\"failed\":[],\"skipped_reason\":5}\n")
+        }
+        file.writeText(text)
+
+        val recorder = TraceRecorder(root, { 0L }, header = header()).also { it.load() }
+        assertEquals(4, recorder.eventCount())
+        val lines = eventLines(recorder.exportText(header()))
+        assertEquals(
+            listOf(
+                "{\"t\":1,\"action\":\"ADD_WORD\",\"plain_rewrite\":\"ok\",\"before\":\"\"," +
+                    "\"after\":\"\",\"word\":\"\",\"composition\":\"\",\"prev1\":\"\",\"prev2\":\"\"," +
+                    "\"request\":\"\",\"pack\":\"\",\"engine\":\"\",\"autocorrect\":false," +
+                    "\"suggestions\":false,\"chips\":[]}",
+                "{\"t\":2,\"action\":\"ADD_WORD\",\"plain_rewrite\":\"failed_other\",\"before\":\"\"," +
+                    "\"after\":\"\",\"word\":\"\",\"composition\":\"\",\"prev1\":\"\",\"prev2\":\"\"," +
+                    "\"request\":\"\",\"pack\":\"\",\"engine\":\"\",\"autocorrect\":false," +
+                    "\"suggestions\":false,\"chips\":[]}",
+            ),
+            lines.subList(0, 2),
+        )
+        assertTrue(lines[2].contains("\"skipped_reason\":\"host_uncertain\""))
+        assertTrue(lines[3].contains("\"skipped_reason\":\"other\""))
+        assertFalse(lines.joinToString("\n").contains(marker))
+    }
+
+    // The fast path in sanitizeScalars returns the very same string for clean values
+    // within the cap: this test fails if that shortcut is removed.
+    @Test
+    fun sanitizeScalarsKeepsCleanValuesWithinCapAsTheSameInstance() {
+        val clean = "hola mundo"
+        assertSame(clean, sanitizeScalars(clean, TraceRecorder.MAX_FIELD_SCALARS, keepLast = false))
+        assertSame(clean, sanitizeScalars(clean, 11, keepLast = true))
+        val emojiWord = "\ud83d\ude00\ud83d\ude00"
+        assertSame(emojiWord, sanitizeScalars(emojiWord, 2, keepLast = false))
+        assertSame("", sanitizeScalars("", 1, keepLast = true))
+    }
+
+    @Test
+    fun sanitizeScalarsTruncatesAndRepairsLoneSurrogates() {
+        val emoji = "\ud83d\ude00"
+        assertEquals("a$emoji", sanitizeScalars("a$emoji$emoji", 2, keepLast = false))
+        assertEquals("$emoji$emoji", sanitizeScalars("a$emoji$emoji", 2, keepLast = true))
+        assertEquals("$emoji\uFFFD", sanitizeScalars("x$emoji\ud83d", 2, keepLast = true))
+        assertEquals("a\uFFFDb", sanitizeScalars("a\ud83db", 64, keepLast = false))
+        assertEquals("\uFFFD\uFFFD", sanitizeScalars("\ude00\ud83d", 2, keepLast = false))
+        assertEquals("ok\uFFFD", sanitizeScalars("ok\udc00", 64, keepLast = false))
     }
 
     private companion object {

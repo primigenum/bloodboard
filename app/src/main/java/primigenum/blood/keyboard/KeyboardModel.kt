@@ -1099,7 +1099,8 @@ object PopupGeometry {
 
 /**
  * Resolved geometry of the unknown-word panel: the panel, its fixed title, the clipped
- * row viewport and the visible rows translated by the clamped scroll offset.
+ * row viewport, the visible rows translated by the clamped scroll offset and the
+ * overflow indicator area reserved when rows remain below the viewport.
  */
 data class WordMenuLayout(
     val panel: KeyRect,
@@ -1123,6 +1124,11 @@ data class WordMenuLayout(
     val maxScroll: Float,
     /** Distance between consecutive row tops (row height plus gap). */
     val rowPitch: Float,
+    /**
+     * Reserved area for the "more rows below" indicator, outside [viewport] so it never
+     * covers a tappable row; zero-width while every item fits or the last row is shown.
+     */
+    val overflow: KeyRect,
 )
 
 /**
@@ -1141,11 +1147,25 @@ object WordMenuGeometry {
     const val GAP_DP = 2f
     // Compact fallback minimum so a short head-room still offers a usable menu.
     const val COMPACT_ROW_MIN_DP = 22f
+    // Reserved width (standard title row) and bottom band (compact) for the overflow hint;
+    // the compact band needs at least its minimum height or it is not reserved at all.
+    const val OVERFLOW_WIDTH_DP = 44f
+    const val OVERFLOW_GAP_DP = 4f
+    const val COMPACT_OVERFLOW_HEIGHT_DP = 14f
+    const val COMPACT_OVERFLOW_MIN_DP = 10f
+    /** Visible label of the overflow hint when rows remain below the viewport. */
+    const val OVERFLOW_LABEL = "m\u00e1s"
     // Same distance to the anchor as the alternatives popup for a consistent overlay.
     const val ANCHOR_GAP_DP = PopupGeometry.ANCHOR_GAP_DP
 
+    private val NO_OVERFLOW = KeyRect(0f, 0f, 0f, 0f)
+
     /** True when a layout selects an item; every item is reachable by scrolling. */
     fun isUsable(layout: WordMenuLayout): Boolean = layout.rows.isNotEmpty()
+
+    /** True when the layout has a visible "more rows below" indicator. */
+    fun hasOverflow(layout: WordMenuLayout): Boolean =
+        layout.overflow.width > 0f && layout.overflow.height > 0f
 
     /** Clamps a scroll offset to `0..[maxScroll]`; non-finite input returns 0. */
     fun clampScroll(offset: Float, maxScroll: Float): Float {
@@ -1233,7 +1253,20 @@ object WordMenuGeometry {
                 scrollOffset = 0f,
                 maxScroll = 0f,
                 rowPitch = rowHeight + gap,
+                overflow = NO_OVERFLOW,
             )
+        }
+        // Reserve a right-side indicator slot in the title whenever rows remain below the
+        // viewport, so the title text fits beside it and the slot never covers a row.
+        val overflowReserve = if (items > maxRows) {
+            minOf(OVERFLOW_WIDTH_DP * density, (innerRight - innerLeft) * 0.4f).coerceAtLeast(0f)
+        } else {
+            0f
+        }
+        val overflowArea = if (overflowReserve > 0f) {
+            KeyRect(innerRight - overflowReserve, innerTop, innerRight, innerTop + actualTitleHeight)
+        } else {
+            NO_OVERFLOW
         }
         val viewportTop = title.bottom + gap
         val viewportHeight = (visibleCount * rowHeight + (visibleCount - 1) * gap)
@@ -1248,6 +1281,7 @@ object WordMenuGeometry {
             gap = gap,
             maxVisibleRows = maxRows,
             scrollOffset = scrollOffset,
+            overflowArea = overflowArea,
         )
     }
 
@@ -1277,38 +1311,69 @@ object WordMenuGeometry {
         val rowBase = ROW_HEIGHT_DP * density
         val rowMin = COMPACT_ROW_MIN_DP * density
         if (height < rowMin) return emptyLayout(items)
+        val fullRows = if (height < rowBase) {
+            1
+        } else {
+            minOf(items, rowsThatFit(height, rowBase, gap).coerceAtLeast(1))
+        }
+        val needsOverflow = items > fullRows
+        val availableBand = (height - rowMin).coerceAtLeast(0f)
+        val overflowHeight = if (needsOverflow &&
+            availableBand >= COMPACT_OVERFLOW_MIN_DP * density
+        ) {
+            minOf(COMPACT_OVERFLOW_HEIGHT_DP * density, availableBand)
+        } else {
+            0f
+        }
+        val rowsBudget = (height - overflowHeight).coerceAtLeast(0f)
         val rowsCount: Int
         val rowHeight: Float
-        if (height < rowBase) {
+        if (overflowHeight > 0f) {
+            if (rowsBudget < rowBase) {
+                rowsCount = 1
+                rowHeight = rowsBudget
+            } else {
+                rowsCount = minOf(items, rowsThatFit(rowsBudget, rowBase, gap).coerceAtLeast(1))
+                rowHeight = rowBase
+            }
+        } else if (height < rowBase) {
             rowsCount = 1
             rowHeight = height
         } else {
-            rowsCount = minOf(items, rowsThatFit(height, rowBase, gap).coerceAtLeast(1))
+            rowsCount = fullRows
             rowHeight = rowBase
         }
         val panelWidth = minOf(MAX_WIDTH_DP * density, width)
         val left = (anchor.centerX - panelWidth / 2f).coerceIn(0f, width - panelWidth)
         val right = left + panelWidth
-        val bottom = height
         val rowsHeight = rowsCount * rowHeight + (rowsCount - 1) * gap
-        val panelHeight = rowsHeight.coerceAtMost(height)
-        val top = bottom - panelHeight
-        val panel = KeyRect(left, top, right, bottom)
+        val panelHeight = (rowsHeight + overflowHeight).coerceAtMost(height)
+        val top = height - panelHeight
+        val panel = KeyRect(left, top, right, height)
+        val viewport = KeyRect(left, top, right, top + rowsHeight)
+        val overflowArea = if (overflowHeight > 0f) {
+            KeyRect(left, top + rowsHeight, right, height)
+        } else {
+            NO_OVERFLOW
+        }
         return scrolledLayout(
             panel = panel,
             title = KeyRect(left, top, right, top),
-            viewport = panel,
+            viewport = viewport,
             items = items,
             rowHeight = rowHeight,
             gap = gap,
             maxVisibleRows = rowsCount,
             scrollOffset = scrollOffset,
+            overflowArea = overflowArea,
         )
     }
 
     /**
      * Builds the final layout: clamps the requested offset and emits only the rows that
      * intersect [viewport] translated by the clamped offset, keeping their full height.
+     * [overflowArea] is shown only while rows remain below the last visible one, so it
+     * disappears when everything fits or the scroll reaches the end.
      */
     private fun scrolledLayout(
         panel: KeyRect,
@@ -1319,6 +1384,7 @@ object WordMenuGeometry {
         gap: Float,
         maxVisibleRows: Int,
         scrollOffset: Float,
+        overflowArea: KeyRect = NO_OVERFLOW,
     ): WordMenuLayout {
         val pitch = rowHeight + gap
         if (items <= 0 || rowHeight <= 0f || pitch <= 0f || viewport.height <= 0f) {
@@ -1334,6 +1400,7 @@ object WordMenuGeometry {
                 scrollOffset = 0f,
                 maxScroll = 0f,
                 rowPitch = if (pitch > 0f) pitch else 0f,
+                overflow = NO_OVERFLOW,
             )
         }
         val contentHeight = items * rowHeight + (items - 1) * gap
@@ -1352,6 +1419,8 @@ object WordMenuGeometry {
             }
             i++
         }
+        val lastVisible = if (firstIndex < 0) -1 else firstIndex + rows.size - 1
+        val overflow = if (lastVisible >= 0 && lastVisible < items - 1) overflowArea else NO_OVERFLOW
         return WordMenuLayout(
             panel = panel,
             title = title,
@@ -1364,6 +1433,7 @@ object WordMenuGeometry {
             scrollOffset = offset,
             maxScroll = maxScroll,
             rowPitch = pitch,
+            overflow = overflow,
         )
     }
 
@@ -1379,6 +1449,7 @@ object WordMenuGeometry {
         scrollOffset = 0f,
         maxScroll = 0f,
         rowPitch = 0f,
+        overflow = NO_OVERFLOW,
     )
 
     /**

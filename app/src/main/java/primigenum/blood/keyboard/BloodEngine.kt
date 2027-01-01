@@ -671,7 +671,8 @@ class BloodEngine(
     private fun runNextWordRequest(activeHandle: Long, request: SuggestionRequest.ForNextWord): EngineResult {
         val key = CacheKey(CacheKind.NEXT, request.current, request.prev, false, 0)
         return cached(key) {
-            EngineResult(nextWords = backend.nextWords(activeHandle, request.prev, request.current))
+            // The cache keeps this list as its own: never alias the backend's returned list.
+            EngineResult(nextWords = ArrayList(backend.nextWords(activeHandle, request.prev, request.current)))
         }
     }
 
@@ -683,7 +684,9 @@ class BloodEngine(
             return copyResult(hit.result)
         }
         cacheMisses.incrementAndGet()
-        val result = copyResult(compute())
+        // Every result handed to a caller is a fresh copy, so the cached one can be stored
+        // as computed instead of copying it twice per miss.
+        val result = compute()
         // Incomplete results (exceptions, isKnown failure) must never be served as cache hits.
         if (result.complete) cacheStore(key, result)
         return copyResult(result)
@@ -715,10 +718,30 @@ class BloodEngine(
     private fun resultBytes(result: EngineResult): Long {
         // The complete flag is a constant-size boolean and does not enter the byte budget.
         var total = 0L
-        for (item in result.corrections) total += item.text.toByteArray(Charsets.UTF_8).size.toLong()
-        for (item in result.splits) total += item.text.toByteArray(Charsets.UTF_8).size.toLong()
-        for (item in result.prefixes) total += item.text.toByteArray(Charsets.UTF_8).size.toLong()
-        for (item in result.nextWords) total += item.text.toByteArray(Charsets.UTF_8).size.toLong()
+        for (item in result.corrections) total += utf8Length(item.text)
+        for (item in result.splits) total += utf8Length(item.text)
+        for (item in result.prefixes) total += utf8Length(item.text)
+        for (item in result.nextWords) total += utf8Length(item.text)
+        return total
+    }
+
+    // UTF-8 size without encoding the whole word to a throwaway array; lone surrogates
+    // count as one byte like the '?' replacement of the JDK encoder.
+    private fun utf8Length(text: String): Long {
+        var total = 0L
+        var index = 0
+        val length = text.length
+        while (index < length) {
+            val codePoint = text.codePointAt(index)
+            index += Character.charCount(codePoint)
+            total += when {
+                codePoint < 0x80 -> 1
+                codePoint < 0x800 -> 2
+                codePoint in 0xD800..0xDFFF -> 1
+                codePoint < 0x10000 -> 3
+                else -> 4
+            }
+        }
         return total
     }
 

@@ -5,7 +5,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -19,9 +21,7 @@ class WordMenuUiStateTest {
     private fun wordMenu(count: Int): UnknownWordState {
         val items = ArrayList<WordMenuItem>(count)
         val candidates = (count - 2).coerceAtLeast(0)
-        for (i in 0 until candidates) {
-            items.add(WordMenuItem(WordMenuItemKind.CORRECTION, "c$i", "c$i"))
-        }
+        // Mirror buildWordMenu: ADD_WORD first, engine candidates in order, DISMISS last.
         items.add(
             WordMenuItem(
                 WordMenuItemKind.ADD_WORD,
@@ -29,6 +29,9 @@ class WordMenuUiStateTest {
                 SuggestionPolicy.wordMenuAddLabel("word"),
             ),
         )
+        for (i in 0 until candidates) {
+            items.add(WordMenuItem(WordMenuItemKind.CORRECTION, "c$i", "c$i"))
+        }
         items.add(WordMenuItem(WordMenuItemKind.DISMISS, "", SuggestionPolicy.WORD_MENU_DISMISS_LABEL))
         return UnknownWordState("word", items)
     }
@@ -265,7 +268,7 @@ class WordMenuUiStateTest {
         val opened = WordMenuInteraction.open(menu, true)
         var layout = layoutFor(opened, menu)
         val addIndex = menu.menu.indexOfFirst { it.kind == WordMenuItemKind.ADD_WORD }
-        assertEquals(3, addIndex)
+        assertEquals(0, addIndex)
         val lastRow = layout.rows[addIndex]
         val addOutcome = click(
             opened,
@@ -1086,5 +1089,88 @@ class WordMenuUiStateTest {
         assertEquals(WordMenuUiState.CLOSED, picked.state)
         assertEquals(WordMenuTouchAction.SelectItem(0), picked.action)
         assertTrue(picked.consumed)
+    }
+
+    @Test
+    fun openDedupesSameOriginAndWindowPreservingScrollAndDrag() {
+        val menu = wordMenu(6)
+        val first = WordMenuInteraction.open(menu, true, origin = "strip")
+        assertTrue(first.open)
+        assertEquals("strip", first.origin)
+        assertEquals(menu.hashCode(), first.menuKey)
+        // A second tap on the same trigger and window is not a new open: the same state
+        // (with its scroll, press and drag flags) is returned untouched.
+        val scrolled = first.copy(scrollOffset = 40f, pressedRow = 2, dragging = true)
+        val again = WordMenuInteraction.open(menu, true, previous = scrolled, origin = "strip")
+        assertSame(scrolled, again)
+        val second = WordMenuInteraction.open(menu, true, previous = first, origin = "strip")
+        assertSame(first, second)
+        assertEquals(0f, second.scrollOffset, 0f)
+
+        // A different trigger origin starts from a fresh state.
+        val otherOrigin = WordMenuInteraction.open(menu, true, previous = scrolled, origin = "confirmed")
+        assertNotSame(scrolled, otherOrigin)
+        assertEquals(0f, otherOrigin.scrollOffset, 0f)
+        assertEquals("confirmed", otherOrigin.origin)
+        // A different unknown-word window (word or menu items) also resets.
+        val otherWord = UnknownWordState("otra", menu.menu)
+        val otherWindow = WordMenuInteraction.open(otherWord, true, previous = scrolled, origin = "strip")
+        assertNotSame(scrolled, otherWindow)
+        assertEquals(otherWord.hashCode(), otherWindow.menuKey)
+        val shrunk = WordMenuInteraction.open(
+            menu.copy(menu = menu.menu.take(3)),
+            true,
+            previous = scrolled,
+            origin = "strip",
+        )
+        assertNotSame(scrolled, shrunk)
+        assertEquals(0f, shrunk.scrollOffset, 0f)
+        // Inactive state still closes even when a previous open state exists.
+        assertEquals(WordMenuUiState.CLOSED, WordMenuInteraction.open(null, true, scrolled, "strip"))
+    }
+
+    @Test
+    fun unknownWordChipAttenuatesOnlyWhileMenuIsOpen() {
+        assertEquals(1f, UnknownWordChipLayout.chipAlpha(false), 0f)
+        assertEquals(UnknownWordChipLayout.MENU_OPEN_ALPHA, UnknownWordChipLayout.chipAlpha(true), 0f)
+        val opaque = 0xFF112233.toInt()
+        assertEquals(opaque, UnknownWordChipLayout.attenuatedColor(opaque, false))
+        val dimmed = UnknownWordChipLayout.attenuatedColor(opaque, true)
+        assertEquals(0x11, (dimmed ushr 16) and 0xFF)
+        assertEquals(0x22, (dimmed ushr 8) and 0xFF)
+        assertEquals(0x33, dimmed and 0xFF)
+        assertEquals(
+            (0xFF * UnknownWordChipLayout.MENU_OPEN_ALPHA).toInt(),
+            (dimmed ushr 24) and 0xFF,
+        )
+        assertTrue(((dimmed ushr 24) and 0xFF) in 1..254)
+        // Translucent colors keep their own alpha scaled, never brightened.
+        val translucent = 0x80223344.toInt()
+        val scaled = UnknownWordChipLayout.attenuatedColor(translucent, true)
+        assertEquals(
+            (0x80 * UnknownWordChipLayout.MENU_OPEN_ALPHA).toInt(),
+            (scaled ushr 24) and 0xFF,
+        )
+        assertEquals(0x223344, scaled and 0x00FFFFFF)
+        assertEquals(0x00000000, UnknownWordChipLayout.attenuatedColor(0, true))
+    }
+
+    @Test
+    fun labelCacheKeyCoversOverflowIndicatorState() {
+        val menu = wordMenu(8)
+        val state = WordMenuInteraction.open(menu, true)
+        val top = layoutFor(state, menu)
+        assertTrue(WordMenuGeometry.hasOverflow(top))
+        val topKey = wordMenuLabelCacheKey(menu, top, normalWidth.toInt())
+        assertTrue(topKey.hasOverflow)
+        assertEquals(topKey, wordMenuLabelCacheKey(menu, top, normalWidth.toInt()))
+
+        val end = layoutFor(state, menu, scrollOffset = top.maxScroll)
+        assertEquals(7, end.visibleRange.last)
+        assertFalse(WordMenuGeometry.hasOverflow(end))
+        val endKey = wordMenuLabelCacheKey(menu, end, normalWidth.toInt())
+        assertFalse(endKey.hasOverflow)
+        assertNotEquals(topKey, endKey)
+        assertNotEquals(topKey, topKey.copy(hasOverflow = false))
     }
 }

@@ -33,6 +33,7 @@ private class FakeEditor(initialText: String = "", initialCursor: Int = initialT
     var beforeOversized: Boolean = false
     var textBeforeCalls: Int = 0
     var textAfterCalls: Int = 0
+    var extractedCalls: Int = 0
     val textBeforeLengths = mutableListOf<Int>()
     val textAfterLengths = mutableListOf<Int>()
     var setSelectionResult: Boolean = true
@@ -58,6 +59,9 @@ private class FakeEditor(initialText: String = "", initialCursor: Int = initialT
     // composing span after deleteSurroundingText, or remove more than requested.
     var ignoreComposingRegion: Boolean = false
     var keepComposingOnDelete: Boolean = false
+    // AOSP BaseInputConnection.deleteSurroundingText widens the deletion to a composing
+    // span left of the caret; real EditText hosts (Messages) behave this way.
+    var deleteAnchorsAtComposingSpan: Boolean = false
     var deleteExtraBefore: Int = 0
     // Contract variants for hosts that reject finishComposingText or return true
     // while keeping the composing span alive.
@@ -108,6 +112,7 @@ private class FakeEditor(initialText: String = "", initialCursor: Int = initialT
     }
 
     override fun extractedSelection(): EditorExtract? {
+        extractedCalls++
         if (extractedNull) return null
         return EditorExtract(selStart, selEnd)
     }
@@ -200,8 +205,56 @@ private class FakeEditor(initialText: String = "", initialCursor: Int = initialT
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
         deleteCalls.add(beforeLength to afterLength)
         if (!deleteResult) return false
-        val cursor = selStart.coerceIn(0, text.length)
         val actuallyBefore = beforeLength + deleteExtraBefore
+        if (deleteAnchorsAtComposingSpan) {
+            val oldLen = text.length
+            var a = minOf(selStart, selEnd).coerceIn(0, oldLen)
+            var b = maxOf(selStart, selEnd).coerceIn(0, oldLen)
+            if (composingStart >= 0 && composingEnd >= composingStart) {
+                val ca = composingStart.coerceIn(0, oldLen)
+                val cb = composingEnd.coerceIn(0, oldLen)
+                if (ca < a) a = ca
+                if (cb > b) b = cb
+            }
+            val removed = mutableListOf<Pair<Int, Int>>()
+            if (beforeLength > 0) {
+                val start = (a - actuallyBefore).coerceAtLeast(0)
+                if (a > start) {
+                    replaceRange(start, a, "")
+                    removed.add(start to a)
+                }
+            }
+            if (afterLength > 0) {
+                val shift = removed.sumOf { it.second - it.first }
+                val base = (b - shift).coerceIn(0, text.length)
+                val end = minOf(text.length, base + afterLength)
+                if (end > base) {
+                    replaceRange(base, end, "")
+                    removed.add(base to end)
+                }
+            }
+            fun adjust(pos: Int): Int {
+                var p = pos.coerceIn(0, oldLen)
+                for ((s, e) in removed) {
+                    p = when {
+                        p <= s -> p
+                        p <= e -> s
+                        else -> p - (e - s)
+                    }
+                }
+                return p
+            }
+            selStart = adjust(selStart)
+            selEnd = adjust(selEnd)
+            if (composingStart >= 0 && composingEnd >= composingStart) {
+                composingStart = adjust(composingStart)
+                composingEnd = adjust(composingEnd)
+            }
+            if (extractedNullAfterDelete) extractedNull = true
+            if (callbackAfterDelete) selectionCallback?.invoke(selStart, selEnd)
+            return true
+        }
+        val cursor = selStart.coerceIn(0, text.length)
         if (cursor - actuallyBefore < 0) return false
         val start = cursor - actuallyBefore
         val end = minOf(text.length, cursor + afterLength)
@@ -316,6 +369,7 @@ private class Fixture(
     addWord: Boolean = false,
     traceClockMs: () -> Long = { System.nanoTime() / 1_000_000L },
     rules: PackRules? = null,
+    confirmedTapMode: ConfirmedWordTapMode = ConfirmedWordTapMode.OPEN_MENU,
 ) {
     val editor = FakeEditor(text, cursor)
     val engine = FakeEngine()
@@ -327,6 +381,7 @@ private class Fixture(
         allowAddWord = { addWord },
         onChipsChanged = { renderCount++ },
         traceClockMs = traceClockMs,
+        confirmedTapMode = confirmedTapMode,
     ).apply {
         resetField(EditorFlags())
         autocorrectEnabled = false
@@ -369,6 +424,7 @@ private class StylingFixture(
     flags: EditorFlags = EditorFlags(),
     suggestionsEnabledFlag: Boolean = true,
     suggestionsSettingFlag: Boolean = true,
+    confirmedTapMode: ConfirmedWordTapMode = ConfirmedWordTapMode.OPEN_MENU,
 ) {
     val editor = FakeEditor(initialText, initialCursor)
     val engine = FakeEngine()
@@ -384,6 +440,7 @@ private class StylingFixture(
         compositionStyler = { text, underline, spanLength ->
             StyledComposition(text, underline, spanLength)
         },
+        confirmedTapMode = confirmedTapMode,
     ).apply {
         resetField(flags)
         autocorrectEnabled = false
@@ -445,6 +502,81 @@ private fun setPrivateBoolean(target: Any, fieldName: String, value: Boolean) {
     field.setBoolean(target, value)
 }
 
+private fun readPrivateBoolean(target: Any, fieldName: String): Boolean {
+    val field = target.javaClass.getDeclaredField(fieldName)
+    field.isAccessible = true
+    return field.getBoolean(target)
+}
+
+private fun readPrivateInt(target: Any, fieldName: String): Int {
+    val field = target.javaClass.getDeclaredField(fieldName)
+    field.isAccessible = true
+    return field.getInt(target)
+}
+
+private fun readPrivateString(target: Any, fieldName: String): String? {
+    val field = target.javaClass.getDeclaredField(fieldName)
+    field.isAccessible = true
+    return field.get(target) as String?
+}
+
+private fun setPrivateInt(target: Any, fieldName: String, value: Int) {
+    val field = target.javaClass.getDeclaredField(fieldName)
+    field.isAccessible = true
+    field.setInt(target, value)
+}
+
+private fun setPrivateField(target: Any, fieldName: String, value: Any?) {
+    val field = target.javaClass.getDeclaredField(fieldName)
+    field.isAccessible = true
+    field.set(target, value)
+}
+
+private fun clearHostWriteLogs(editor: FakeEditor) {
+    editor.deleteCalls.clear()
+    editor.commitCalls.clear()
+    editor.commitTextCalls.clear()
+    editor.composingTextCalls.clear()
+    editor.regionCalls.clear()
+    editor.setSelectionCalls.clear()
+    editor.dpadCalls.clear()
+    editor.finishCalls = 0
+    editor.deleteKeyCalls = 0
+}
+
+private fun assertNoHostWrites(editor: FakeEditor) {
+    assertTrue("deleteCalls=${editor.deleteCalls}", editor.deleteCalls.isEmpty())
+    assertTrue("commitCalls=${editor.commitCalls}", editor.commitCalls.isEmpty())
+    assertTrue("commitTextCalls=${editor.commitTextCalls}", editor.commitTextCalls.isEmpty())
+    assertTrue("composingTextCalls=${editor.composingTextCalls}", editor.composingTextCalls.isEmpty())
+    assertTrue("regionCalls=${editor.regionCalls}", editor.regionCalls.isEmpty())
+    assertTrue("setSelectionCalls=${editor.setSelectionCalls}", editor.setSelectionCalls.isEmpty())
+    assertTrue("dpadCalls=${editor.dpadCalls}", editor.dpadCalls.isEmpty())
+    assertEquals(0, editor.deleteKeyCalls)
+    assertEquals(0, editor.finishCalls)
+}
+
+private fun pendingPlainRewrite(session: EditorSession): Pair<String?, Int> =
+    readPrivateString(session, "pendingPlainRewrite") to
+        readPrivateInt(session, "plainRewriteRetriesLeft")
+
+private fun underlineSyncPending(session: EditorSession): Boolean =
+    readPrivateBoolean(session, "underlineSyncRetryPending")
+
+private fun underlineSyncBudget(session: EditorSession): Int =
+    readPrivateInt(session, "underlineSyncRetriesLeft")
+
+// Mirrors TecladoBloodService.addWordToDictionary's post-save rewrite step.
+private fun addWordFlow(f: StylingFixture, target: String): PlainRewriteOutcome {
+    val outcome = f.session.rewriteConfirmedWordPlainOutcome(target)
+    if (outcome != PlainRewriteOutcome.OK) {
+        f.session.forgetMarkedUnknownWord(target)
+        f.session.schedulePlainRewriteRetry(target, outcome)
+    }
+    f.session.cancelPending()
+    return outcome
+}
+
 private fun assertTraceReadDelta(
     create: () -> Fixture,
     action: (Fixture) -> Unit,
@@ -463,16 +595,17 @@ private fun assertTraceReadDelta(
     val onBefore = on.editor.textBeforeCalls
     val onAfter = on.editor.textAfterCalls
     action(on)
-    val snapshotted = events.filter {
-        it.action != TraceAction.RESULT && it.action != TraceAction.HOST &&
-            it.action != TraceAction.STOP
-    }
+    val readFree = setOf(
+        TraceAction.RESULT,
+        TraceAction.HOST,
+        TraceAction.STOP,
+        TraceAction.WORD_MENU,
+        TraceAction.CHIP_DROPPED,
+    )
+    val snapshotted = events.filter { it.action !in readFree }
     assertEquals(expectedEvents, snapshotted.size)
     snapshotted.forEach { assertNotNull(it.textSnapshot) }
-    events.filter {
-        it.action == TraceAction.RESULT || it.action == TraceAction.HOST ||
-            it.action == TraceAction.STOP
-    }.forEach { assertNull(it.textSnapshot) }
+    events.filter { it.action in readFree }.forEach { assertNull(it.textSnapshot) }
     // Snapshots derive from the action's cached pair: tracing adds no extra calls.
     assertEquals(0, (on.editor.textBeforeCalls - onBefore) - baseBefore)
     assertEquals(0, (on.editor.textAfterCalls - onAfter) - baseAfter)
@@ -993,12 +1126,12 @@ class EditorSessionTest {
         assertTrue(mismatch.editor.deleteCalls.isEmpty())
         assertTrue(mismatch.editor.commitCalls.isEmpty())
 
+        // Over a committed word (no active composition) a PREFIX that does not strictly
+        // extend the typed word is not offered at all: ChipCommit.decide would ignore it.
         val nonExtending = Fixture("hola", 4)
         nonExtending.engine.handle = { request -> prefixResult(request, "cosas") }
         nonExtending.syncAndRequest()
-        val other = nonExtending.session.chips.firstOrNull { it.kind == SuggestionKind.PREFIX }
-        assertNotNull(other)
-        assertEquals(ChipApplyOutcome.Ignored, nonExtending.session.tapChip(other!!))
+        assertTrue(nonExtending.session.chips.none { it.kind == SuggestionKind.PREFIX })
         assertEquals("hola", nonExtending.editor.text)
         assertTrue(nonExtending.editor.deleteCalls.isEmpty())
         assertTrue(nonExtending.editor.commitCalls.isEmpty())
@@ -1427,7 +1560,7 @@ class EditorSessionTest {
     }
 
     @Test
-    fun traceStaleChipTapAndAddWordChipTapEmitNothingFromTapChip() {
+    fun traceStaleChipTapAndAddWordChipTapEmitDroppedDiagnosticsOnly() {
         val f = Fixture("hola", 4)
         f.syncAndRequest()
         val stale = f.session.chips.first()
@@ -1436,7 +1569,17 @@ class EditorSessionTest {
         val staleEvents = mutableListOf<EditorTraceEvent>()
         f.session.traceSink = { staleEvents.add(it) }
         assertEquals(ChipApplyOutcome.Ignored, f.session.tapChip(stale))
-        assertTrue(staleEvents.isEmpty())
+        val drop = staleEvents.single()
+        assertEquals(TraceAction.CHIP_DROPPED, drop.action)
+        assertEquals("CORRECTION", drop.kind)
+        // A stale chip no longer occupies any current strip slot.
+        assertNull(drop.slot)
+        assertEquals("not_current", drop.reason)
+        assertNull(drop.label)
+        assertNull(drop.textSnapshot)
+        assertEquals("holas", f.session.composition)
+        assertEquals(5L, drop.compositionLen)
+        assertEquals(5L, drop.wordLen)
 
         val g = Fixture(addWord = true)
         g.engine.handle = { EngineResult() }
@@ -1445,7 +1588,13 @@ class EditorSessionTest {
         val addEvents = mutableListOf<EditorTraceEvent>()
         g.session.traceSink = { addEvents.add(it) }
         assertEquals(ChipApplyOutcome.Ignored, g.session.tapChip(addChip))
-        assertTrue(addEvents.isEmpty())
+        val addDrop = addEvents.single()
+        assertEquals(TraceAction.CHIP_DROPPED, addDrop.action)
+        assertEquals("ADD_WORD", addDrop.kind)
+        assertNull(addDrop.slot)
+        assertEquals("other", addDrop.reason)
+        assertNull(addDrop.label)
+        assertNull(addDrop.textSnapshot)
     }
 
     @Test
@@ -2432,21 +2581,43 @@ class EditorSessionTest {
     @Test
     fun chipRestoresFullLongPrefixAfterWideRegionCommitMismatch() {
         val original = "x".repeat(100) + " Por hola"
-        val f = Fixture(original, original.length)
-        f.syncAndRequest()
-        f.editor.composingStart = 0
-        f.editor.composingEnd = original.length
-        f.editor.keepComposingOnDelete = true
-        f.editor.finishKeepsComposing = true
-        val chip = f.session.chips.firstOrNull { it.text == "hola2" }
-        assertNotNull(chip)
-        val events = mutableListOf<EditorTraceEvent>()
-        f.session.traceSink = { events.add(it) }
-        var applied = false
-        assertEquals(ChipApplyOutcome.Ignored, f.session.tapChip(chip!!) { applied = true })
-        assertFalse(applied)
-        assertEquals(original, f.editor.text)
-        assertTrue(events.none { it.action == TraceAction.COMMIT })
+        for (ignoreRegion in listOf(false, true)) {
+            val f = Fixture(original, original.length)
+            f.syncAndRequest()
+            f.editor.composingStart = 0
+            f.editor.composingEnd = original.length
+            f.editor.keepComposingOnDelete = true
+            f.editor.finishKeepsComposing = true
+            f.editor.ignoreComposingRegion = ignoreRegion
+            val chip = f.session.chips.firstOrNull { it.text == "hola2" }
+            assertNotNull(chip)
+            val events = mutableListOf<EditorTraceEvent>()
+            f.session.traceSink = { events.add(it) }
+            var applied = false
+            if (ignoreRegion) {
+                // A host that ignores the bound keeps the wide span alive: the commit
+                // replaces the prefix and the mismatch path must restore the original.
+                assertEquals(ChipApplyOutcome.Ignored, f.session.tapChip(chip!!) { applied = true })
+                assertFalse(applied)
+                assertEquals(original, f.editor.text)
+                assertEquals(listOf("hola2 ", original), f.editor.commitCalls)
+                assertTrue(events.none { it.action == TraceAction.COMMIT })
+            } else {
+                // With a host that accepts the bound, the surviving span narrows to the
+                // caret and the chip commits without touching the prefix.
+                assertEquals(
+                    ChipApplyOutcome.Replaced("hola2 "),
+                    f.session.tapChip(chip!!) { applied = true },
+                )
+                assertTrue(applied)
+                assertEquals("x".repeat(100) + " Por hola2 ", f.editor.text)
+                assertEquals(listOf(109 to 109), f.editor.regionCalls)
+                assertEquals(listOf("hola2 "), f.editor.commitCalls)
+                assertEquals(-1, f.editor.composingStart)
+                assertFalse(f.session.hostCompositionUnsafe)
+                assertTrue(events.any { it.action == TraceAction.COMMIT })
+            }
+        }
     }
 
     @Test
@@ -2650,7 +2821,7 @@ class EditorSessionTest {
         assertTrue(resolvedOutcome is ChipApplyOutcome.Inserted)
         val inserted = (resolvedOutcome as ChipApplyOutcome.Inserted).text
         assertEquals("Por " + inserted, resolved.editor.text)
-        assertEquals(4 to 10, resolved.editor.regionCalls.last())
+        assertEquals(10 to 10, resolved.editor.regionCalls.last())
 
         val rejected = activeUnderlineFixture()
         abortActiveUnderlineChip(rejected)
@@ -3004,7 +3175,7 @@ class EditorSessionTest {
                     insert.editor.commitCalls,
                 )
                 assertEquals(
-                    listOf(if (extra > 0) (2 to 2) else (6 to 6)),
+                    listOf(10 to 10, if (extra > 0) (2 to 2) else (6 to 6)),
                     insert.editor.regionCalls,
                 )
                 assertEquals(10, insert.session.selEnd)
@@ -3042,7 +3213,7 @@ class EditorSessionTest {
                     replace.editor.commitCalls,
                 )
                 assertEquals(
-                    listOf(if (extra > 0) (2 to 2) else (6 to 6)),
+                    listOf(8 to 8, if (extra > 0) (2 to 2) else (6 to 6)),
                     replace.editor.regionCalls,
                 )
                 assertEquals(8, replace.session.selEnd)
@@ -3085,7 +3256,7 @@ class EditorSessionTest {
             assertEquals(listOf(6 to 0), insert.editor.deleteCalls)
             assertTrue(insert.editor.commitCalls.isEmpty())
             assertEquals(
-                listOf(if (extra > 0) (2 to 2) else (6 to 6)),
+                listOf(10 to 10, if (extra > 0) (2 to 2) else (6 to 6)),
                 insert.editor.regionCalls,
             )
             assertTrue(insert.session.hostCompositionUnsafe)
@@ -3116,7 +3287,7 @@ class EditorSessionTest {
             assertEquals(listOf(4 to 0), replace.editor.deleteCalls)
             assertTrue(replace.editor.commitCalls.isEmpty())
             assertEquals(
-                listOf(if (extra > 0) (2 to 2) else (6 to 6)),
+                listOf(8 to 8, if (extra > 0) (2 to 2) else (6 to 6)),
                 replace.editor.regionCalls,
             )
             assertTrue(replace.session.hostCompositionUnsafe)
@@ -3332,46 +3503,84 @@ class EditorSessionTest {
 
     @Test
     fun chipRestoresOriginalWhenFinishLeavesComposingRegionAlive() {
-        val insert = porCuertoFixture {
-            it.composingStart = 0
-            it.composingEnd = 10
-            it.keepComposingOnDelete = true
-            it.finishKeepsComposing = true
-        }
-        val insertChip = insert.session.chips.firstOrNull { it.text == "cierto" }
-        assertNotNull(insertChip)
-        val insertEvents = mutableListOf<EditorTraceEvent>()
-        insert.session.traceSink = { insertEvents.add(it) }
-        var insertApplied = false
-        assertEquals(
-            ChipApplyOutcome.Ignored,
-            insert.session.tapChip(insertChip!!) { insertApplied = true },
-        )
-        assertFalse(insertApplied)
-        assertEquals("Por cuerto", insert.editor.text)
-        assertEquals(listOf("cierto ", "Por cuerto"), insert.editor.commitCalls)
-        assertTrue(insertEvents.none { it.action == TraceAction.COMMIT })
-        assertEquals("", insert.session.composition)
+        for (ignoreRegion in listOf(false, true)) {
+            val insert = porCuertoFixture {
+                it.composingStart = 0
+                it.composingEnd = 10
+                it.keepComposingOnDelete = true
+                it.finishKeepsComposing = true
+                it.ignoreComposingRegion = ignoreRegion
+            }
+            val insertChip = insert.session.chips.firstOrNull { it.text == "cierto" }
+            assertNotNull(insertChip)
+            val insertComposingCalls = insert.editor.composingTextCalls.size
+            val insertEvents = mutableListOf<EditorTraceEvent>()
+            insert.session.traceSink = { insertEvents.add(it) }
+            var insertApplied = false
+            if (ignoreRegion) {
+                assertEquals(
+                    ChipApplyOutcome.Ignored,
+                    insert.session.tapChip(insertChip!!) { insertApplied = true },
+                )
+                assertFalse(insertApplied)
+                assertEquals("Por cuerto", insert.editor.text)
+                assertEquals(listOf("cierto ", "Por cuerto"), insert.editor.commitCalls)
+                assertTrue(insertEvents.none { it.action == TraceAction.COMMIT })
+                assertEquals("", insert.session.composition)
+            } else {
+                // The bound narrows the surviving span to the caret, so the subsequent
+                // write touches only the deleted composition and leaves no residual
+                // underline behind.
+                assertEquals(
+                    ChipApplyOutcome.Inserted("cierto "),
+                    insert.session.tapChip(insertChip!!) { insertApplied = true },
+                )
+                assertTrue(insertApplied)
+                assertEquals("Por cierto ", insert.editor.text)
+                assertEquals(listOf("cierto "), insert.editor.commitCalls)
+                assertEquals(listOf(10 to 10), insert.editor.regionCalls)
+                assertEquals(insertComposingCalls, insert.editor.composingTextCalls.size)
+                assertEquals(-1, insert.editor.composingStart)
+                assertFalse(insert.session.hostCompositionUnsafe)
+                assertEquals("", insert.session.composition)
+                assertTrue(insertEvents.any { it.action == TraceAction.COMMIT })
+            }
 
-        val replace = Fixture("Por hola", 8)
-        replace.syncAndRequest()
-        replace.editor.composingStart = 0
-        replace.editor.composingEnd = 8
-        replace.editor.keepComposingOnDelete = true
-        replace.editor.finishKeepsComposing = true
-        val replaceChip = replace.session.chips.firstOrNull { it.text == "hola2" }
-        assertNotNull(replaceChip)
-        val replaceEvents = mutableListOf<EditorTraceEvent>()
-        replace.session.traceSink = { replaceEvents.add(it) }
-        var replaceApplied = false
-        assertEquals(
-            ChipApplyOutcome.Ignored,
-            replace.session.tapChip(replaceChip!!) { replaceApplied = true },
-        )
-        assertFalse(replaceApplied)
-        assertEquals("Por hola", replace.editor.text)
-        assertEquals(listOf("hola2 ", "Por hola"), replace.editor.commitCalls)
-        assertTrue(replaceEvents.none { it.action == TraceAction.COMMIT })
+            val replace = Fixture("Por hola", 8)
+            replace.syncAndRequest()
+            replace.editor.composingStart = 0
+            replace.editor.composingEnd = 8
+            replace.editor.keepComposingOnDelete = true
+            replace.editor.finishKeepsComposing = true
+            replace.editor.ignoreComposingRegion = ignoreRegion
+            val replaceChip = replace.session.chips.firstOrNull { it.text == "hola2" }
+            assertNotNull(replaceChip)
+            val replaceEvents = mutableListOf<EditorTraceEvent>()
+            replace.session.traceSink = { replaceEvents.add(it) }
+            var replaceApplied = false
+            if (ignoreRegion) {
+                assertEquals(
+                    ChipApplyOutcome.Ignored,
+                    replace.session.tapChip(replaceChip!!) { replaceApplied = true },
+                )
+                assertFalse(replaceApplied)
+                assertEquals("Por hola", replace.editor.text)
+                assertEquals(listOf("hola2 ", "Por hola"), replace.editor.commitCalls)
+                assertTrue(replaceEvents.none { it.action == TraceAction.COMMIT })
+            } else {
+                assertEquals(
+                    ChipApplyOutcome.Replaced("hola2 "),
+                    replace.session.tapChip(replaceChip!!) { replaceApplied = true },
+                )
+                assertTrue(replaceApplied)
+                assertEquals("Por hola2 ", replace.editor.text)
+                assertEquals(listOf("hola2 "), replace.editor.commitCalls)
+                assertEquals(listOf(8 to 8), replace.editor.regionCalls)
+                assertEquals(-1, replace.editor.composingStart)
+                assertFalse(replace.session.hostCompositionUnsafe)
+                assertTrue(replaceEvents.any { it.action == TraceAction.COMMIT })
+            }
+        }
     }
 
     @Test
@@ -4978,6 +5187,9 @@ class EditorSessionTest {
         f.editor.composingEnd = original.length
         f.editor.keepComposingOnDelete = true
         f.editor.finishKeepsComposing = true
+        // A host ignoring the bound keeps the wider surviving span alive, exercising the
+        // mismatched-commit restore path in a long field.
+        f.editor.ignoreComposingRegion = true
         val chip = f.session.chips.firstOrNull { it.text == "hola2" }
         assertNotNull(chip)
         f.editor.textBeforeLengths.clear()
@@ -4988,6 +5200,7 @@ class EditorSessionTest {
         assertEquals(original, f.editor.text)
         assertEquals(listOf("hola2 ", "Por hola"), f.editor.commitCalls)
         assertEquals(listOf(4 to 0, 6 to 0), f.editor.deleteCalls)
+        assertEquals(listOf(5009 to 5009, 5007 to 5007), f.editor.regionCalls)
         assertFalse(f.session.hostCompositionUnsafe)
         val reads = f.editor.textBeforeLengths + f.editor.textAfterLengths
         assertTrue(reads.isNotEmpty())
@@ -5047,7 +5260,7 @@ class EditorSessionTest {
         assertEquals("x".repeat(5), f.editor.text)
         assertEquals(listOf(4 to 0), f.editor.deleteCalls)
         assertTrue(f.editor.commitCalls.isEmpty())
-        assertTrue(f.editor.regionCalls.isEmpty())
+        assertEquals(listOf(5009 to 5009), f.editor.regionCalls)
         val reads = f.editor.textBeforeLengths + f.editor.textAfterLengths
         assertTrue(reads.isNotEmpty())
         assertTrue(reads.maxOrNull()!! <= 4096)
@@ -5069,7 +5282,7 @@ class EditorSessionTest {
         assertEquals("x".repeat(4935), f.editor.text)
         assertEquals(listOf(4 to 0), f.editor.deleteCalls)
         assertTrue(f.editor.commitCalls.isEmpty())
-        assertTrue(f.editor.regionCalls.isEmpty())
+        assertEquals(listOf(5009 to 5009), f.editor.regionCalls)
     }
 
     @Test
@@ -5088,7 +5301,7 @@ class EditorSessionTest {
         assertEquals("x".repeat(5000) + " Por hola2 ", f.editor.text)
         assertEquals(listOf(4 to 0), f.editor.deleteCalls)
         assertEquals(listOf("hola2 "), f.editor.commitCalls)
-        assertTrue(f.editor.regionCalls.isEmpty())
+        assertEquals(listOf(5009 to 5009), f.editor.regionCalls)
         assertFalse(f.session.hostCompositionUnsafe)
         val reads = f.editor.textBeforeLengths + f.editor.textAfterLengths
         assertTrue(reads.isNotEmpty())
@@ -5112,7 +5325,7 @@ class EditorSessionTest {
         assertEquals("x".repeat(5), f.editor.text)
         assertEquals(listOf(4 to 0), f.editor.deleteCalls)
         assertTrue(f.editor.commitCalls.isEmpty())
-        assertTrue(f.editor.regionCalls.isEmpty())
+        assertEquals(listOf(5009 to 5009), f.editor.regionCalls)
     }
 
     private fun confirmedMarkedFixture(): Fixture {
@@ -5132,8 +5345,9 @@ class EditorSessionTest {
         return f
     }
 
-    // Same marked word behind an 81-char prefix: any callback offset above the
-    // LOOKBEHIND_CHARS window can only be validated against the real host selection.
+    // Same marked word behind an 81-char prefix (word end at 86, inside the current
+    // LOOKBEHIND_CHARS window): stale callback offsets still disagree with the real
+    // host selection and are never treated as a tap.
     private fun longConfirmedMarkedFixture(): Fixture {
         val prefix = "a".repeat(80) + " "
         val f = Fixture(prefix, prefix.length, addWord = true)
@@ -5204,7 +5418,7 @@ class EditorSessionTest {
         assertEquals(requestsBefore + 1, f.engine.requests.size)
         assertEquals(SuggestionRequest.ForWord("Xkopr", true), f.session.currentRequest)
         assertEquals(SuggestionRequest.ForWord("Xkopr", true), f.engine.requests.last())
-        assertEquals(listOf(64, 64), f.editor.textBeforeLengths)
+        assertEquals(listOf(TextContextParser.LOOKBEHIND_CHARS, TextContextParser.LOOKBEHIND_CHARS), f.editor.textBeforeLengths)
         assertEquals(listOf(2, 4, 2), f.editor.textAfterLengths)
         assertTrue(f.editor.textAfterLengths.maxOrNull()!! <= 4)
         assertNull(f.session.unknownWord)
@@ -5214,15 +5428,15 @@ class EditorSessionTest {
         assertNotNull(state)
         assertEquals("Xkopr", state!!.word)
         val expected = listOf(
-            WordMenuItem(WordMenuItemKind.CORRECTION, "cor1", "cor1", 90),
-            WordMenuItem(WordMenuItemKind.CORRECTION, "cor2", "cor2", 80),
-            WordMenuItem(WordMenuItemKind.SPLIT, "Xko pr", "Xko pr", 70),
-            WordMenuItem(WordMenuItemKind.PREFIX, "Xkopra", "Xkopra", 60),
             WordMenuItem(
                 WordMenuItemKind.ADD_WORD,
                 "Xkopr",
                 "Añadir «Xkopr» al diccionario",
             ),
+            WordMenuItem(WordMenuItemKind.CORRECTION, "cor1", "cor1", 90),
+            WordMenuItem(WordMenuItemKind.CORRECTION, "cor2", "cor2", 80),
+            WordMenuItem(WordMenuItemKind.SPLIT, "Xko pr", "Xko pr", 70),
+            WordMenuItem(WordMenuItemKind.PREFIX, "Xkopra", "Xkopra", 60),
             WordMenuItem(WordMenuItemKind.DISMISS, "", "Desistir"),
         )
         assertEquals(expected, state.menu)
@@ -5250,6 +5464,73 @@ class EditorSessionTest {
     }
 
     @Test
+    fun stripOnlyModeTapOnMarkedWordLeavesMenuClosedAndKeepsMark() {
+        val f = StylingFixture(addWord = true, confirmedTapMode = ConfirmedWordTapMode.STRIP_ONLY)
+        f.engine.autoRespond = false
+        f.engine.handle = { request ->
+            if (request is SuggestionRequest.ForWord) fullUnknownMenuResult() else defaultResult(request)
+        }
+        f.type("Xkopr")
+        assertTrue(f.engine.deliverLatest(unknownMenuResult()))
+        assertEquals("Xkopr", f.session.unknownWord?.word)
+        assertEquals("Xkopr ", f.session.commitBoundary(" ").committed)
+        assertTrue(f.session.isMarkedUnknownWord("Xkopr"))
+        assertNull(f.session.unknownWord)
+        f.editor.setSelectionCalls.clear()
+        f.editor.textBeforeLengths.clear()
+        f.editor.textAfterLengths.clear()
+        val requestsBefore = f.engine.requests.size
+        val extractedBefore = f.editor.extractedCalls
+        tapConfirmedWord(f, 3)
+        // Mode B: no cursor jump to the word end, no confirmed ForWord request, no
+        // menu-open flag and the mark stays so the strip path remains the only entry.
+        // The callback keeps the single shared read pair and never asks the host for
+        // the extracted selection (that hosts the confirmed-tap path only).
+        assertEquals(listOf(TextContextParser.LOOKBEHIND_CHARS), f.editor.textBeforeLengths)
+        assertEquals(listOf(2), f.editor.textAfterLengths)
+        assertEquals(extractedBefore, f.editor.extractedCalls)
+        assertTrue(f.editor.setSelectionCalls.isEmpty())
+        assertEquals(3, f.session.selEnd)
+        assertEquals(requestsBefore, f.engine.requests.size)
+        assertTrue(
+            f.engine.requests.drop(requestsBefore)
+                .none { it is SuggestionRequest.ForWord && it.word == "Xkopr" },
+        )
+        assertFalse(f.session.isConfirmedWord("Xkopr"))
+        assertTrue(f.session.isMarkedUnknownWord("Xkopr"))
+        assertNull(f.session.unknownWord)
+        assertTrue(f.session.wordMenu.isEmpty())
+        assertFalse(f.session.consumeWordMenuOpenRequest())
+        assertTrue(f.session.isMarkedUnknownWord("Xkopr"))
+
+        // Mode A on the same fixture does pay the extraction and the confirmed request.
+        val open = StylingFixture(addWord = true, confirmedTapMode = ConfirmedWordTapMode.OPEN_MENU)
+        open.engine.autoRespond = false
+        open.engine.handle = { request ->
+            if (request is SuggestionRequest.ForWord) fullUnknownMenuResult() else defaultResult(request)
+        }
+        open.type("Xkopr")
+        assertTrue(open.engine.deliverLatest(unknownMenuResult()))
+        assertEquals("Xkopr ", open.session.commitBoundary(" ").committed)
+        assertTrue(open.session.isMarkedUnknownWord("Xkopr"))
+        open.editor.setSelectionCalls.clear()
+        open.editor.textBeforeLengths.clear()
+        open.editor.textAfterLengths.clear()
+        val openRequestsBefore = open.engine.requests.size
+        val openExtractedBefore = open.editor.extractedCalls
+        tapConfirmedWord(open, 3)
+        assertEquals(listOf(5 to 5), open.editor.setSelectionCalls)
+        assertEquals(openRequestsBefore + 1, open.engine.requests.size)
+        assertEquals(SuggestionRequest.ForWord("Xkopr", true), open.engine.requests.last())
+        assertEquals(listOf(TextContextParser.LOOKBEHIND_CHARS, TextContextParser.LOOKBEHIND_CHARS), open.editor.textBeforeLengths)
+        assertEquals(listOf(2, 4, 2), open.editor.textAfterLengths)
+        assertEquals(openExtractedBefore + 1, open.editor.extractedCalls)
+        assertTrue(open.engine.deliverLatest(fullUnknownMenuResult()))
+        assertTrue(open.session.isConfirmedWord("Xkopr"))
+        assertTrue(open.session.consumeWordMenuOpenRequest())
+    }
+
+    @Test
     fun unmarkedTapKeepsSingleReadPairAndNeverOpensMenu() {
         val f = Fixture("hola", 4)
         f.syncAndRequest()
@@ -5257,13 +5538,61 @@ class EditorSessionTest {
         f.editor.textAfterLengths.clear()
         f.editor.setSelectionCalls.clear()
         tapConfirmedWord(f, 2)
-        assertEquals(listOf(64), f.editor.textBeforeLengths)
+        assertEquals(listOf(TextContextParser.LOOKBEHIND_CHARS), f.editor.textBeforeLengths)
         assertEquals(listOf(2), f.editor.textAfterLengths)
         assertTrue(f.editor.setSelectionCalls.isEmpty())
         assertNull(f.session.unknownWord)
         assertTrue(f.session.wordMenu.isEmpty())
         assertFalse(f.session.consumeWordMenuOpenRequest())
         assertEquals(2, f.session.selEnd)
+    }
+
+    @Test
+    fun widerLookbehindDeliversFullPrevWordsOnTypingBoundaryAndCaretPaths() {
+        val max = TextContextParser.MAX_WORD_CHARS
+        val prev2 = "á".repeat(max)
+        val prev1 = "ñ".repeat(max)
+        val current = "z".repeat(max)
+
+        // Boundary: the host read covers both max-length previous words for ForNextWord.
+        val boundary = Fixture("$prev2 $prev1 ")
+        boundary.editor.textBeforeLengths.clear()
+        boundary.syncAndRequest()
+        assertEquals(
+            listOf(TextContextParser.LOOKBEHIND_CHARS),
+            boundary.editor.textBeforeLengths,
+        )
+        assertEquals(SuggestionRequest.ForNextWord(prev2, prev1), boundary.engine.requests.last())
+
+        // Caret at the end of a max-length committed word: ForWord carries both prev words.
+        val committed = Fixture("$prev2 $prev1 $current")
+        committed.syncAndRequest()
+        assertEquals(
+            SuggestionRequest.ForWord(current, true, prev1, prev2),
+            committed.engine.requests.last(),
+        )
+
+        // Live composition of a max-length word strips the composition before parsing.
+        val composed = Fixture("$prev2 $prev1 ")
+        composed.syncAndRequest()
+        for (c in current) composed.session.commitLetter(c.toString())
+        assertEquals(
+            SuggestionRequest.ForWord(current, true, prev1, prev2),
+            composed.engine.requests.last(),
+        )
+
+        // Range selection still clears chips and issues no suggestion request.
+        val selected = Fixture("$prev2 $prev1 $current", max + 1)
+        selected.editor.select(max + 1, max + max + 1)
+        selected.session.syncSelection()
+        selected.session.requestSuggestions()
+        assertTrue(selected.session.chips.isEmpty())
+        assertTrue(selected.engine.requests.isEmpty())
+
+        // Mid-word caret (text after cursor continues the word) still requests nothing.
+        val mid = Fixture("$prev2 $prev1 $current", max + 1 + max + 1 + 4)
+        mid.syncAndRequest()
+        assertTrue(mid.engine.requests.isEmpty())
     }
 
     @Test
@@ -5702,6 +6031,79 @@ class EditorSessionTest {
     }
 
     @Test
+    fun confirmedMenuOmitsPrefixesChipCommitWouldIgnore() {
+        val result = EngineResult(
+            corrections = listOf(SuggestExItem(SuggestionKind.CORRECTION, "cor1", 90)),
+            prefixes = listOf(
+                SuggestExItem(SuggestionKind.PREFIX, "XKOPR", 80),
+                SuggestExItem(SuggestionKind.PREFIX, "cosas", 70),
+                SuggestExItem(SuggestionKind.PREFIX, "Xkopra", 60),
+            ),
+            known = false,
+            complete = true,
+        )
+        val f = Fixture(addWord = true)
+        f.engine.autoRespond = false
+        f.engine.handle = { request ->
+            if (request is SuggestionRequest.ForWord) result else defaultResult(request)
+        }
+        for (c in "Xkopr") f.session.commitLetter(c.toString())
+        assertTrue(f.engine.deliverLatest(result))
+        assertEquals("Xkopr ", f.session.commitBoundary(" ").committed)
+        tapConfirmedWord(f, 3)
+        assertTrue(f.engine.deliverLatest(result))
+        val menu = f.session.wordMenu
+        val prefixRows = menu.filter { it.kind == WordMenuItemKind.PREFIX }
+        // The equal-length case-insensitive echo and the unrelated prediction are ignored
+        // by ChipCommit.decide over a committed word, so neither becomes a menu row.
+        assertEquals(listOf("Xkopra"), prefixRows.map { it.text })
+        val request = SuggestionRequest.ForWord("Xkopr", true)
+        for (text in listOf("XKOPR", "cosas")) {
+            assertEquals(
+                ChipTapDecision.Ignore,
+                ChipCommit.decide(
+                    request,
+                    SuggestionChip(text, SuggestionKind.PREFIX),
+                    compositionActive = false,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ),
+            )
+        }
+        val row = prefixRows.single()
+        assertEquals("Xkopra", row.text)
+        assertTrue(
+            ChipCommit.decide(
+                request,
+                SuggestionChip(row.text, SuggestionKind.PREFIX),
+                compositionActive = false,
+                hasSelection = false,
+                cursorAtWordEnd = true,
+                previousTextMatches = true,
+            ) is ChipTapDecision.Replace,
+        )
+        // No PREFIX chip visible in the strip can be ignored either.
+        val slots = visibleStripSlots(f.session.chips, f.session.unknownWord)
+        for (slot in slots) {
+            val chip = (slot as? SuggestionSlot.Chip)?.chip ?: continue
+            if (chip.kind != SuggestionKind.PREFIX) continue
+            assertTrue(
+                ChipCommit.decide(
+                    request,
+                    chip,
+                    compositionActive = false,
+                    hasSelection = false,
+                    cursorAtWordEnd = true,
+                    previousTextMatches = true,
+                ) is ChipTapDecision.Replace,
+            )
+        }
+        assertEquals(ChipApplyOutcome.Replaced("Xkopra"), f.session.tapWordMenuItem(row))
+        assertEquals("Xkopra ", f.editor.text)
+    }
+
+    @Test
     fun confirmedMenuRejectsSelectionHalfOtherWordAndNonEditingRows() {
         run {
             val f = openConfirmedMenu(confirmedMarkedFixture())
@@ -6064,7 +6466,7 @@ class EditorSessionTest {
             tapConfirmedWord(f, 3)
             assertEquals(listOf(5 to 5), f.editor.setSelectionCalls)
             assertEquals(5, f.session.selEnd)
-            assertEquals(listOf(64, 64), f.editor.textBeforeLengths)
+            assertEquals(listOf(TextContextParser.LOOKBEHIND_CHARS, TextContextParser.LOOKBEHIND_CHARS), f.editor.textBeforeLengths)
             assertEquals(listOf(2, 4, 2), f.editor.textAfterLengths)
             assertEquals(requestsBefore + 1, f.engine.requests.size)
             assertEquals(SuggestionRequest.ForWord("Xkopr", true), f.engine.requests.last())
@@ -6074,15 +6476,15 @@ class EditorSessionTest {
             assertEquals("Xkopr", f.session.unknownWord?.word)
             assertEquals(
                 listOf(
-                    WordMenuItem(WordMenuItemKind.CORRECTION, "cor1", "cor1", 90),
-                    WordMenuItem(WordMenuItemKind.CORRECTION, "cor2", "cor2", 80),
-                    WordMenuItem(WordMenuItemKind.SPLIT, "Xko pr", "Xko pr", 70),
-                    WordMenuItem(WordMenuItemKind.PREFIX, "Xkopra", "Xkopra", 60),
                     WordMenuItem(
                         WordMenuItemKind.ADD_WORD,
                         "Xkopr",
                         SuggestionPolicy.wordMenuAddLabel("Xkopr"),
                     ),
+                    WordMenuItem(WordMenuItemKind.CORRECTION, "cor1", "cor1", 90),
+                    WordMenuItem(WordMenuItemKind.CORRECTION, "cor2", "cor2", 80),
+                    WordMenuItem(WordMenuItemKind.SPLIT, "Xko pr", "Xko pr", 70),
+                    WordMenuItem(WordMenuItemKind.PREFIX, "Xkopra", "Xkopra", 60),
                     WordMenuItem(WordMenuItemKind.DISMISS, "", SuggestionPolicy.WORD_MENU_DISMISS_LABEL),
                 ),
                 f.session.wordMenu,
@@ -6102,7 +6504,7 @@ class EditorSessionTest {
             val requestsBefore = f.engine.requests.size
             tapConfirmedWord(f, 5)
             assertTrue(f.editor.setSelectionCalls.isEmpty())
-            assertEquals(listOf(64), f.editor.textBeforeLengths)
+            assertEquals(listOf(TextContextParser.LOOKBEHIND_CHARS), f.editor.textBeforeLengths)
             assertEquals(listOf(2), f.editor.textAfterLengths)
             assertEquals(5, f.session.selEnd)
             assertEquals(requestsBefore + 1, f.engine.requests.size)
@@ -6133,7 +6535,7 @@ class EditorSessionTest {
             f.editor.textBeforeLengths.clear()
             f.editor.textAfterLengths.clear()
             tapConfirmedWord(f, 2)
-            assertEquals(listOf(64), f.editor.textBeforeLengths)
+            assertEquals(listOf(TextContextParser.LOOKBEHIND_CHARS), f.editor.textBeforeLengths)
             assertEquals(listOf(2), f.editor.textAfterLengths)
             assertTrue(f.editor.setSelectionCalls.isEmpty())
             assertNull(f.session.unknownWord)
@@ -6154,7 +6556,7 @@ class EditorSessionTest {
             f.editor.textBeforeLengths.clear()
             f.editor.textAfterLengths.clear()
             tapConfirmedWord(f, 10)
-            assertEquals(listOf(64), f.editor.textBeforeLengths)
+            assertEquals(listOf(TextContextParser.LOOKBEHIND_CHARS), f.editor.textBeforeLengths)
             assertEquals(listOf(2), f.editor.textAfterLengths)
             assertTrue(f.editor.setSelectionCalls.isEmpty())
             assertTrue(f.session.isMarkedUnknownWord("Xkopr"))
@@ -6222,7 +6624,7 @@ class EditorSessionTest {
             assertFalse(f.session.isCurrentMenuItem(item))
             assertFalse(f.session.consumeWordMenuOpenRequest())
             assertTrue(f.editor.composingTextCalls.isEmpty())
-            assertTrue(f.editor.regionCalls.isEmpty())
+            assertEquals(listOf(5 to 5), f.editor.regionCalls)
             assertTrue(f.editor.setSelectionCalls.isEmpty())
         }
     }
@@ -6295,7 +6697,7 @@ class EditorSessionTest {
             assertTrue(f.editor.commitCalls.isEmpty())
             assertTrue(f.editor.commitTextCalls.isEmpty())
             assertTrue(f.editor.composingTextCalls.isEmpty())
-            assertTrue(f.editor.regionCalls.isEmpty())
+            assertEquals(listOf(5 to 5), f.editor.regionCalls)
             assertEquals("Xkopr ", f.editor.text)
             assertEquals(5, f.session.selEnd)
             assertTrue(f.session.isMarkedUnknownWord("Xkopr"))
@@ -6337,7 +6739,7 @@ class EditorSessionTest {
             assertFalse(f.session.consumeWordMenuOpenRequest())
             assertEquals("", f.session.composition)
             assertTrue(f.editor.composingTextCalls.isEmpty())
-            assertTrue(f.editor.regionCalls.isEmpty())
+            assertEquals(listOf(5 to 5), f.editor.regionCalls)
         }
     }
 
@@ -6482,12 +6884,12 @@ class EditorSessionTest {
         assertEquals("Xkop", f.session.unknownWord?.word)
         assertEquals(
             listOf(
-                WordMenuItem(WordMenuItemKind.CORRECTION, "Xkor", "Xkor", 95),
                 WordMenuItem(
                     WordMenuItemKind.ADD_WORD,
                     "Xkop",
                     SuggestionPolicy.wordMenuAddLabel("Xkop"),
                 ),
+                WordMenuItem(WordMenuItemKind.CORRECTION, "Xkor", "Xkor", 95),
                 WordMenuItem(WordMenuItemKind.DISMISS, "", SuggestionPolicy.WORD_MENU_DISMISS_LABEL),
             ),
             f.session.wordMenu,
@@ -6580,7 +6982,7 @@ class EditorSessionTest {
             assertEquals(requestsBefore, f.engine.requests.size)
             assertEquals(3, f.session.selEnd)
             assertTrue(f.editor.setSelectionCalls.isEmpty())
-            assertEquals(listOf(64), f.editor.textBeforeLengths)
+            assertEquals(listOf(TextContextParser.LOOKBEHIND_CHARS), f.editor.textBeforeLengths)
             assertEquals(listOf(2), f.editor.textAfterLengths)
             assertNull(f.session.unknownWord)
             assertTrue(f.session.wordMenu.isEmpty())
@@ -6622,7 +7024,7 @@ class EditorSessionTest {
             tapConfirmedWord(f, 3)
             assertTrue(f.editor.setSelectionCalls.isEmpty())
             assertEquals(3, f.session.selEnd)
-            assertEquals(listOf(64), f.editor.textBeforeLengths)
+            assertEquals(listOf(TextContextParser.LOOKBEHIND_CHARS), f.editor.textBeforeLengths)
             assertEquals(listOf(2), f.editor.textAfterLengths)
             assertEquals(requestsBefore, f.engine.requests.size)
             assertNull(f.session.unknownWord)
@@ -6750,7 +7152,8 @@ class EditorSessionTest {
                 "action", "char", "kind", "slot", "label", "textSnapshot", "requestId",
                 "latencyMs", "outcome", "op", "hostOk", "failed", "decision", "deleteCount",
                 "stopReason", "word", "composition", "prev1", "prev2", "request", "chips",
-                "stripKinds", "unknownWord", "cancelReason",
+                "stripKinds", "unknownWord", "cancelReason", "menuOpen", "reason", "origin",
+                "ignoreReason", "compositionLen", "wordLen", "skippedReason", "plainRewrite",
             ),
             instanceFieldNames(EditorTraceEvent::class.java),
         )
@@ -6758,7 +7161,8 @@ class EditorSessionTest {
             setOf(
                 "tMs", "action", "char", "kind", "slot", "label", "requestId", "latencyMs",
                 "outcome", "op", "hostOk", "failed", "decision", "deleteCount", "stopReason",
-                "cancelReason",
+                "cancelReason", "menuOpen", "reason", "origin", "ignoreReason",
+                "compositionLen", "wordLen", "skippedReason", "plainRewrite",
             ),
             instanceFieldNames(TraceEvent::class.java),
         )
@@ -6773,7 +7177,7 @@ class EditorSessionTest {
         assertEquals(
             listOf(
                 "START", "LETTER", "BOUNDARY", "BACKSPACE", "CHIP", "ADD_WORD",
-                "COMMIT", "SELECTION", "STOP", "RESULT", "HOST",
+                "COMMIT", "SELECTION", "STOP", "RESULT", "HOST", "WORD_MENU", "CHIP_DROPPED",
             ),
             TraceAction.values().map { it.name },
         )
@@ -7353,5 +7757,505 @@ class EditorSessionTest {
         assertEquals(SuggestionRequest.ForNextWord("", "Hola"), cache.engine.requests.last())
         assertTrue(cache.engine.deliverLatest(EngineResult()))
         assertTrue(cache.session.chips.isEmpty())
+    }
+
+    @Test
+    fun addWordPlainRewriteOutcomesForgetMarkArmRetryAndTraceClosedTokens() {
+        assertTrue(
+            PlainRewriteOutcome.entries.all { it.token in TraceRecorder.TRACE_PLAIN_REWRITES },
+        )
+
+        val f = openStyledConfirmedMenu()
+        val events = mutableListOf<EditorTraceEvent>()
+        f.session.traceSink = { events.add(it) }
+        val item = f.session.wordMenu.single { it.kind == WordMenuItemKind.ADD_WORD }
+        assertEquals("Xkopr", item.text)
+        val context = f.session.addWordMenuTrace(item)
+        clearHostWriteLogs(f.editor)
+        val ok = addWordFlow(f, "Xkopr")
+        assertEquals(PlainRewriteOutcome.OK, ok)
+        assertEquals("Xkopr ", f.editor.text)
+        assertEquals(5, f.session.selEnd)
+        assertEquals(listOf(5 to 0), f.editor.deleteCalls)
+        assertEquals(listOf("Xkopr"), f.editor.commitCalls)
+        assertTrue(f.editor.composingTextCalls.isEmpty())
+        assertTrue(f.editor.commitTextCalls.single() is String)
+        assertEquals("Xkopr", f.editor.commitTextCalls.single().toString())
+        assertEquals(null to 0, pendingPlainRewrite(f.session))
+        assertFalse(f.session.isMarkedUnknownWord("Xkopr"))
+
+        events.clear()
+        f.session.traceAddWord(context, ok.token)
+        val event = events.single()
+        assertEquals(TraceAction.ADD_WORD, event.action)
+        assertEquals("ok", event.plainRewrite)
+        assertNull(event.slot)
+        assertEquals("Xkopr", event.label)
+        assertNotNull(event.textSnapshot)
+
+        events.clear()
+        for (outcome in PlainRewriteOutcome.entries) {
+            f.session.traceAddWord(context, outcome.token)
+        }
+        assertEquals(
+            PlainRewriteOutcome.entries.map { it.token },
+            events.map { it.plainRewrite },
+        )
+        assertTrue(events.all { it.action == TraceAction.ADD_WORD && it.label == "Xkopr" })
+
+        val failedDelete = openStyledConfirmedMenu()
+        failedDelete.editor.deleteResult = false
+        clearHostWriteLogs(failedDelete.editor)
+        val deleteOutcome = addWordFlow(failedDelete, "Xkopr")
+        assertEquals(PlainRewriteOutcome.FAILED_DELETE, deleteOutcome)
+        assertEquals(listOf(5 to 0), failedDelete.editor.deleteCalls)
+        assertTrue(failedDelete.editor.commitCalls.isEmpty())
+        assertEquals("Xkopr ", failedDelete.editor.text)
+        assertEquals("Xkopr" to 1, pendingPlainRewrite(failedDelete.session))
+        assertFalse(failedDelete.session.isMarkedUnknownWord("Xkopr"))
+
+        val failedCommit = openStyledConfirmedMenu()
+        failedCommit.editor.commitResults.addAll(listOf(false, true))
+        clearHostWriteLogs(failedCommit.editor)
+        val commitOutcome = addWordFlow(failedCommit, "Xkopr")
+        assertEquals(PlainRewriteOutcome.FAILED_COMMIT, commitOutcome)
+        assertEquals(listOf(5 to 0), failedCommit.editor.deleteCalls)
+        assertEquals(listOf("Xkopr", "Xkopr"), failedCommit.editor.commitCalls)
+        assertEquals("Xkopr ", failedCommit.editor.text)
+        assertEquals("Xkopr" to 1, pendingPlainRewrite(failedCommit.session))
+        assertFalse(failedCommit.session.isMarkedUnknownWord("Xkopr"))
+
+        val retryable = setOf(
+            PlainRewriteOutcome.FAILED_HOST_UNCERTAIN,
+            PlainRewriteOutcome.FAILED_FINISH,
+            PlainRewriteOutcome.FAILED_DELETE,
+            PlainRewriteOutcome.FAILED_COMMIT,
+            PlainRewriteOutcome.FAILED_UNVERIFIED,
+        )
+        for (outcome in PlainRewriteOutcome.entries) {
+            val fresh = Fixture()
+            fresh.session.schedulePlainRewriteRetry("Xkopr", outcome)
+            if (outcome in retryable) {
+                assertEquals("Xkopr" to 1, pendingPlainRewrite(fresh.session))
+            } else {
+                assertEquals(null to 0, pendingPlainRewrite(fresh.session))
+            }
+        }
+    }
+
+    @Test
+    fun addWordPlainRewriteRetryIsBoundedAndClearsAfterSingleAttempt() {
+        val f = openStyledConfirmedMenu()
+        f.editor.deleteResult = false
+        clearHostWriteLogs(f.editor)
+        assertEquals(PlainRewriteOutcome.FAILED_DELETE, addWordFlow(f, "Xkopr"))
+        assertEquals("Xkopr" to 1, pendingPlainRewrite(f.session))
+
+        f.editor.deleteResult = true
+        clearHostWriteLogs(f.editor)
+        assertFalse(f.session.onUpdateSelection(5, 5, 5, 5))
+        assertEquals("Xkopr ", f.editor.text)
+        assertEquals(5, f.session.selEnd)
+        assertEquals(listOf(5 to 0), f.editor.deleteCalls)
+        assertEquals(listOf("Xkopr"), f.editor.commitCalls)
+        assertTrue(f.editor.commitTextCalls.single() is String)
+        assertTrue(f.editor.regionCalls.isEmpty())
+        assertEquals(null to 0, pendingPlainRewrite(f.session))
+
+        clearHostWriteLogs(f.editor)
+        assertFalse(f.session.onUpdateSelection(5, 5, 5, 5))
+        assertNoHostWrites(f.editor)
+
+        val stuck = openStyledConfirmedMenu()
+        stuck.editor.deleteResult = false
+        clearHostWriteLogs(stuck.editor)
+        assertEquals(PlainRewriteOutcome.FAILED_DELETE, addWordFlow(stuck, "Xkopr"))
+        assertEquals("Xkopr" to 1, pendingPlainRewrite(stuck.session))
+
+        clearHostWriteLogs(stuck.editor)
+        assertFalse(stuck.session.onUpdateSelection(5, 5, 5, 5))
+        assertTrue(stuck.editor.commitCalls.isEmpty())
+        assertEquals(null to 0, pendingPlainRewrite(stuck.session))
+
+        stuck.editor.deleteResult = true
+        clearHostWriteLogs(stuck.editor)
+        assertFalse(stuck.session.onUpdateSelection(5, 5, 5, 5))
+        assertNoHostWrites(stuck.editor)
+    }
+
+    @Test
+    fun addWordTraceOmitsTokenOnEarlyReturnAndKeepsClosedTokenWhenAttempted() {
+        val f = Fixture(addWord = true)
+        f.engine.handle = { EngineResult() }
+        val events = mutableListOf<EditorTraceEvent>()
+        f.session.traceSink = { events.add(it) }
+        for (c in "ca") f.session.commitLetter(c.toString())
+        val chip = f.session.chips.first { it.kind == SuggestionKind.ADD_WORD }
+        events.clear()
+
+        val context = f.session.addWordChipTrace(chip)
+        f.session.traceAddWord(context, null)
+        val early = events.single()
+        assertEquals(TraceAction.ADD_WORD, early.action)
+        assertNull(early.plainRewrite)
+        assertEquals(1, early.slot)
+        assertEquals("ca", early.label)
+        assertEquals(TraceTextSnapshot("ca", ""), early.textSnapshot)
+        assertNull(early.char)
+        assertNull(early.kind)
+        assertEquals("ca", f.editor.text)
+        assertEquals("ca", f.session.composition)
+
+        events.clear()
+        for (outcome in PlainRewriteOutcome.entries) {
+            f.session.traceAddWord(context, outcome.token)
+        }
+        assertEquals(
+            PlainRewriteOutcome.entries.map { it.token },
+            events.map { it.plainRewrite },
+        )
+        assertTrue(
+            events.all {
+                it.action == TraceAction.ADD_WORD &&
+                    it.slot == 1 &&
+                    it.label == "ca" &&
+                    it.plainRewrite in TraceRecorder.TRACE_PLAIN_REWRITES
+            },
+        )
+    }
+
+    @Test
+    fun underlineSyncRetryAfterUnverifiedHostDowngradesOnceAndStops() {
+        val f = StylingFixture(addWord = true)
+        f.type("Xkopr")
+        val events = mutableListOf<EditorTraceEvent>()
+        f.session.traceSink = { events.add(it) }
+        assertTrue(f.engine.deliverLatest(unknownMenuResult()))
+        assertEquals("Xkopr", f.session.unknownWord?.word)
+        assertEquals(StyledComposition("Xkopr", true), f.editor.composingTextCalls.last())
+        assertTrue(readPrivateBoolean(f.session, "presentedUnderline"))
+        assertFalse(underlineSyncPending(f.session))
+        val callsBeforeSkip = f.editor.composingTextCalls.size
+
+        f.editor.setCursor(4)
+        events.clear()
+        assertTrue(f.engine.replayLast(EngineResult(known = true, complete = true)))
+        assertNull(f.session.unknownWord)
+        assertEquals(callsBeforeSkip, f.editor.composingTextCalls.size)
+        assertTrue(readPrivateBoolean(f.session, "presentedUnderline"))
+        assertTrue(underlineSyncPending(f.session))
+        assertEquals(2, underlineSyncBudget(f.session))
+        val skip = events.filter { it.action == TraceAction.HOST }.single()
+        assertEquals("sync_composition", skip.op)
+        assertEquals(true, skip.hostOk)
+        assertTrue(skip.failed.isEmpty())
+        assertEquals("host_unverified", skip.skippedReason)
+        assertTrue(skip.skippedReason in TraceRecorder.TRACE_SKIPPED_REASONS)
+
+        f.editor.setCursor(5)
+        clearHostWriteLogs(f.editor)
+        events.clear()
+        assertFalse(f.session.onUpdateSelection(5, 5, -1, -1))
+        assertEquals(listOf(StyledComposition("Xkopr", false)), f.styledCalls())
+        assertFalse(readPrivateBoolean(f.session, "presentedUnderline"))
+        assertFalse(underlineSyncPending(f.session))
+        assertEquals(0, underlineSyncBudget(f.session))
+        val retryHost = events.filter { it.action == TraceAction.HOST }.single()
+        assertEquals("sync_composition", retryHost.op)
+        assertEquals(true, retryHost.hostOk)
+        assertTrue(retryHost.failed.isEmpty())
+        assertNull(retryHost.skippedReason)
+        assertEquals("Xkopr", f.session.composition)
+        assertEquals("Xkopr", f.editor.text)
+
+        clearHostWriteLogs(f.editor)
+        events.clear()
+        assertFalse(f.session.onUpdateSelection(5, 5, -1, -1))
+        assertNoHostWrites(f.editor)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun underlineSyncRetryBudgetStopsAtZeroAfterFailedHostWrites() {
+        val f = StylingFixture(addWord = true)
+        f.type("Xkopr")
+        val events = mutableListOf<EditorTraceEvent>()
+        f.session.traceSink = { events.add(it) }
+        val callsAfterType = f.editor.composingTextCalls.size
+        f.editor.setComposingResult = false
+        events.clear()
+        assertTrue(f.engine.deliverLatest(unknownMenuResult()))
+        assertEquals(callsAfterType + 1, f.editor.composingTextCalls.size)
+        assertEquals("Xkopr", f.session.unknownWord?.word)
+        assertEquals("Xkopr", f.session.composition)
+        assertFalse(readPrivateBoolean(f.session, "presentedUnderline"))
+        assertTrue(underlineSyncPending(f.session))
+        assertEquals(2, underlineSyncBudget(f.session))
+        val first = events.filter { it.action == TraceAction.HOST }.single()
+        assertEquals("sync_composition", first.op)
+        assertEquals(false, first.hostOk)
+        assertEquals(listOf("set_composing"), first.failed)
+        assertNull(first.skippedReason)
+
+        assertFalse(f.session.onUpdateSelection(5, 5, -1, -1))
+        assertEquals(callsAfterType + 2, f.editor.composingTextCalls.size)
+        assertTrue(underlineSyncPending(f.session))
+        assertEquals(1, underlineSyncBudget(f.session))
+        assertEquals(2, events.count { it.action == TraceAction.HOST && it.hostOk == false })
+
+        assertFalse(f.session.onUpdateSelection(5, 5, 0, 5))
+        assertEquals(callsAfterType + 3, f.editor.composingTextCalls.size)
+        assertFalse(underlineSyncPending(f.session))
+        assertEquals(0, underlineSyncBudget(f.session))
+        val hostEvents = events.filter { it.action == TraceAction.HOST }
+        assertEquals(3, hostEvents.size)
+        assertTrue(
+            hostEvents.all {
+                it.op == "sync_composition" &&
+                    it.hostOk == false &&
+                    it.failed == listOf("set_composing") &&
+                    it.skippedReason == null
+            },
+        )
+        assertEquals("Xkopr", f.session.unknownWord?.word)
+        assertEquals("Xkopr", f.session.composition)
+        assertEquals("Xkopr", f.editor.text)
+
+        clearHostWriteLogs(f.editor)
+        events.clear()
+        assertFalse(f.session.onUpdateSelection(5, 5, -1, -1))
+        assertNoHostWrites(f.editor)
+        assertTrue(events.isEmpty())
+
+        f.editor.setComposingResult = true
+        clearHostWriteLogs(f.editor)
+        events.clear()
+        assertFalse(f.session.onUpdateSelection(5, 5, 0, 5))
+        assertNoHostWrites(f.editor)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun chipReplaceAfterKeptHostCompositionLeavesNoResidualRegion() {
+        val f = StylingFixture(addWord = true)
+        f.editor.keepComposingOnCommit = true
+        f.editor.finishKeepsComposing = true
+        f.type("Xkopr")
+        assertTrue(f.engine.deliverLatest(unknownMenuResult()))
+        val outcome = f.session.commitBoundary(" ")
+        assertEquals("Xkopr ", outcome.committed)
+        assertEquals("Xkopr ", f.editor.text)
+        assertEquals(0 to 6, f.editor.composingStart to f.editor.composingEnd)
+        assertEquals(6, f.editor.selEnd)
+        assertTrue(f.session.isMarkedUnknownWord("Xkopr"))
+
+        tapConfirmedWord(f, 3)
+        assertTrue(f.engine.deliverLatest(fullUnknownMenuResult()))
+        assertTrue(f.session.isConfirmedWord("Xkopr"))
+        assertEquals(0 to 6, f.editor.composingStart to f.editor.composingEnd)
+
+        clearHostWriteLogs(f.editor)
+        val item = f.session.wordMenu.first {
+            it.kind == WordMenuItemKind.CORRECTION && it.text == "cor1"
+        }
+        val applied = f.session.tapWordMenuItem(item)
+        assertEquals(ChipApplyOutcome.Replaced("cor1"), applied)
+        assertEquals("cor1 ", f.editor.text)
+        assertEquals(listOf(5 to 5), f.editor.regionCalls)
+        assertTrue(f.editor.composingTextCalls.isEmpty())
+        assertEquals(listOf(5 to 0), f.editor.deleteCalls)
+        assertEquals(listOf("cor1"), f.editor.commitCalls)
+        assertTrue(f.editor.commitTextCalls.single() is String)
+        assertEquals(-1, f.editor.composingStart)
+        assertEquals(-1, f.editor.composingEnd)
+        assertFalse(readPrivateBoolean(f.session, "presentedUnderline"))
+        assertFalse(f.session.isMarkedUnknownWord("Xkopr"))
+        assertNull(f.session.unknownWord)
+        assertEquals("", f.session.composition)
+    }
+
+    @Test
+    fun chipInsertWithCompositionAfterKeptHostRecordLeavesNoResidualRegion() {
+        val f = StylingFixture(addWord = true)
+        f.type("Xkopr")
+        assertTrue(f.engine.deliverLatest(unknownMenuResult()))
+        assertEquals(0 to 5, f.editor.composingStart to f.editor.composingEnd)
+        val chip = f.session.chips.first { it.kind == SuggestionKind.CORRECTION }
+
+        f.editor.keepComposingOnCommit = true
+        f.editor.finishKeepsComposing = true
+        clearHostWriteLogs(f.editor)
+        val outcome = f.session.tapChip(chip)
+        assertEquals(ChipApplyOutcome.Inserted("cor1 "), outcome)
+        assertEquals("cor1 ", f.editor.text)
+        assertEquals(listOf(5 to 5), f.editor.regionCalls)
+        assertTrue(f.editor.composingTextCalls.isEmpty())
+        assertEquals(listOf(5 to 0), f.editor.deleteCalls)
+        assertEquals(listOf("cor1 "), f.editor.commitCalls)
+        assertTrue(f.editor.commitTextCalls.single() is String)
+        assertEquals(-1, f.editor.composingStart)
+        assertEquals(-1, f.editor.composingEnd)
+        assertFalse(readPrivateBoolean(f.session, "presentedUnderline"))
+        assertNull(f.session.unknownWord)
+        assertEquals("", f.session.composition)
+    }
+
+    @Test
+    fun chipInsertWithoutCompositionBoundsHostRegionAndClearsPresentation() {
+        val f = StylingFixture("Hola ", 5, addWord = true)
+        f.session.syncSelection()
+        f.session.requestSuggestions()
+        assertTrue(
+            f.engine.deliverLatest(EngineResult(nextWords = listOf(NextWord("que")))),
+        )
+        val chip = f.session.chips.first { it.kind == SuggestionKind.NEXT_WORD }
+        assertEquals("que", chip.text)
+
+        f.editor.keepComposingOnCommit = true
+        f.editor.finishKeepsComposing = true
+        clearHostWriteLogs(f.editor)
+        val outcome = f.session.tapChip(chip)
+        assertEquals(ChipApplyOutcome.Inserted("que "), outcome)
+        assertEquals("Hola que ", f.editor.text)
+        assertEquals(listOf(5 to 5), f.editor.regionCalls)
+        assertTrue(f.editor.composingTextCalls.isEmpty())
+        assertTrue(f.editor.deleteCalls.isEmpty())
+        assertEquals(listOf("que "), f.editor.commitCalls)
+        assertTrue(f.editor.commitTextCalls.single() is String)
+        assertEquals(5, f.editor.composingStart)
+        assertEquals(9, f.editor.composingEnd)
+        assertFalse(readPrivateBoolean(f.session, "presentedUnderline"))
+        assertNull(f.session.unknownWord)
+        assertEquals("", f.session.composition)
+    }
+
+    private fun perrroHarness(): Fixture {
+        val f = Fixture("Hola ", 5)
+        f.engine.handle = { request ->
+            if (request is SuggestionRequest.ForWord && request.word == "perrro") {
+                EngineResult(
+                    corrections = listOf(SuggestExItem(SuggestionKind.CORRECTION, "perro", 900)),
+                    known = false,
+                )
+            } else {
+                defaultResult(request)
+            }
+        }
+        f.editor.deleteAnchorsAtComposingSpan = true
+        return f
+    }
+
+    @Test
+    fun chipInsertWithCompositionSucceedsOnHostAnchoringDeleteAtComposingSpan() {
+        for (keepsSpan in listOf(false, true)) {
+            val f = perrroHarness()
+            f.editor.finishKeepsComposing = keepsSpan
+            for (c in "perrro") f.session.commitLetter(c.toString())
+            assertEquals("Hola perrro", f.editor.text)
+            assertEquals(5 to 11, f.editor.composingStart to f.editor.composingEnd)
+            assertEquals("perrro", f.session.composition)
+            val chip = f.session.chips.firstOrNull { it.text == "perro" }
+            assertNotNull(chip)
+            clearHostWriteLogs(f.editor)
+            var applied = false
+            assertEquals(
+                ChipApplyOutcome.Inserted("perro "),
+                f.session.tapChip(chip!!) { applied = true },
+            )
+            assertTrue(applied)
+            assertEquals("Hola perro ", f.editor.text)
+            assertEquals(11, f.editor.selEnd)
+            assertEquals(listOf(11 to 11), f.editor.regionCalls)
+            assertEquals(listOf(6 to 0), f.editor.deleteCalls)
+            assertEquals(listOf("perro "), f.editor.commitCalls)
+            assertFalse(f.session.hostCompositionUnsafe)
+            assertEquals("", f.session.composition)
+        }
+    }
+
+    @Test
+    fun chipPrefixWithCompositionSucceedsOnHostAnchoringDeleteAtComposingSpan() {
+        val f = Fixture()
+        f.engine.handle = { request ->
+            if (request is SuggestionRequest.ForWord && request.word == "Hol") {
+                EngineResult(
+                    prefixes = listOf(SuggestExItem(SuggestionKind.PREFIX, "Hola", 900)),
+                    known = false,
+                )
+            } else {
+                defaultResult(request)
+            }
+        }
+        f.editor.deleteAnchorsAtComposingSpan = true
+        for (c in "Hol") f.session.commitLetter(c.toString())
+        assertEquals("Hol", f.editor.text)
+        assertEquals(0 to 3, f.editor.composingStart to f.editor.composingEnd)
+        val chip = f.session.chips.firstOrNull { it.text == "Hola" }
+        assertNotNull(chip)
+        clearHostWriteLogs(f.editor)
+        assertEquals(ChipApplyOutcome.Inserted("Hola "), f.session.tapChip(chip!!))
+        assertEquals("Hola ", f.editor.text)
+        assertEquals(listOf(3 to 3), f.editor.regionCalls)
+        assertEquals(listOf(3 to 0), f.editor.deleteCalls)
+        assertEquals(listOf("Hola "), f.editor.commitCalls)
+        assertFalse(f.session.hostCompositionUnsafe)
+    }
+
+    @Test
+    fun chipReplaceSucceedsOnHostAnchoringDeleteAtComposingSpan() {
+        for (keepsSpan in listOf(false, true)) {
+            val f = Fixture("Hola perrro", 11)
+            f.engine.handle = { request ->
+                if (request is SuggestionRequest.ForWord && request.word == "perrro") {
+                    EngineResult(
+                        corrections = listOf(SuggestExItem(SuggestionKind.CORRECTION, "perro", 900)),
+                        known = false,
+                    )
+                } else {
+                    defaultResult(request)
+                }
+            }
+            f.syncAndRequest()
+            f.editor.deleteAnchorsAtComposingSpan = true
+            f.editor.finishKeepsComposing = keepsSpan
+            f.editor.composingStart = 5
+            f.editor.composingEnd = 11
+            assertEquals("", f.session.composition)
+            val chip = f.session.chips.firstOrNull { it.text == "perro" }
+            assertNotNull(chip)
+            clearHostWriteLogs(f.editor)
+            var applied = false
+            assertEquals(
+                ChipApplyOutcome.Replaced("perro "),
+                f.session.tapChip(chip!!) { applied = true },
+            )
+            assertTrue(applied)
+            assertEquals("Hola perro ", f.editor.text)
+            assertEquals(listOf(11 to 11), f.editor.regionCalls)
+            assertEquals(listOf(6 to 0), f.editor.deleteCalls)
+            assertEquals(listOf("perro "), f.editor.commitCalls)
+            assertFalse(f.session.hostCompositionUnsafe)
+        }
+    }
+
+    @Test
+    fun chipAbortsWithoutCorruptingTextWhenHostAnchorsDeleteAtUnnarrowedSpan() {
+        val f = perrroHarness()
+        f.editor.finishKeepsComposing = true
+        f.editor.ignoreComposingRegion = true
+        for (c in "perrro") f.session.commitLetter(c.toString())
+        assertEquals(5 to 11, f.editor.composingStart to f.editor.composingEnd)
+        val chip = f.session.chips.firstOrNull { it.text == "perro" }
+        assertNotNull(chip)
+        clearHostWriteLogs(f.editor)
+        var applied = false
+        assertEquals(ChipApplyOutcome.Ignored, f.session.tapChip(chip!!) { applied = true })
+        assertFalse(applied)
+        assertEquals("Hola perrro", f.editor.text)
+        assertEquals(listOf(11 to 11, 6 to 6, 5 to 5), f.editor.regionCalls)
+        assertEquals(listOf(6 to 0, 5 to 0), f.editor.deleteCalls)
+        assertEquals(listOf("errro", "Hola perrro"), f.editor.commitCalls)
+        assertEquals("", f.session.composition)
+        assertNull(f.session.unknownWord)
     }
 }

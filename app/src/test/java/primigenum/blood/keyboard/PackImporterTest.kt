@@ -210,12 +210,12 @@ class PackImporterTest {
             repoFile("teclado_blood_core/catalog.json").readText(Charsets.UTF_8)
         )
         val entry = catalog.packs.first { it.id == "es" }
-        val coreZip = repoFile("teclado_blood_core/build/packs/es-0.2.3.zip")
+        val coreZip = repoFile("teclado_blood_core/build/packs/es-0.2.4.zip")
         val importer = PackImporter(temp.root, catalog, tempSuffix = { "core" })
 
         val imported = importer.importFromFile(coreZip)
         assertEquals("es", imported.id)
-        assertEquals("0.2.3", imported.version)
+        assertEquals("0.2.4", imported.version)
 
         val dir = packDir()
         assertTrue(dir.isDirectory)

@@ -158,7 +158,13 @@ data class TextContext(
 
 object TextContextParser {
     const val MAX_WORD_CHARS = 32
-    const val LOOKBEHIND_CHARS = 64
+
+    /**
+     * Lookbehind window wide enough for two full previous words of [MAX_WORD_CHARS]
+     * scalars, a full current word, and their separators: 3 * 32 + 4 = 100. A narrower
+     * window truncates prev1/prev2 when long words surround the caret.
+     */
+    const val LOOKBEHIND_CHARS = 100
     private val SENTENCE_BREAKS = setOf('.', '!', '?', '\u2026', '\n', '\r')
 
     fun isWordChar(c: Char, rules: PackRules? = null): Boolean =
@@ -304,9 +310,8 @@ object SuggestionPolicy {
         if (!suggestionsEnabled) return SuggestionRequest.None
         if (flags.noSuggestions) return SuggestionRequest.None
         if (!flags.editable) return SuggestionRequest.None
-        if (context.wordOverflow ||
-            context.currentWord.codePointCount(0, context.currentWord.length) > TextContextParser.MAX_WORD_CHARS
-        ) {
+        val wordScalars = context.currentWord.codePointCount(0, context.currentWord.length)
+        if (context.wordOverflow || wordScalars > TextContextParser.MAX_WORD_CHARS) {
             return SuggestionRequest.None
         }
         if (context.currentWord.isNotEmpty()) {
@@ -314,13 +319,9 @@ object SuggestionPolicy {
             // allowed, even with automatic replacement off or after a deletion; the engine
             // decides contextual short corrections and applying on a boundary still requires
             // MIN_AUTOCORRECT_LENGTH in shouldApplyCorrection.
-            val wantCorrections = context.currentWord.codePointCount(
-                0,
-                context.currentWord.length,
-            ) >= MIN_CORRECTION_SCALARS
             return SuggestionRequest.ForWord(
                 context.currentWord,
-                wantCorrections,
+                wordScalars >= MIN_CORRECTION_SCALARS,
                 context.lastWord,
                 context.prevWord,
             )
@@ -416,6 +417,7 @@ object SuggestionPolicy {
         suggestionsEnabled: Boolean = true,
         allowAddWord: Boolean = true,
         rules: PackRules? = null,
+        compositionActive: Boolean = true,
     ): List<SuggestionChip> {
         val built = when (request) {
             SuggestionRequest.None -> emptyList()
@@ -427,7 +429,7 @@ object SuggestionPolicy {
                     !result.known &&
                     UserLexiconStore.isValidWord(request.word, rules) &&
                     request.word.codePointCount(0, request.word.length) >= MIN_ADD_WORD_SCALARS
-                val chips = buildWordChips(request, result, MAX_SUGGESTIONS)
+                val chips = buildWordChips(request, result, MAX_SUGGESTIONS, compositionActive)
                 if (wantsAdd && chips.size < MAX_SUGGESTIONS && chips.none { it.text == request.word }) {
                     chips.add(SuggestionChip(request.word, SuggestionKind.ADD_WORD))
                 }
@@ -453,6 +455,8 @@ object SuggestionPolicy {
      * order is kept within each side, extra chips are ignored and the input is not mutated.
      */
     fun placeInSlots(chips: List<SuggestionChip>): List<SuggestionChip?> {
+        // Layout only: prefix eligibility already happened in buildWordChips with the
+        // real composition state, so the strip never second-guesses the input.
         val visible = sanitizeStripChips(chips)
         val slots = arrayOfNulls<SuggestionChip>(SuggestionStrip.SLOT_COUNT)
         slots[1] = visible.getOrNull(0)
@@ -479,11 +483,11 @@ object SuggestionPolicy {
     fun wordMenuAddLabel(word: String): String = "A\u00f1adir \u00ab$word\u00bb al diccionario"
 
     /**
-     * Pure menu for the unknown-word panel: all engine candidates in C, S, P order
-     * deduplicated by visible text (first kind wins, like buildWordChips), then the
-     * add-to-dictionary row (same gating as ADD_WORD, without needing a free strip slot)
-     * and the dismiss row. Empty when the unknown-word state does not apply, so callers
-     * treat empty as "not unknown".
+     * Pure menu for the unknown-word panel: the add-to-dictionary row always comes first
+     * (same gating as ADD_WORD, without needing a free strip slot), then all engine
+     * candidates in C, S, P order deduplicated by visible text (first kind wins, like
+     * buildWordChips) and the dismiss row at the end. Empty when the unknown-word state
+     * does not apply, so callers treat empty as "not unknown".
      */
     fun buildWordMenu(
         request: SuggestionRequest,
@@ -492,6 +496,7 @@ object SuggestionPolicy {
         suggestionsEnabled: Boolean = true,
         allowAddWord: Boolean = true,
         rules: PackRules? = null,
+        compositionActive: Boolean = true,
     ): List<WordMenuItem> {
         if (request !is SuggestionRequest.ForWord) return emptyList()
         if (!suggestionsEnabled || flags.noSuggestions || flags.noPersonalizedLearning) return emptyList()
@@ -502,6 +507,7 @@ object SuggestionPolicy {
         if (!UserLexiconStore.isValidWord(request.word, rules)) return emptyList()
         val menu = ArrayList<WordMenuItem>()
         val seen = HashSet<String>()
+        menu.add(WordMenuItem(WordMenuItemKind.ADD_WORD, request.word, wordMenuAddLabel(request.word)))
         fun addCandidate(item: SuggestExItem, kind: WordMenuItemKind) {
             if (item.text.isEmpty() || !seen.add(item.text)) return
             menu.add(WordMenuItem(kind, item.text, item.text, item.score, item.auto, item.origin))
@@ -514,10 +520,13 @@ object SuggestionPolicy {
         for (item in result.splits) addCandidate(item, WordMenuItemKind.SPLIT)
         for (item in result.prefixes) {
             // The typed word is already the title and the ADD_WORD row, never a prefix row.
+            // Over a committed word (no active composition) the same strict extension rule
+            // as buildWordChips applies: a prefix ChipCommit.decide would ignore is not
+            // offered, while with an active composition decide inserts any other prefix.
             if (item.text == request.word) continue
+            if (!compositionActive && !isPurePrefixExtension(request.word, item.text)) continue
             addCandidate(item, WordMenuItemKind.PREFIX)
         }
-        menu.add(WordMenuItem(WordMenuItemKind.ADD_WORD, request.word, wordMenuAddLabel(request.word)))
         menu.add(WordMenuItem(WordMenuItemKind.DISMISS, "", WORD_MENU_DISMISS_LABEL))
         return menu
     }
@@ -526,6 +535,7 @@ object SuggestionPolicy {
         request: SuggestionRequest.ForWord,
         result: EngineResult,
         limit: Int,
+        compositionActive: Boolean = true,
     ): ArrayList<SuggestionChip> {
         val chips = ArrayList<SuggestionChip>()
         val seen = HashSet<String>()
@@ -577,7 +587,12 @@ object SuggestionPolicy {
         // The typed word is never a prefix chip (the engine may echo the exact word), so
         // it cannot set the kind top either; a correction already shown as a chip is not
         // duplicated as a prefix.
-        val confidentPrefixes = filterConfident(result.prefixes.filter { it.text != request.word })
+        val confidentPrefixes = filterConfident(
+            result.prefixes.filter {
+                it.text != request.word &&
+                    (compositionActive || isPurePrefixExtension(request.word, it.text))
+            },
+        )
         for (item in confidentPrefixes) {
             if (effective != null && item.text == effective.text) continue
             add(item, SuggestionKind.PREFIX, false)
@@ -690,6 +705,66 @@ object ChipCommit {
             deleteCount = request.word.length,
             text = commitTextAtCursor(chip, textAfterCursor, rules),
         )
+    }
+
+    /**
+     * Closed reason token for a [ChipTapDecision.Ignore] outcome, mirroring [decide]
+     * precedence so traces can tell why a chip was rejected. Unreachable branches
+     * (where [decide] returns Replace/Insert) collapse to `other`.
+     */
+    fun ignoreReason(
+        request: SuggestionRequest,
+        chip: SuggestionChip,
+        compositionActive: Boolean,
+        hasSelection: Boolean,
+        cursorAtWordEnd: Boolean,
+        midWord: Boolean = false,
+        previousTextMatches: Boolean? = null,
+    ): String {
+        if (chip.kind == SuggestionKind.ADD_WORD) return "other"
+        if (hasSelection) return "selection"
+        if (midWord) return "mid_word"
+        if (chip.kind == SuggestionKind.PREFIX &&
+            compositionActive &&
+            request is SuggestionRequest.ForWord &&
+            chip.text == request.word
+        ) {
+            return "prefix_not_extending"
+        }
+        if (compositionActive) return "other"
+        if (request == SuggestionRequest.None) return "other"
+        if (chip.kind == SuggestionKind.PREFIX) {
+            if (request !is SuggestionRequest.ForWord || request.word.isEmpty()) return "other"
+            if (!cursorAtWordEnd) return "cursor_not_word_end"
+            if (previousTextMatches == false) return "previous_mismatch"
+            if (request.word.codePointCount(
+                    0,
+                    request.word.length,
+                ) > TextContextParser.MAX_WORD_CHARS
+            ) {
+                return "other"
+            }
+            if (chip.text.length <= request.word.length ||
+                !chip.text.startsWith(request.word, ignoreCase = true)
+            ) {
+                return "prefix_not_extending"
+            }
+            return "other"
+        }
+        if (chip.kind != SuggestionKind.CORRECTION && chip.kind != SuggestionKind.SPLIT) {
+            return if (cursorAtWordEnd) "other" else "cursor_not_word_end"
+        }
+        if (request !is SuggestionRequest.ForWord || request.word.isEmpty()) return "other"
+        if (!cursorAtWordEnd) return "cursor_not_word_end"
+        if (previousTextMatches == false) return "previous_mismatch"
+        if (request.word.codePointCount(
+                0,
+                request.word.length,
+            ) > TextContextParser.MAX_WORD_CHARS
+        ) {
+            return "other"
+        }
+        return "other"
     }
 
     /** True only when the text after the cursor exists and does not continue the word. */
@@ -1143,11 +1218,15 @@ class WordSession {
         } else {
             context
         }
-        val request = SuggestionPolicy.plan(
-            effective,
-            flags,
-            suggestionsEnabled,
-        )
+        return requestFor(SuggestionPolicy.plan(effective, flags, suggestionsEnabled))
+    }
+
+    /**
+     * Same bookkeeping as [requestFor] reusing a request the caller already planned from
+     * the current context, so a keystroke does not plan the same word twice.
+     */
+    fun requestFor(planned: SuggestionRequest): Pair<Long, SuggestionRequest> {
+        val request = planned
         // The cached autocorrection was chosen for the context it was computed with: when
         // prev1/prev2 change, drop it before the next result can arrive so a boundary commit
         // never applies a correction selected for different surrounding words.
@@ -1192,6 +1271,7 @@ class WordSession {
                 suggestionsEnabled,
                 allowAddWord,
                 rules,
+                compositionActive = composition.isNotEmpty(),
             )
         } else {
             emptyList()
@@ -1218,6 +1298,7 @@ class WordSession {
             suggestionsEnabled,
             allowAddWord,
             rules,
+            compositionActive = composition.isNotEmpty(),
         )
         val nextRequest = request as? SuggestionRequest.ForNextWord
         if (nextRequest != null) {

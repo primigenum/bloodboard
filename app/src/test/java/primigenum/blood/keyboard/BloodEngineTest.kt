@@ -40,7 +40,7 @@ class BloodEngineTest {
             SuggestExItem(SuggestionKind.CORRECTION, "perro"),
         )
         var suggestHandler: ((String, String, String, Int, Boolean) -> List<SuggestExItem>)? = null
-        var nextResult: List<NextWord> = listOf(NextWord("muy"), NextWord("los"), NextWord("las"))
+        var nextResult: List<NextWord> = mutableListOf(NextWord("muy"), NextWord("los"), NextWord("las"))
         var onSuggest: () -> Unit = {}
         var onClose: () -> Unit = {}
         var knownResult: Boolean = false
@@ -860,6 +860,24 @@ class BloodEngineTest {
         assertEquals(1, backend.calls.count { it.startsWith("suggestExCtx:") })
         assertFalse(first.prefixes === second.prefixes)
         assertEquals(BloodEngine.CacheStats(hits = 1, misses = 1), engine.cacheStats())
+        engine.close()
+    }
+
+    @Test
+    fun cachedNextWordsDoNotAliasTheBackendList() {
+        val backend = FakeBackend()
+        val engine = startReady(backend)
+        backend.calls.clear()
+        val first = requestNext(engine, "hola", "que")
+        assertEquals(listOf("muy", "los", "las"), first.nextWords.map { it.text })
+        // A backend may reuse its returned list; the cache must keep its own snapshot
+        // and hand out a fresh copy on every hit.
+        @Suppress("UNCHECKED_CAST")
+        (backend.nextResult as MutableList<NextWord>).clear()
+        val second = requestNext(engine, "hola", "que")
+        assertEquals(listOf("muy", "los", "las"), second.nextWords.map { it.text })
+        assertFalse(first.nextWords === second.nextWords)
+        assertEquals(1, backend.calls.count { it.startsWith("next:") })
         engine.close()
     }
 

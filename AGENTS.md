@@ -10,7 +10,9 @@ descargan con el navegador y se importan por SAF con verificacion de tamano y
 SHA-256 contra el catalogo embebido. El motor expone `suggest_ex` (correcciones,
 splits y prefijos) y `suggest_ex_ctx` (fusion contextual con las dos palabras
 previas, `prev1`/`prev2`); la app usa `suggest_ex_ctx` y envia `prev1`/`prev2` en
-`SuggestionPolicy.ForWord` y en la clave de cache de `BloodEngine`. El wire lleva
+`SuggestionPolicy.ForWord` y en la clave de cache de `BloodEngine`
+(`TextContextParser.LOOKBEHIND_CHARS = 100`, tres palabras maximas de 32 escalares
+mas separadores, para dos palabras previas completas). El wire lleva
 origen del chip: `suggest_ex`/`suggest_ex_ctx` emiten
 `kind\ttext\tscore\tauto\torigin` y `next_words` `text\torigin` (`p` pack, `u`
 usuario, `l` aprendido; `suggest_ex` nunca `l`); la app acepta el core viejo
@@ -765,8 +767,8 @@ eventos; 147/165 `SERVICE_DESTROY` con `detail=3`, `FIELD_ACTIVE|TRACE_ACTIVE`),
 no un fallo propio; no hay hack OEM.
 
 Identidad: `primigenum.blood.keyboard`, servicio
-`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.1.35-blood`,
-`versionCode 36`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
+`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.2.0-blood`,
+`versionCode 37`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
 
 ## Estructura
 
@@ -801,25 +803,30 @@ Identidad: `primigenum.blood.keyboard`, servicio
   (deteccion de campos privados), `ShareExport`/`ShareExportProvider` (compartir diagnostico/trazas con provider propio de solo lectura).
 - `app/src/main/res/`: recursos, fuentes OFL y `xml/method.xml`.
 - `app/src/main/jniLibs/`: binarios prebuilt para `arm64-v8a`:
-  `libteclado_blood.so` (motor Blood 0.0.27: `next_words` con ranking
+  `libteclado_blood.so` (motor Blood 0.0.29: `next_words` con ranking
   suavizado/interpolado trigrama+bigrama+unigram y fallback unigrama determinista,
   calibracion de personalizacion, correccion contextual de palabras cortas,
-  split de 1 errata, prefijos de usuario antes que el pack, peso por recencia de
-  palabras de usuario exentas de `exact_priority`, palabras de usuario en
-  `next_words` y en `predict_folded_ctx`, origen del chip en el wire, palabras de
-  usuario como candidatos `C`/`S` con origen `u` y promocion de palabras de
-  usuario en `next_words`, y `user_add` triestado 1/0/-1; 468016 B,
-  sha256 `9fdc3d9e0cdad6080f8adfc569e4283fec137ead70d641a4da76f93a3bcb5212`) y
+  split de 1 errata, prefijos de usuario antes que el pack con promocion contextual
+  acotada a `wlen >= 10` y `plen >= 2`, peso por recencia de palabras de usuario
+  exentas de `exact_priority`, palabras de usuario en `next_words` y en
+  `predict_folded_ctx`, filas bigram aprendidas en `next_words` solo con contexto de
+  una palabra (`prev` vacio) y tope `LEARNED_P_SHARE_PCT = 4` en `P`/`C`
+  contextuales, origen del chip en el wire, palabras de usuario como candidatos
+  `C`/`S` con origen `u`, `user_add` triestado 1/0/-1 y optimizaciones de latencia
+  sin cambio de salida (superficies plegadas precalculadas, dedupe de usuario en
+  `next_ranked`, `scalar_distance` en banda); 472440 B,
+  sha256 `a73e91ddd26da4bd64abbeeee3a995dfcd787947b042970e56980aa576e78c15`) y
   `libblood_jni.so` (14 funciones JNI, 13568 B, sha256
   `5c1633721edecb384d7914e82bbfe37c6bd1b667e58288d5d808bddba165fb75`); el stub
   `x86_64` de debug vive en `app/src/debug/jniLibs/` (`libteclado_blood.so` 5160 B,
   sha256 `19f7f14aa131e272115952a9ea77605394cfa035bdfa600a29bc8dab0d3fd155`;
   `libblood_jni.so` 12624 B, sha256
   `0ff4d5a13762811661db3b3fd263711287e4068d6b3eb6df0b472619b944964e`).
-- `app/src/main/assets/`: `catalog.json` (packs ES 0.2.3, EN 0.1.0, RU 0.1.0) y
+- `app/src/main/assets/`: `catalog.json` (packs ES 0.2.4, EN 0.2.0, RU 0.2.0; 1848 B,
+  sha256 `65733384a660c229ef0ed0649d739c1b2ac120a19ee939b4bb3dac3057ff91bc`) y
   `licenses/`.
 - `app/src/debug/`: `DebugActivity` y stub x86_64 del motor (solo debug).
-- `app/src/test/`: tests JVM (JUnit 4); 42 suites, 1026 tests por variante
+- `app/src/test/`: tests JVM (JUnit 4); 43 suites, 1070 tests por variante
   (ultima ejecucion de gates; detalle por suite en los XML de
   `app/build/test-results/`).
 - `jni/`: `blood_jni.c`, `teclado_blood.h` (header con
@@ -856,33 +863,31 @@ APKs y `mapping.txt` byte-identicos (0.1.30-blood, 0.1.31-blood, 0.1.32-blood y 
 - SDK Android: `ANDROID_HOME`/`ANDROID_SDK_ROOT` o `local.properties` (ignorado por
   git). El CI usa JDK 17, `platforms;android-35` y `build-tools;35.0.0`.
 - Emulador/debug: instala
-  `app/build/outputs/apk/debug/bloodboard-0.1.35-blood-debug.apk`, activa
+  `app/build/outputs/apk/debug/bloodboard-0.2.0-blood-debug.apk`, activa
   `primigenum.blood.keyboard/.TecladoBloodService` con `ime enable`/`ime set` y abre
   `DebugActivity` (`am start -n primigenum.blood.keyboard/.DebugActivity`). El
   stub x86_64 no ejecuta prediccion real.
 - `libblood_jni.so` arm64: sigue la receta comentada en `jni/Android.mk` (NDK r28c;
   `NDK_LIBS_OUT` en un directorio temporal y copiar solo `libblood_jni.so` a
   `app/src/main/jniLibs/arm64-v8a/`, conservando el prebuilt `libteclado_blood.so`).
-- Verificacion del APK liberado 0.1.35 (`bloodboard-0.1.35-blood.apk`, 1306757 B, sha256
-  `151f2fadabc6ea1ee0658db2947f10a57362b96484a56f8c360db9a7bc91cde1`): `aapt2
+- Verificacion del APK liberado 0.2.0 (`bloodboard-0.2.0-blood.apk`, 1327561 B, sha256
+  `3a2d278d6cff53f5feeabf1d0f12a64cafc3c43626c4d16722183e680dbf554d`): `aapt2
   dump permissions` (solo `package: primigenum.blood.keyboard`, 0 permisos),
-  `aapt2 dump badging` (`versionCode='36' versionName='0.1.35-blood'`, minSdk 28,
+  `aapt2 dump badging` (`versionCode='37' versionName='0.2.0-blood'`, minSdk 28,
   `targetSdk 35`, `ime`, `arm64-v8a`), `apksigner verify --min-sdk-version 26
-  --verbose --print-certs` (v2/v3, certificado release `10dd1213…256f`, huella
-  completa `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
-  `zipalign -c -P 16 4` (release y debug OK), `unzip -l` (42 ficheros, 1 dex
-  `classes.dex` 413760 B sha256
-  `bce9c207bce0281f5fae011d9c8a48247b492a61add230cfe5bb04511ecf8f94`, sin packs
-  ni `DebugActivity`; debug `bloodboard-0.1.35-blood-debug.apk` 4788160 B sha256
-  `4ce8060eb69cd2398795150b7acfd6101b2b2dfe2729f9d98b941c2c3d538bac` con 45
-  ficheros, 3 dex `2626000`/`9888`/`1088724` B y stub x86_64) y libs/catalog con
-  hashes exactos (`libteclado_blood.so` `9fdc3d9e…` 468016 B,
+  --verbose` (v2/v3 true; sin imprimir material de firma), `zipalign -c -v 4`
+  (release y debug OK), `unzip -l` (42 ficheros, 1 dex `classes.dex` 428544 B sha256
+  `0268585ad1634d6734adf47a2c8b1fa53c338ca602665b233bb1d5cef9cf334f`, sin packs
+  ni `DebugActivity`; debug `bloodboard-0.2.0-blood-debug.apk` 4820916 B sha256
+  `8a9f9b69e0a788d29c81b1954b1e4eec0f9f80b621f19196a811c373d719d654` con 45
+  ficheros, 3 dex `2626000`/`9888`/`1126652` B y stub x86_64) y libs/catalog con
+  hashes exactos (`libteclado_blood.so` `a73e91dd…` 472440 B,
   `libblood_jni.so` `5c163372…` 13568 B, stub `19f7f14a…`/`0ff4d5a1…`,
-  `catalog.json` `240d2af2…` 1848 B); `mapping.txt` 3161173 B sha256
-  `e1cbef35b7afb855e0a5ed2a64be9ff44920b4926e96dc0ed839cfe31c3dc067`. Rebuild
+  `catalog.json` `65733384…` 1848 B); `mapping.txt` 3284163 B sha256
+  `277c445c5bb78e97b173955da100f85197090b73a499f7ef49e22f8662964c91`. Rebuild
   limpio byte-identico (APKs release/debug y mapping) verificado historicamente
   solo para 0.1.33 (evidencia en `~/.cache/tmp/opencode/tarea-15b/`); copia
-  firmada entregada en el directorio de la sesion (`bloodboard-0.1.35-blood.apk`).
+  firmada entregada en el directorio de la sesion (`bloodboard-0.2.0-blood.apk`).
 - El repo core se valida con Bun: `bun scripts/validate_packs.ts` (manifiestos,
   hashes de payloads y zips publicados).
 
