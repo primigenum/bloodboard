@@ -14,15 +14,15 @@ la app no tiene permiso `INTERNET` ni codigo de red.
 |---|---|
 | Paquete | `primigenum.blood.keyboard` |
 | Servicio IME | `primigenum.blood.keyboard/.TecladoBloodService` |
-| Version | `0.1.33-blood` (versionCode `34`) |
+| Version | `0.2.0-blood` (versionCode `37`) |
 | ABI de la release | `arm64-v8a` |
 | Android | minSdk 28 (Android 9), targetSdk 35, compileSdk 35 |
 | Permisos | ninguno (sin `INTERNET`) |
-| APK release | `bloodboard-0.1.33-blood.apk`, 1270289 bytes |
-| SHA-256 del APK | `1ddeafc8c29b974ff8998efce335e83e0167775fd808b7295fe9726b52751cde` |
-| APK debug | `bloodboard-0.1.33-blood-debug.apk`, 4721680 bytes, SHA-256 `4a285a1d8cb4aa3eafb913562c5b08950159fcdd7c9a3219232e1a3bf254b7bd` |
-| `mapping.txt` release | 3005711 bytes, SHA-256 `c36bf50a21bb4d9eee31b01b4b8fd6f783f3edb688b8ca150285e8e7f970d448` |
-| Pack ES del catalogo | `0.2.3` (`es-0.2.3.zip`, 727687 bytes) |
+| APK release | `bloodboard-0.2.0-blood.apk`, 1327561 bytes |
+| SHA-256 del APK | `3a2d278d6cff53f5feeabf1d0f12a64cafc3c43626c4d16722183e680dbf554d` |
+| APK debug | `bloodboard-0.2.0-blood-debug.apk`, 4820916 bytes, SHA-256 `8a9f9b69e0a788d29c81b1954b1e4eec0f9f80b621f19196a811c373d719d654` |
+| `mapping.txt` release | 3284163 bytes, SHA-256 `277c445c5bb78e97b173955da100f85197090b73a499f7ef49e22f8662964c91` |
+| Packs del catalogo | ES `0.2.4` (`es-0.2.4.zip`, 723851 bytes), EN `0.2.0` (`en-0.2.0.zip`, 778814 bytes), RU `0.2.0` (`ru-0.2.0.zip`, 716451 bytes) |
 | Licencia | MIT-0 (ver `LICENSE` y `NOTICE`) |
 
 ## Descargas
@@ -35,6 +35,14 @@ dentro del catalogo embebido en el APK:
 - `v0.2.1`: historico, pack ES 0.2.1, `catalog.json` y `SHA256SUMS`.
 - `v0.2.2`: historico, pack ES 0.2.2, `catalog.json` y `SHA256SUMS`.
 - `v0.2.3`: pack ES 0.2.3, `catalog.json` y `SHA256SUMS`.
+- `v0.2.4`: publicado, pack ES 0.2.4, `catalog.json` y `SHA256SUMS`.
+- `v0.2.0`: publicado, APK release `0.2.0-blood`, packs EN/RU 0.2.0, `catalog.json` y `SHA256SUMS`.
+
+El catalogo embebido en la APK `0.2.0-blood` apunta a `v0.2.4` (ES) y `v0.2.0`
+(EN/RU), ya publicados con los assets de las tablas de abajo. La APK
+`0.2.0-blood` es el asset `bloodboard-0.2.0-blood.apk` del release `v0.2.0`
+(1327561 bytes, SHA-256 `3a2d278d…`); la copia local de desarrollo es
+`bloodboard-0.2.0-blood.apk` en la raiz del proyecto.
 
 Paginas de release:
 
@@ -42,6 +50,8 @@ Paginas de release:
 - `https://github.com/primigenum/bloodboard/releases/tag/v0.2.1`
 - `https://github.com/primigenum/bloodboard/releases/tag/v0.2.2`
 - `https://github.com/primigenum/bloodboard/releases/tag/v0.2.3`
+- `https://github.com/primigenum/bloodboard/releases/tag/v0.2.4`
+- `https://github.com/primigenum/bloodboard/releases/tag/v0.2.0`
 
 ### Assets de `v0.1.0`
 
@@ -72,18 +82,38 @@ historico y ya no es el asset activo de `v0.1.0`.
 | `catalog.json` | 1848 | `240d2af26446bea2c6a4c8608388c931d8e31571d9855a42a3c8f8f2c97c1d28` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.3/catalog.json` |
 | `SHA256SUMS` | 158 | `7979caf419ca93d61c5cb6a90bad0f38c8b852117ccf94ee36f9a4d4a9fc9f22` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.3/SHA256SUMS` |
 
-`catalog.json` es el mismo fichero en los releases vigentes (y el mismo que va
-embebido en el APK): lista los tres packs con id, version, layout, tamano,
-SHA-256, licencia y URL de descarga; el pack ES vigente es `0.2.3` (lexico de
-25509 palabras, 135081 n-gramas, 2096687 bytes de `ngrams.txt`). La app no
-descarga nada: los zips se bajan con el navegador o con `gh`/`curl` y se importan
-desde Ajustes. Los assets de `v0.2.3` ya estan publicados en el release `v0.2.3`;
-la fila de `v0.1.0` publica la APK `0.1.33-blood` en el release `v0.1.0` (sustituye
-como asset activo a `0.1.32-blood`); las filas de `v0.2.1`/`v0.2.2` son
+### Assets de `v0.2.4`
+
+| Fichero | Bytes | SHA-256 | URL |
+|---|---|---|---|
+| `es-0.2.4.zip` | 723851 | `b51ddfe6ca8cf14ff85dbbd8071a05cf11f23a21847a805d3ac2c955c01dcebe` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.4/es-0.2.4.zip` |
+| `catalog.json` | 1848 | `65733384a660c229ef0ed0649d739c1b2ac120a19ee939b4bb3dac3057ff91bc` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.4/catalog.json` |
+| `SHA256SUMS` | 158 | `d2f3103ff4bb0a716726ba3dd4895093f00019cdc2749926f3f2431a58175551` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.4/SHA256SUMS` |
+
+### Assets de `v0.2.0`
+
+| Fichero | Bytes | SHA-256 | URL |
+|---|---|---|---|
+| `bloodboard-0.2.0-blood.apk` | 1327561 | `3a2d278d6cff53f5feeabf1d0f12a64cafc3c43626c4d16722183e680dbf554d` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.0/bloodboard-0.2.0-blood.apk` |
+| `en-0.2.0.zip` | 778814 | `afe1bb9ebd3268a64506db7035bc20da7c2741c39dc197d16b1b159b8a7bfb39` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.0/en-0.2.0.zip` |
+| `ru-0.2.0.zip` | 716451 | `3e3a1c56bce5c6ee4f05a040a0530e2d142f1b3b6a4d357daa88eb2201e1cdb1` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.0/ru-0.2.0.zip` |
+| `catalog.json` | 1848 | `65733384a660c229ef0ed0649d739c1b2ac120a19ee939b4bb3dac3057ff91bc` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.0/catalog.json` |
+| `SHA256SUMS` | 330 | `bbc050ee06647790e2ac148f6fb49bc57039fe76b827c150f0efa7ffb80aba27` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.0/SHA256SUMS` |
+
+`catalog.json` es el mismo fichero en el repo del core y el embebido en el APK
+(1848 bytes, SHA-256
+`65733384a660c229ef0ed0649d739c1b2ac120a19ee939b4bb3dac3057ff91bc`): lista los tres
+packs con id, version, layout, tamano, SHA-256, licencia y URL de descarga. El
+catalogo vigente en `0.2.0-blood` apunta a ES `0.2.4` (`es-0.2.4.zip`, 723851
+bytes, `b51ddfe6…`), EN `0.2.0` (`en-0.2.0.zip`, 778814 bytes, `afe1bb9e…`) y RU
+`0.2.0` (`ru-0.2.0.zip`, 716451 bytes, `3e3a1c56…`), ya publicados en los releases
+`v0.2.4` y `v0.2.0` (las URLs del catalogo apuntan a assets existentes). La app no
+descarga nada: los zips se bajan con el navegador o
+con `gh`/`curl` y se importan desde Ajustes. Las filas de `v0.2.1`/`v0.2.2` son
 historicas, no se publicaron y se conservan como referencia. Copias locales para
-desarrollo en `teclado_blood_core/build/packs/es-0.2.3.zip`,
-`teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.1.33-blood.apk` y
-`teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.1.33-blood-debug.apk`.
+desarrollo en `teclado_blood_core/build/packs/es-0.2.4.zip`,
+`en-0.2.0.zip` y `ru-0.2.0.zip`; `teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.2.0-blood.apk`
+y `teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.2.0-blood-debug.apk`.
 
 ### Verificar integridad
 
@@ -127,7 +157,7 @@ Requisito: Android 9 o superior en un dispositivo `arm64-v8a` y `adb` con el
 dispositivo autorizado (`adb devices` debe mostrar `<serial> device`).
 
 ```sh
-adb install -r bloodboard-0.1.33-blood.apk
+adb install -r bloodboard-0.2.0-blood.apk
 # Success
 adb shell ime enable primigenum.blood.keyboard/.TecladoBloodService
 adb shell ime set primigenum.blood.keyboard/.TecladoBloodService
@@ -139,7 +169,7 @@ Para llevar el pack ES al dispositivo (opcional; solo si se va a importar por el
 selector de archivos del sistema):
 
 ```sh
-adb push es-0.2.3.zip /sdcard/Download/es-0.2.3.zip
+adb push es-0.2.4.zip /sdcard/Download/es-0.2.4.zip
 ```
 
 Despues abre Ajustes de BloodBoard en el teclado y elige **Importar pack** (ver
@@ -151,8 +181,12 @@ en un dispositivo limpio.
 
 ## Instalacion manual (personas)
 
-1. Descarga `bloodboard-0.1.33-blood.apk` desde la pagina del release `v0.1.0`
-   (`https://github.com/primigenum/bloodboard/releases/tag/v0.1.0`) en el navegador
+Estado publicado hoy: la APK publicada es `0.2.0-blood` (`v0.2.0`) con packs EN/RU
+0.2.0; el pack ES 0.2.4 esta en el release `v0.2.4`. Los releases `v0.2.4` y
+`v0.2.0` ya contienen todos los assets del catalogo embebido.
+
+1. Descarga `bloodboard-0.2.0-blood.apk` desde
+   `https://github.com/primigenum/bloodboard/releases/tag/v0.2.0` en el navegador
    del movil.
 2. Toca el `.apk` descargado. Si Android pide permiso para instalar apps
    desconocidas, permitelo una vez para el navegador o el gestor de archivos y
@@ -164,20 +198,20 @@ en un dispositivo limpio.
 4. Abre Ajustes de BloodBoard: manten pulsado **Intro** unos 0.5 s y toca la
    opcion **Ajustes** del popup.
 5. Importa un pack: descarga en el navegador el zip que quieras
-   (`es-0.2.3.zip` para espanol; `en-0.1.0.zip` o `ru-0.1.0.zip` para ingles o
-   ruso), abre Ajustes de BloodBoard -> **DICCIONARIOS** -> **Importar pack** y elige
-   el zip descargado en el selector de archivos del sistema. La app comprueba
-   tamano y SHA-256 contra el catalogo; si no coinciden rechaza el archivo y
-   conserva el pack anterior. Al terminar aparece `Pack es 0.2.3 instalado` (o el
-   idioma correspondiente); si no estaba activo, pulsa **Activo** en ese pack para
-   seleccionarlo.
+   (`es-0.2.4.zip` desde `v0.2.4` para espanol; `en-0.2.0.zip` o
+   `ru-0.2.0.zip` desde `v0.2.0` para ingles o ruso), abre Ajustes de BloodBoard
+   -> **DICCIONARIOS** -> **Importar pack** y elige el zip descargado en el
+   selector de archivos del sistema. La app comprueba tamano y SHA-256 contra el
+   catalogo; si no coinciden rechaza el archivo y conserva el pack anterior. Al
+   terminar aparece `Pack es 0.2.4 instalado` (o el idioma correspondiente); si
+   no estaba activo, pulsa **Activo** en ese pack para seleccionarlo.
 6. Cambia de idioma con la tecla `ES`/`EN`/`RU` (si esta visible) o desde Ajustes;
    el espacio sigue mostrando el idioma activo. El pack ES es el recomendado para
    empezar.
 7. Opcional: instala [Obtainium](https://github.com/ImranR98/Obtainium) en el movil
    y anade `https://github.com/primigenum/bloodboard` para seguir las releases y
    actualizar comodamente. Obtainium es una app aparte y usa red para consultar
-   GitHub; BloodBoard nunca usa red. El release con la APK es `v0.1.0`.
+   GitHub; BloodBoard nunca usa red. El ultimo release con APK es `v0.2.0`.
 
 ## Uso y ajustes
 
@@ -872,8 +906,9 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   gestor de archivos y confirma.
 - **Error al importar un pack**: solo se aceptan los zips oficiales cuyo tamano y
   SHA-256 coinciden con el catalogo; descargalo de la URL exacta de la tabla
-  (ES: release `v0.2.3`; EN/RU: release `v0.1.0`). Un import fallido no rompe el
-  pack que ya estuviera instalado.
+  (con `0.2.0-blood`: ES en `v0.2.4`, EN/RU en `v0.2.0`; con el
+  `0.1.33-blood` historico: ES `v0.2.3`, EN/RU `v0.1.0`). Un
+  import fallido no rompe el pack que ya estuviera instalado.
 - **No hay sugerencias**: importa el pack ES (u otro); sin pack el teclado funciona
   para escribir pero sin sugerencias. Comprueba que **Sugerencias** esta activo y
   que hay un pack instalado en Ajustes. Con **Sugerencias** desactivado tampoco hay
@@ -893,24 +928,24 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   un chip de prefijo sobre una palabra confirmada la reemplaza (no la duplica) y
   la readopcion de la palabra completa evita perder el contexto tras un callback
   atrasado del campo. Si ves `deberdeberías`, comprueba que la version instalada
-  es `0.1.33-blood` (`versionCode 34`).
+  es `0.2.0-blood` (`versionCode 37`).
 - **Chip que duplicaba texto o dejaba restos de composición en WhatsApp**: corregido
   en `0.1.28-blood`; el chip cierra la composición del host, comprueba cuánto borra
   y que el texto escrito coincide con lo esperado, restaura lo perdido si el campo
   borra de menos o de más y retira lo insertado si el host conservó una región más
   ancha. Si ves `Por cuertocierto` o restos al tocar un chip, comprueba que la
-  versión instalada es `0.1.33-blood` (`versionCode 34`).
+  versión instalada es `0.2.0-blood` (`versionCode 37`).
 - **Tecleo con bloqueos o letras perdidas**: corregido en `0.1.28-blood`; la
   promoción al diccionario se hace en segundo plano (el hilo del teclado no espera
   al motor ni al disco) y los callbacks atrasados u offsets obsoletos del campo ya
   no descartan la composición válida. Si notas pausas o letras perdidas, comprueba
-  que la versión instalada es `0.1.33-blood` (`versionCode 34`).
+  que la versión instalada es `0.2.0-blood` (`versionCode 37`).
 - **Tecleo con pausas con trazas activas o al borrar**: mejorado en `0.1.29-blood`;
   las lecturas del campo se reutilizan por accion (sin lecturas extra con trazas),
   la selección se pide acotada (sin ventanas de 1 M), el ack de selección propio es
   fast path y el aprendizaje/diagnóstico/trazas escriben en segundo plano sin
   bloquear el hilo del teclado. Si notas pausas al escribir, comprueba que la
-  versión instalada es `0.1.33-blood` (`versionCode 34`).
+  versión instalada es `0.2.0-blood` (`versionCode 37`).
 - **Chip de prefijo igual a la palabra escrita**: corregido en `0.1.30-blood`; la
   franja ya no muestra ningun chip `PREFIX` igual a la palabra tecleada (el motor
   puede repetir la palabra exacta en `P`) y, con composicion activa, un `PREFIX`
@@ -919,8 +954,8 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   predicciones `PREFIX` (incluidas tildes o erratas que no extienden la palabra)
   siguen insertando con composicion activa como en `0.1.29`, y sin composicion solo
   se reemplaza la palabra si el chip la extiende estrictamente. Si ves un chip que
-  repite el texto, comprueba que la version instalada es `0.1.33-blood`
-  (`versionCode 34`).
+  repite el texto, comprueba que la version instalada es `0.2.0-blood`
+  (`versionCode 37`).
 - **Subrayado rojo en el texto de otra app**: solo está garantizado en la franja
   del teclado (ondulado rojo). En el texto del host la app envía `UnderlineSpan` y
   `ForegroundColorSpan` con el color de peligro del tema, pero Android no da a un
@@ -970,8 +1005,8 @@ export ANDROID_HOME=/opt/android-sdk   # o crea local.properties con sdk.dir=...
 
 La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 4.13.2; despues puedes anadir `--offline`. Resultado esperado: `BUILD SUCCESSFUL`,
-41 suites y 972 tests por variante (los mismos en Debug y Release), y
-`app/build/outputs/apk/debug/bloodboard-0.1.33-blood-debug.apk` (incluye
+43 suites y 1070 tests por variante (los mismos en Debug y Release), y
+`app/build/outputs/apk/debug/bloodboard-0.2.0-blood-debug.apk` (incluye
 `arm64-v8a` y un stub x86_64 para emulador).
 
 `assembleRelease` aplica R8 y shrink de recursos y exige la configuracion de firma
@@ -982,7 +1017,9 @@ con v2/v3 por el mantenimiento del proyecto; no se incluye keystore ni contrasen
 en el repositorio. El APK 0.1.33-blood (`versionCode 34`) se verifico reproducible
 byte a byte en una copia limpia (`./gradlew clean :app:assembleDebug
 :app:assembleRelease --offline --no-build-cache --rerun-tasks`) y se publico como
-asset del release `v0.1.0`.
+asset del release `v0.1.0`. Para `0.2.0-blood` (`versionCode 37`) no se ha
+rehecho la comprobacion de rebuild limpio byte-identico; hashes verificados en
+"Mediciones reales".
 
 ### Reconstruir `libblood_jni.so` (NDK)
 
@@ -1033,7 +1070,7 @@ app/src/main/assets/catalog.json                catalogo de packs embebido
 app/src/main/assets/licenses/                   textos OFL y CC BY 2.0 FR
 app/src/main/jniLibs/arm64-v8a/                 libteclado_blood.so (motor) y libblood_jni.so
 app/src/debug/                                  DebugActivity y stub x86_64 para emulador
-app/src/test/                                   tests JVM (JUnit 4), 41 suites / 972 tests
+app/src/test/                                   tests JVM (JUnit 4), 43 suites / 1070 tests
                                                 (incluye EditorSessionTest.kt,
                                                 SentenceTypingTest.kt,
                                                 SuggestionPolicyTest.kt,
@@ -1088,23 +1125,30 @@ asume que haya un dispositivo conectado ni ejecuta acciones destructivas; pide
 confirmacion al usuario antes de desinstalar, desactivar o escribir en su
 almacenamiento.
 
+El catalogo de `0.2.0-blood` apunta a los releases publicados `v0.2.4` (ES) y
+`v0.2.0` (APK `0.2.0-blood` y packs EN/RU). Los pasos descargan esos releases; la
+entrega local `bloodboard-0.2.0-blood.apk` (misma compilacion) es equivalente.
+
 1. **Descargar los artefactos** en un directorio de trabajo vacio:
-   `gh release download v0.1.0 -R primigenum/bloodboard -D bloodboard-v0.1.0` y
-   `gh release download v0.2.3 -R primigenum/bloodboard -D bloodboard-v0.2.3`
-   Si no hay `gh`, descarga con `curl -fL -O <url>` las URLs de las tablas de
-   arriba. Salida esperada: los ficheros existen con los tamanos exactos de las
-   tablas.
-2. **Verificar integridad**: `cd bloodboard-v0.1.0 && sha256sum -c SHA256SUMS`
-   (salida esperada: las cuatro lineas `OK`) y en `../bloodboard-v0.2.3` las dos
-   lineas `OK`. Si algun hash falla, detente y reporta el fichero; no instales.
+   `gh release download v0.2.4 -R primigenum/bloodboard -D bloodboard-v0.2.4` y
+   `gh release download v0.2.0 -R primigenum/bloodboard -D bloodboard-v0.2.0`. Si
+   no hay `gh`, descarga con `curl -fL -O <url>` las URLs de las tablas de arriba:
+   la APK `bloodboard-0.2.0-blood.apk` (SHA-256
+   `3a2d278d6cff53f5feeabf1d0f12a64cafc3c43626c4d16722183e680dbf554d`) y los zips
+   `es-0.2.4.zip` (`v0.2.4`), `en-0.2.0.zip` y `ru-0.2.0.zip` (`v0.2.0`).
+   Salida esperada: los ficheros existen con los tamanos exactos de las tablas.
+2. **Verificar integridad**: `cd bloodboard-v0.2.0 && sha256sum -c SHA256SUMS`
+   (salida esperada: las cuatro lineas `OK`: APK, `catalog.json`, `en-0.2.0.zip` y
+   `ru-0.2.0.zip`) y en `../bloodboard-v0.2.4` las dos lineas `OK` (`catalog.json` y
+   `es-0.2.4.zip`). Si algun hash falla, detente y reporta el fichero; no instales.
 3. **Comprobar metadatos del APK** (opcional, sin dispositivo):
-   `aapt2 dump permissions bloodboard-0.1.33-blood.apk` debe imprimir solo
+   `aapt2 dump permissions bloodboard-0.2.0-blood.apk` debe imprimir solo
    `package: primigenum.blood.keyboard`;
-   `aapt2 dump badging bloodboard-0.1.33-blood.apk` debe contener
-   `versionCode='34' versionName='0.1.33-blood'`, `minSdkVersion:'28'`,
+   `aapt2 dump badging bloodboard-0.2.0-blood.apk` debe contener
+   `versionCode='37' versionName='0.2.0-blood'`, `minSdkVersion:'28'`,
    `targetSdkVersion:'35'` y `native-code: 'arm64-v8a'`.
 4. **Si hay ADB y dispositivo arm64 autorizado** (`adb devices` muestra
-   `<serial> device`): instala con `adb install -r bloodboard-0.1.33-blood.apk`
+   `<serial> device`): instala con `adb install -r bloodboard-0.2.0-blood.apk`
    (esperado `Success`), activa y selecciona el IME con `adb shell ime enable
    primigenum.blood.keyboard/.TecladoBloodService` y `adb shell ime set
    primigenum.blood.keyboard/.TecladoBloodService`, y confirma con
@@ -1114,14 +1158,15 @@ almacenamiento.
 5. **Guiar al usuario en los pasos manuales** de la seccion "Instalacion manual":
    descargar la APK, permitir instalar apps desconocidas una vez, activar
    BloodBoard en Ajustes de Android y elegir BloodBoard como teclado, importar el
-   pack ES desde Ajustes de BloodBoard -> Importar pack eligiendo `es-0.2.3.zip` y
-   pulsar **Activo** en ese pack si no estaba activo. Comprobacion esperada: en
-   Ajustes -> DICCIONARIOS aparece `Instalado 0.2.3` para Espanol, y al escribir
-   `hol` en un campo de texto aparece `hola` en la franja de sugerencias. Escribe
-   `Hola que tsl`: deben verse los chips `tal` y `+ Añadir «tsl»`; tocar `tal`
-   deja `Hola que tal ` con el cursor al final.
+   pack ES desde Ajustes de BloodBoard -> Importar pack eligiendo `es-0.2.4.zip`
+   (del release `v0.2.4`) y pulsar **Activo** en ese pack
+   si no estaba activo. Comprobacion esperada: en Ajustes -> DICCIONARIOS aparece
+   `Instalado 0.2.4` para Espanol, y al escribir `hol` en un campo de texto
+   aparece `hola` en la franja de sugerencias. Escribe `Hola que tsl`: deben verse
+   los chips `tal` y `+ Añadir «tsl»`; tocar `tal` deja `Hola que tal ` con el
+   cursor al final.
 6. **Importar el pack en el dispositivo** (si se opta por ADB): `adb push
-   es-0.2.3.zip /sdcard/Download/es-0.2.3.zip` solo con confirmacion del usuario,
+   es-0.2.4.zip /sdcard/Download/es-0.2.4.zip` solo con confirmacion del usuario,
    y despues seguir el paso manual de importacion. La app verifica tamano y
    SHA-256; un fallo muestra `Error: ...` y conserva el pack previo.
 7. **Nunca**: no ejecutes `adb uninstall`, no desactives el IME activo, no escribas
@@ -1257,27 +1302,32 @@ logica, gates de build (tests debug/release, R8, `aapt2`, `apksigner`,
 temporales. El motor Blood se construyo con su toolchain y se valido con pruebas
 propias de carga de packs, evaluacion y latencia host.
 
-### Mediciones reales (2026-12-30; lib del core y tests del core del 2026-12-31)
+### Mediciones reales (2027-01-01; lib y tests del core del 2027-01-01)
 
-- APK release 0.1.33-blood: **1270289 bytes** (objetivo <= 2 MB, sin diccionarios
-  dentro), 42 entradas en el zip, 1 dex (`classes.dex` 391896 bytes, SHA-256
-  `2e2bb1ed1938a028ec874e0ef35c4b79a394d314abd4a9c692dc8051b7ac0c75`), firmada
-  v2/v3 (certificado release `10dd121367d883c87bd4d458cdd11d363048c1229a298a9405f83865a5db256f`),
-  `zipalign -c -P 16 4` correcto, 0 permisos, `classes.dex` sin `DebugActivity`;
-  rebuild limpio reproducible byte a byte (APK release/debug y mapping) en copia
-  limpia; SHA-256
-  `1ddeafc8c29b974ff8998efce335e83e0167775fd808b7295fe9726b52751cde` (publicado en
-  el release `v0.1.0`; copia en `artifacts/bloodboard-0.1.33-blood.apk`). `mapping.txt`: 3005711 bytes, SHA-256
-  `c36bf50a21bb4d9eee31b01b4b8fd6f783f3edb688b8ca150285e8e7f970d448`.
-- `libteclado_blood.so` arm64: **468016 bytes**
-  (`9fdc3d9e0cdad6080f8adfc569e4283fec137ead70d641a4da76f93a3bcb5212`, motor Blood
-  0.0.27: `next_words` con ranking suavizado/interpolado trigrama+bigrama+unigram y
+- APK release 0.2.0-blood: **1327561 bytes** (objetivo <= 2 MB, sin diccionarios
+  dentro), 42 entradas en el zip, 1 dex (`classes.dex` 428544 bytes, SHA-256
+  `0268585ad1634d6734adf47a2c8b1fa53c338ca602665b233bb1d5cef9cf334f`), firmada
+  v2/v3 (`apksigner verify --min-sdk-version 26 --verbose` da v2 y v3 true; con
+  el minimo por defecto solo v3), `zipalign -c -v 4` correcto, 0 permisos,
+  `classes.dex` sin `DebugActivity`; rebuild limpio reproducible byte a byte
+  verificado historicamente solo para 0.1.33; SHA-256
+  `3a2d278d6cff53f5feeabf1d0f12a64cafc3c43626c4d16722183e680dbf554d`, publicado
+  como asset del release `v0.2.0` (los releases `v0.2.4` y `v0.2.0` y la APK
+  `0.2.0-blood` ya estan publicados). `mapping.txt`:
+  3284163 bytes, SHA-256
+  `277c445c5bb78e97b173955da100f85197090b73a499f7ef49e22f8662964c91`.
+- `libteclado_blood.so` arm64: **472440 bytes**
+  (`a73e91ddd26da4bd64abbeeee3a995dfcd787947b042970e56980aa576e78c15`, motor Blood
+  0.0.29: `next_words` con ranking suavizado/interpolado trigrama+bigrama+unigram y
   fallback unigrama determinista, calibracion de personalizacion, correccion
   contextual de palabras cortas, split de 1 errata, prefijos de usuario antes que
-  el pack, peso por recencia de palabras de usuario exentas de `exact_priority`,
-  palabras de usuario en `next_words`/`predict_folded_ctx`, origen del chip en el
-  wire, palabras de usuario como candidatos `C`/`S` con origen `u`, promocion de
-  palabras de usuario en `next_words` y `user_add` triestado 1/0/-1; header
+  el pack con promocion contextual acotada a `wlen >= 10` y `plen >= 2`, peso por
+  recencia de palabras de usuario exentas de `exact_priority`, palabras de usuario
+  en `next_words`/`predict_folded_ctx`, filas bigram aprendidas en `next_words`
+  solo con contexto de una palabra (`prev` vacio) y tope
+  `LEARNED_P_SHARE_PCT = 4` en `P`/`C` contextuales, origen del chip en el wire,
+  palabras de usuario como candidatos `C`/`S` con origen `u`, `user_add` triestado
+  1/0/-1 y optimizaciones de latencia sin cambio de salida; header
   `teclado_blood.h` 3444 B `6ac566d1…` y 19 simbolos ABI sin cambios);
   `libblood_jni.so` arm64: **13568 bytes**
   (`5c1633721edecb384d7914e82bbfe37c6bd1b667e58288d5d808bddba165fb75`, 14 funciones
@@ -1285,33 +1335,34 @@ propias de carga de packs, evaluacion y latencia host.
   (`19f7f14aa131e272115952a9ea77605394cfa035bdfa600a29bc8dab0d3fd155`) y
   `libblood_jni.so` 12624 bytes
   (`0ff4d5a13762811661db3b3fd263711287e4068d6b3eb6df0b472619b944964e`).
-- Packs: ES 0.2.3 **727687 bytes** (catalogo embebido `catalog.json` 1848 bytes, SHA-256
-  `240d2af26446bea2c6a4c8608388c931d8e31571d9855a42a3c8f8f2c97c1d28`), EN 0.1.0
-  **273436 bytes**, RU 0.1.0 **307024 bytes**; lexicos de 25509, 26207 y 26152
-  palabras; 135081, 30049 y 30043 n-gramas (ES: 81 curados + 135000 minados;
-  `ngrams.txt` 2096687 bytes).
-- Tests JVM: **41 suites, 972 tests por variante** (Debug y Release, 0 fallos,
-  0 omitidos; desglose por suite en los XML de `app/build/test-results/`). Tests
-  del core Blood: **91/91** (0 fallos; detalle en el repo del core), lint 0.
+- Packs: ES 0.2.4 **723851 bytes**, EN 0.2.0 **778814 bytes**, RU 0.2.0 **716451
+  bytes** (catalogo embebido `catalog.json` 1848 bytes, SHA-256
+  `65733384a660c229ef0ed0649d739c1b2ac120a19ee939b4bb3dac3057ff91bc`); zips
+  publicados en `v0.2.4` (ES) y `v0.2.0` (EN/RU); hashes de los zips `b51ddfe6…`,
+  `afe1bb9e…`, `3e3a1c56…`; la evaluacion carga ES 25509 palabras / 134542
+  n-gramas, EN 31383 / 129779 y RU 55361 / 78152.
+- Tests JVM: **43 suites, 1070 tests en Debug** (0 fallos, 0 omitidos; `--rerun-tasks`;
+  desglose por suite en los XML de `app/build/test-results/`; Release no
+  re-ejecutado en esta ronda). Tests del core Blood: **91/91** (0 fallos; detalle en
+  el repo del core), lint 0.
 - Evaluacion del motor: **285/285** casos (ES **182/182** con `prefix` 20/20,
   `next_words` 18/18, `autocorrect` 24/24, `segment` 5/5, `suggest_ex` 71/71,
   `suggest_ex_ctx` 28/28 y `phrases` 16/16; EN 55, RU 48); 13 casos K21a del split
   de 1 errata, 15 casos K22a de correccion contextual corta y 16 de frases;
-  revalidada con Blood 0.0.27 (arm64 con NDK r28c y host).
+  revalidada con Blood 0.0.29 (arm64 con NDK r28c y host).
 - Latencia host x86_64 (snapshot historico K21a, 2026-12-27, Blood 0.0.23, 20000
-  peticiones, calentamiento 2000, ES 0.2.3; no re-medida para K25): split de 1
+  peticiones, calentamiento 2000, ES 0.2.3; no re-medida para K25 ni para 0.2.0): split de 1
   errata `suggest_ex holanque` p95 **644.179 us** y `suggest_ex_ctx holanque
   prev1 hola` p95 **964.720 us**; peor p95 **4.431 ms** (`suggest_ex_ctx t` con
   `prev1=que`, `prev2=hola`, 4431.366 us) y referencias `suggest_ex holamundo`
   513.755 us y `suggest_ex porejemplo` 462.418 us; mediciones historicas
   2026-12-26 RU 2.323 ms y EN 1.563 ms no re-medidas; no medida en dispositivo
   arm64.
-- APK debug (desarrollo/emulador): 4721680 bytes, SHA-256
-  `4a285a1d8cb4aa3eafb913562c5b08950159fcdd7c9a3219232e1a3bf254b7bd` (45 entradas,
-  3 dex: `classes.dex` 2626000 bytes `82fb36ab…`, `classes2.dex` 9476 bytes
-  `eeccb6dd…`, `classes3.dex` 1019040 bytes `e65560f0…`; incluye `arm64-v8a` con
-  `libteclado_blood.so` 465264 bytes y stub x86_64; medicion del APK debug 0.1.33,
-  la lib actual del repo es 468016 bytes `9fdc3d9e…`).
+- APK debug (desarrollo/emulador): 4820916 bytes, SHA-256
+  `8a9f9b69e0a788d29c81b1954b1e4eec0f9f80b621f19196a811c373d719d654` (45 entradas,
+  3 dex: `classes.dex` 2626000 bytes, `classes2.dex` 9888 bytes, `classes3.dex`
+  1126652 bytes; incluye `arm64-v8a` con `libteclado_blood.so` 472440 bytes
+  `a73e91dd…` y stub x86_64).
 - Limites: CJK y RTL fuera de alcance; sin medicion de latencia en movil arm64; el
   emulador x86_64 no ejecuta prediccion real (stub); el subrayado ondulado rojo
   solo esta garantizado en la franja del teclado (en el texto del host el subrayado
@@ -1340,6 +1391,6 @@ propias de carga de packs, evaluacion y latencia host.
   interruptor `learning_enabled` (default on; apagado no borra datos), undo
   conservador de chip (resta 4) y export/import limitados a
   4 MiB / 20 000 lineas; el motor core necesita la
-  toolchain Blood (no publica; 0.0.27 es la version actual por defecto) para
+  toolchain Blood (no publica; 0.0.29 es la version actual por defecto) para
   recompilarse, y regenerar los packs requiere los exports de Tatoeba (CC BY 2.0
   FR).

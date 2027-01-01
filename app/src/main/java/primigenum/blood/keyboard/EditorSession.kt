@@ -28,6 +28,12 @@ private const val SELECTION_GAP_SCAN = 16384
 // current field; oldest entries are evicted so a long session stays bounded.
 private const val MARKED_UNKNOWN_WORD_LIMIT = 64
 
+// Bounded retries for transient host failures: a plain rewrite after ADD_WORD and an
+// underline sync skipped without host verification. Each retry is armed once and runs
+// on a later selection callback/transition, never in a loop.
+private const val PLAIN_REWRITE_RETRY_LIMIT = 1
+private const val UNDERLINE_SYNC_RETRY_LIMIT = 2
+
 data class EditorExtract(val selectionStart: Int, val selectionEnd: Int)
 
 /** Action notification emitted to the optional trace sink; fields mirror TraceRecorder.record. */
@@ -60,7 +66,26 @@ data class EditorTraceEvent(
     val stripKinds: List<String>? = null,
     val unknownWord: Boolean? = null,
     val cancelReason: String? = null,
+    // Additive v2 no-text diagnostics: WORD_MENU open/reason/origin, CHIP_DROPPED
+    // reason, ignored-chip reason with code-unit lengths, and the skipped reason of a
+    // HOST sync_composition. Closed tokens/booleans/integers only.
+    val menuOpen: Boolean? = null,
+    val reason: String? = null,
+    val origin: String? = null,
+    val ignoreReason: String? = null,
+    val compositionLen: Long? = null,
+    val wordLen: Long? = null,
+    val skippedReason: String? = null,
+    // Closed token of the plain rewrite attempted after ADD_WORD (ADD_WORD events only).
+    val plainRewrite: String? = null,
 )
+
+/**
+ * Internal switch for a tap on a committed marked unknown word (plan r2 decision 2).
+ * [OPEN_MENU] keeps the confirmed-tap request that opens the menu (current default);
+ * [STRIP_ONLY] leaves the menu reachable only through the strip's unknown-word chip.
+ */
+enum class ConfirmedWordTapMode { OPEN_MENU, STRIP_ONLY }
 
 private fun boundaryKind(text: String): String = when (text) {
     " " -> "space"
@@ -96,6 +121,27 @@ private enum class ChipCommitOutcome {
     COMMITTED,
     REJECTED,
     MISMATCH,
+}
+
+/**
+ * Result of rewriting the confirmed unknown word as plain text after ADD_WORD. [token] is
+ * the closed diagnostic name; retries only cover transient host failures.
+ */
+enum class PlainRewriteOutcome(val token: String) {
+    OK("ok"),
+    FAILED_NOT_CONFIRMED("failed_not_confirmed"),
+    FAILED_NOT_ALLOWED("failed_not_allowed"),
+    FAILED_COMPOSITION("failed_composition"),
+    FAILED_SELECTION("failed_selection"),
+    FAILED_HOST_UNCERTAIN("failed_host_uncertain"),
+    FAILED_CARET("failed_caret"),
+    FAILED_UNVERIFIED("failed_unverified"),
+    FAILED_WORD_END("failed_word_end"),
+    FAILED_NO_WINDOW("failed_no_window"),
+    FAILED_MISMATCH("failed_mismatch"),
+    FAILED_FINISH("failed_finish"),
+    FAILED_DELETE("failed_delete"),
+    FAILED_COMMIT("failed_commit"),
 }
 
 interface Editor {
@@ -169,6 +215,7 @@ class EditorSession(
     private val compositionStyler: (text: String, underline: Boolean, spanLength: Int) -> CharSequence =
         { text, _, _ -> text },
     private val traceClockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val confirmedTapMode: ConfirmedWordTapMode = ConfirmedWordTapMode.OPEN_MENU,
 ) {
     val word = WordSession()
 
@@ -227,6 +274,14 @@ class EditorSession(
     // Depth of synchronous host mutations issued by the session; callbacks fired while
     // > 0 are echoes of our own write, never a genuine user tap.
     private var hostEditDepth: Int = 0
+
+    // Bounded retry state: a plain rewrite the host failed transiently and an underline
+    // sync skipped without verification. Both run once per later selection callback and
+    // stop after their retry budget, so no transition loops.
+    private var pendingPlainRewrite: String? = null
+    private var plainRewriteRetriesLeft: Int = 0
+    private var underlineSyncRetryPending: Boolean = false
+    private var underlineSyncRetriesLeft: Int = 0
 
     // Bounded text cache shared by one action's reads; any host write or selection/text
     // change invalidates it. The key is the session selection the read was taken at.
@@ -304,6 +359,10 @@ class EditorSession(
                 pendingConfirmed = null
                 confirmedWord = null
                 menuOpenRequested = false
+                pendingPlainRewrite = null
+                plainRewriteRetriesLeft = 0
+                underlineSyncRetryPending = false
+                underlineSyncRetriesLeft = 0
                 stateRevision++
                 syncUnderlinedComposition()
             }
@@ -344,6 +403,10 @@ class EditorSession(
         pendingConfirmed = null
         confirmedWord = null
         menuOpenRequested = false
+        pendingPlainRewrite = null
+        plainRewriteRetriesLeft = 0
+        underlineSyncRetryPending = false
+        underlineSyncRetriesLeft = 0
         stateRevision++
         pendingTrace = null
         cachedChipSnapshot = null
@@ -427,7 +490,7 @@ class EditorSession(
         markedUnknownWords.firstOrNull { it == word }
             ?: markedUnknownWords.firstOrNull { it.equals(word, ignoreCase = true) }
 
-    private fun forgetMarkedUnknownWord(word: String) {
+    fun forgetMarkedUnknownWord(word: String) {
         val key = markedUnknownWordKey(word) ?: return
         markedUnknownWords.remove(key)
     }
@@ -578,6 +641,30 @@ class EditorSession(
         return ok
     }
 
+    /**
+     * Bounds a surviving host composing span to a zero-length region at the caret before
+     * an applyChip write. The host exposes no span query, so after an accepted
+     * finishComposingText any span that survived must be narrowed before the write. The
+     * bound cannot cover the word being replaced: AOSP BaseInputConnection
+     * deleteSurroundingText anchors at a composing span that starts left of the caret,
+     * so a span over the word makes the host delete the text before it instead of the
+     * word itself. A zero-length region leaves nothing to replace (commitText inserts at
+     * the caret) and a host that ignores setComposingRegion while keeping the span is
+     * still caught by commit verification and restored. A rejected bound after an
+     * accepted finish is tolerated (hosts without setComposingRegion support must keep
+     * typing), so only a rejected finish keeps the uncertain flag raised.
+     */
+    private fun boundChipCompositionAtCaret() {
+        val end = if (selStart >= 0 && selEnd >= 0 && selStart == selEnd) selEnd else -1
+        val ok = end >= 0 && hostSetComposingRegion(end, end)
+        hostSpanNeedsBound = false
+        hostCompositionUncertain = false
+        if (ok) {
+            hostComposingStart = end
+            hostComposingEnd = end
+        }
+    }
+
     private fun noteHostComposition(end: Int, length: Int) {
         if (end >= 0 && length >= 0) {
             hostComposingStart = end - length
@@ -684,30 +771,110 @@ class EditorSession(
      * wider or shifted host region is never overwritten.
      */
     private fun syncUnderlinedComposition() {
-        if (hostCompositionUncertain) return
         val composed = word.composition
         val wanted = word.unknownWord?.word?.takeIf {
             it == composed && composed.isNotEmpty()
         }
+        // An empty composition needs no host write: drop any presented underline mark
+        // instead of leaving it stale, and arm no retry.
+        if (composed.isEmpty()) {
+            if (presentedUnderline) {
+                emitHostTrace(
+                    "sync_composition",
+                    HostOps(),
+                    force = true,
+                    skippedReason = "empty_composition",
+                )
+            }
+            clearPresentedComposition()
+            clearUnderlineSyncRetry()
+            return
+        }
+        if (hostCompositionUncertain) {
+            // Only report a blocked reconcile when there is something to reconcile:
+            // a wanted underline or a presented one that must be downgraded.
+            if (wanted != null || presentedUnderline) {
+                emitHostTrace(
+                    "sync_composition",
+                    HostOps(),
+                    force = true,
+                    skippedReason = "host_uncertain",
+                )
+                armUnderlineSyncRetry()
+            } else {
+                clearUnderlineSyncRetry()
+            }
+            return
+        }
         if (wanted != null) {
-            if (presentationMatches(composed, underline = true)) return
-            if (!hostCompositionVerified(composed)) return
+            if (presentationMatches(composed, underline = true)) {
+                clearUnderlineSyncRetry()
+                return
+            }
+            if (!hostCompositionVerified(composed)) {
+                emitHostTrace(
+                    "sync_composition",
+                    HostOps(),
+                    force = true,
+                    skippedReason = "host_unverified",
+                )
+                armUnderlineSyncRetry()
+                return
+            }
             val ops = HostOps()
-            withHostOps(ops) { sendVerifiedComposingText(composed, underline = true) }
+            val sent = withHostOps(ops) { sendVerifiedComposingText(composed, underline = true) }
             emitHostTrace("sync_composition", ops)
+            if (sent && ops.failed.isEmpty()) clearUnderlineSyncRetry() else armUnderlineSyncRetry()
             return
         }
         // Only downgrade a previously underlined presentation; a plain composition already
         // presented never needs another setComposingText.
-        if (!presentedUnderline) return
-        if (composed.isEmpty()) {
-            clearPresentedComposition()
+        if (!presentedUnderline) {
+            clearUnderlineSyncRetry()
             return
         }
-        if (!hostCompositionVerified(composed)) return
+        if (!hostCompositionVerified(composed)) {
+            emitHostTrace(
+                "sync_composition",
+                HostOps(),
+                force = true,
+                skippedReason = "host_unverified",
+            )
+            armUnderlineSyncRetry()
+            return
+        }
         val ops = HostOps()
-        withHostOps(ops) { sendVerifiedComposingText(composed, underline = false) }
+        val sent = withHostOps(ops) { sendVerifiedComposingText(composed, underline = false) }
         emitHostTrace("sync_composition", ops)
+        if (sent && ops.failed.isEmpty()) clearUnderlineSyncRetry() else armUnderlineSyncRetry()
+    }
+
+    /** Arms the bounded underline resync without resetting an already running retry budget. */
+    private fun armUnderlineSyncRetry() {
+        if (underlineSyncRetryPending) return
+        underlineSyncRetryPending = true
+        underlineSyncRetriesLeft = UNDERLINE_SYNC_RETRY_LIMIT
+    }
+
+    private fun clearUnderlineSyncRetry() {
+        underlineSyncRetryPending = false
+        underlineSyncRetriesLeft = 0
+    }
+
+    /**
+     * Runs a pending underline resync from a later selection transition. The retry count
+     * lives here instead of inside syncUnderlinedComposition so a skipped resync cannot
+     * re-arm itself and loop.
+     */
+    private fun tryPendingUnderlineSync() {
+        if (!underlineSyncRetryPending || applyingChip) return
+        if (underlineSyncRetriesLeft <= 0) {
+            clearUnderlineSyncRetry()
+            return
+        }
+        underlineSyncRetriesLeft--
+        syncUnderlinedComposition()
+        if (underlineSyncRetriesLeft <= 0) clearUnderlineSyncRetry()
     }
 
     private fun invalidateTextCache() {
@@ -1046,6 +1213,8 @@ class EditorSession(
         label: String? = null,
         snapshot: TraceTextSnapshot? = null,
         word: String? = null,
+        ignoreReason: String? = null,
+        plainRewrite: String? = null,
     ) {
         val sink = traceSink ?: return
         try {
@@ -1059,6 +1228,8 @@ class EditorSession(
                     label = label,
                     textSnapshot = text,
                     word = word,
+                    ignoreReason = ignoreReason,
+                    plainRewrite = plainRewrite,
                 ),
             )
         } catch (_: Throwable) {
@@ -1083,8 +1254,8 @@ class EditorSession(
     }
 
     /** Chips the strip really shows, derived from the shared [visibleStripSlots] predicate. */
-    private fun placedTraceChips(): List<TraceChip> =
-        visibleStripSlots(word.chips, word.unknownWord, word.suggestionsEnabled)
+    private fun placedTraceChips(slots: List<SuggestionSlot>): List<TraceChip> =
+        slots
             .mapIndexedNotNull { slot, cell ->
                 when (cell) {
                     is SuggestionSlot.Chip -> TraceChip(
@@ -1100,8 +1271,10 @@ class EditorSession(
             .take(TraceRecorder.MAX_CHIPS)
 
     /** Closed token per visible strip slot, derived from the shared [visibleStripSlots]. */
-    private fun traceStripKinds(): List<String> =
-        visibleStripSlots(word.chips, word.unknownWord, word.suggestionsEnabled).map(::stripKindOf)
+    private fun traceStripKinds(slots: List<SuggestionSlot>): List<String> = slots.map(::stripKindOf)
+
+    private fun visibleTraceSlots(): List<SuggestionSlot> =
+        visibleStripSlots(word.chips, word.unknownWord, word.suggestionsEnabled)
 
     private fun emitTraceResult(
         pending: PendingTrace,
@@ -1110,6 +1283,7 @@ class EditorSession(
         chips: List<TraceChip>,
         composition: String,
         cancelReason: String? = null,
+        stripKinds: List<String> = traceStripKinds(visibleTraceSlots()),
     ) {
         val request = pending.request
         val wordText: String
@@ -1144,7 +1318,7 @@ class EditorSession(
                 prev2 = prev2,
                 request = requestNameOf(request),
                 chips = chips,
-                stripKinds = traceStripKinds(),
+                stripKinds = stripKinds,
                 unknownWord = word.unknownWord != null,
                 cancelReason = cancelReason,
             ),
@@ -1186,9 +1360,18 @@ class EditorSession(
             !result.complete -> "error"
             else -> "ok"
         }
-        val chips = if (outcome == "ok") placedTraceChips() else emptyList()
+        // Derive the visible slots once: the chips and the strip tokens share them.
+        val slots = visibleTraceSlots()
+        val chips = if (outcome == "ok") placedTraceChips(slots) else emptyList()
         pendingTrace = null
-        emitTraceResult(traced, outcome, latency, chips, word.composition)
+        emitTraceResult(
+            traced,
+            outcome,
+            latency,
+            chips,
+            word.composition,
+            stripKinds = traceStripKinds(slots),
+        )
     }
 
     private fun emitHostTrace(
@@ -1198,6 +1381,10 @@ class EditorSession(
         decision: String? = null,
         deleteCount: Long? = null,
         request: String = requestNameOf(word.currentRequest),
+        ignoreReason: String? = null,
+        compositionLen: Long? = null,
+        wordLen: Long? = null,
+        skippedReason: String? = null,
     ) {
         if (!force && !ops.attempted) return
         deliverTrace(
@@ -1214,8 +1401,12 @@ class EditorSession(
                 prev2 = "",
                 request = request,
                 chips = emptyList(),
-                stripKinds = traceStripKinds(),
+                stripKinds = traceStripKinds(visibleTraceSlots()),
                 unknownWord = word.unknownWord != null,
+                ignoreReason = ignoreReason,
+                compositionLen = compositionLen,
+                wordLen = wordLen,
+                skippedReason = skippedReason,
             ),
         )
     }
@@ -1281,25 +1472,82 @@ class EditorSession(
         cachedTraceSnapshot() ?: cachedChipSnapshot
 
     /**
+     * Pre-action ADD_WORD trace fields: the service mutates chips/text while storing the
+     * word, so slot, label and snapshot are captured before the action and emitted once
+     * the plain rewrite outcome is known.
+     */
+    class AddWordTraceContext internal constructor(
+        val slot: Int?,
+        val label: String,
+        val snapshot: TraceTextSnapshot?,
+    )
+
+    /** Captures the ADD_WORD trace fields before a `+ Añadir` chip action. */
+    fun addWordChipTrace(chip: SuggestionChip): AddWordTraceContext =
+        AddWordTraceContext(slotOf(chip), chip.text, addWordTraceSnapshot())
+
+    /** Captures the ADD_WORD trace fields before a menu add action. */
+    fun addWordMenuTrace(item: WordMenuItem): AddWordTraceContext =
+        AddWordTraceContext(null, item.text, addWordTraceSnapshot())
+
+    /**
      * Emits ADD_WORD for a current `+ Añadir` chip tap. `tapChip` ignores ADD_WORD chips
      * because the service stores the word in the user lexicon instead of editing text.
      */
-    fun traceAddWord(chip: SuggestionChip) {
-        emitTrace(
-            TraceAction.ADD_WORD,
-            slot = slotOf(chip),
-            label = chip.text,
-            snapshot = addWordTraceSnapshot(),
-        )
+    fun traceAddWord(chip: SuggestionChip, plainRewrite: String? = null) {
+        traceAddWord(addWordChipTrace(chip), plainRewrite)
     }
 
     /** Emits ADD_WORD for a current menu row; menu rows never occupy a strip slot. */
-    fun traceAddWordMenu(item: WordMenuItem) {
+    fun traceAddWordMenu(item: WordMenuItem, plainRewrite: String? = null) {
+        traceAddWord(addWordMenuTrace(item), plainRewrite)
+    }
+
+    /** Emits ADD_WORD with fields captured before the service mutated chips/text. */
+    fun traceAddWord(context: AddWordTraceContext, plainRewrite: String? = null) {
         emitTrace(
             TraceAction.ADD_WORD,
-            slot = null,
-            label = item.text,
-            snapshot = addWordTraceSnapshot(),
+            slot = context.slot,
+            label = context.label,
+            snapshot = context.snapshot,
+            plainRewrite = plainRewrite,
+        )
+    }
+
+    private fun wordLenOf(request: SuggestionRequest): Long =
+        (request as? SuggestionRequest.ForWord)?.word?.length?.toLong() ?: 0L
+
+    /**
+     * Emits a read-free WORD_MENU open/close diagnostic; never reads the editor.
+     * [reason] is a closed token and [origin] is `strip`/`confirmed`/`unknown`.
+     */
+    fun traceWordMenu(open: Boolean, reason: String, origin: String? = null) {
+        if (traceSink == null) return
+        deliverTrace(
+            EditorTraceEvent(
+                action = TraceAction.WORD_MENU,
+                menuOpen = open,
+                reason = reason,
+                origin = origin,
+            ),
+        )
+    }
+
+    /**
+     * Emits a read-free CHIP_DROPPED diagnostic for a tap the session/service refused;
+     * lengths come from the session state, never from an editor read.
+     */
+    fun traceChipDropped(kind: String?, slot: Int?, reason: String) {
+        if (traceSink == null) return
+        deliverTrace(
+            EditorTraceEvent(
+                action = TraceAction.CHIP_DROPPED,
+                kind = kind,
+                slot = slot,
+                reason = reason,
+                compositionLen = word.composition.length.toLong(),
+                wordLen = wordLenOf(word.currentRequest),
+            ),
         )
     }
 
@@ -1406,7 +1654,9 @@ class EditorSession(
         ) {
             return
         }
-        val (token, request) = word.requestFor(context)
+        // The plan above was computed from the effective context with the same flags and
+        // setting, so reuse it instead of planning the same word twice per keystroke.
+        val (token, request) = word.requestFor(planned)
         // A new request drops the unknown-word mark; keep the host span in sync right away.
         syncUnderlinedComposition()
         lastRequestContext = if (request == SuggestionRequest.None) null else context
@@ -1571,6 +1821,10 @@ class EditorSession(
             emitHostTrace("reset_composition", ops)
             clearPresentedComposition()
         }
+        // Bounded retries armed by transient host failures: each attempt runs once per
+        // selection transition and stops when its budget is exhausted.
+        tryPendingPlainRewrite()
+        tryPendingUnderlineSync()
         // Only a fresh selection change outside our own writes can be a real tap; an ack,
         // duplicate, stale write echo or callback after an uncertain finish never opens.
         val canHandleTap = selectionChanged && !uncertainAtEntry && hostEditDepth == 0
@@ -1587,6 +1841,7 @@ class EditorSession(
      * inside) and issues a ForWord request for the confirmed word.
      */
     private fun maybeHandleConfirmedWordTap(): Boolean {
+        if (confirmedTapMode != ConfirmedWordTapMode.OPEN_MENU) return false
         if (word.composition.isNotEmpty()) return false
         if (selStart < 0 || selEnd < 0 || selStart != selEnd) return false
         if (markedUnknownWords.isEmpty() || !confirmedTapAllowed()) return false
@@ -1648,7 +1903,7 @@ class EditorSession(
         val bloodEngine = engineProvider() ?: return false
         clearConfirmedWord()
         word.clearUnknownWord()
-        val (token, request) = word.requestFor(context)
+        val (token, request) = word.requestFor(planned)
         if (request !is SuggestionRequest.ForWord || request.word != fullWord) {
             word.cancelPending()
             return false
@@ -1707,6 +1962,8 @@ class EditorSession(
         val rules = rulesProvider()
         word.onResult(token, requestOut, result, allowAddWord(), rules)
         cachedChipSnapshot = cachedTraceSnapshot() ?: preValidationSnapshot
+        // A confirmed tap has no active composition: prefix rows must strictly extend
+        // the committed word or ChipCommit.decide would ignore the tap.
         val menu = SuggestionPolicy.buildWordMenu(
             requestOut,
             result,
@@ -1714,6 +1971,7 @@ class EditorSession(
             word.suggestionsEnabled,
             allowAddWord(),
             rules,
+            compositionActive = false,
         )
         pendingConfirmed = null
         if (menu.isEmpty()) {
@@ -2168,57 +2426,141 @@ class EditorSession(
      * spans drops them once the word joined the dictionary. Verifies caret and word before
      * deleting; a rejected finish keeps the host protection raised and skips the sync.
      */
-    fun rewriteConfirmedWordPlain(target: String): Boolean {
-        if (!isConfirmedWord(target)) return false
-        if (!confirmedTapAllowed()) return false
+    fun rewriteConfirmedWordPlain(target: String): Boolean =
+        rewriteConfirmedWordPlainOutcome(target) == PlainRewriteOutcome.OK
+
+    /** Same rewrite, returning the closed outcome token so ADD_WORD can trace and retry. */
+    fun rewriteConfirmedWordPlainOutcome(target: String): PlainRewriteOutcome =
+        rewritePlainVerified(target, requireConfirmed = true)
+
+    /** Only host-state failures are transient; a rejected target or gating is final. */
+    private fun isRetryablePlainRewrite(outcome: PlainRewriteOutcome): Boolean = when (outcome) {
+        PlainRewriteOutcome.FAILED_HOST_UNCERTAIN,
+        PlainRewriteOutcome.FAILED_FINISH,
+        PlainRewriteOutcome.FAILED_DELETE,
+        PlainRewriteOutcome.FAILED_COMMIT,
+        PlainRewriteOutcome.FAILED_UNVERIFIED,
+        -> true
+        else -> false
+    }
+
+    /**
+     * Arms one bounded retry of the plain rewrite after a transient host failure. The
+     * target stays a committed word, so the retry re-validates it before writing; a final
+     * outcome clears any pending retry.
+     */
+    fun schedulePlainRewriteRetry(target: String, outcome: PlainRewriteOutcome) {
+        if (!isRetryablePlainRewrite(outcome)) {
+            pendingPlainRewrite = null
+            plainRewriteRetriesLeft = 0
+            return
+        }
+        pendingPlainRewrite = target
+        plainRewriteRetriesLeft = PLAIN_REWRITE_RETRY_LIMIT
+    }
+
+    /**
+     * Runs a pending plain rewrite from a later selection transition. The budget decrements
+     * per attempt and clears the pending target when it is exhausted, so a failing host
+     * cannot keep the rewrite looping across callbacks.
+     */
+    private fun tryPendingPlainRewrite() {
+        if (applyingChip) return
+        val target = pendingPlainRewrite ?: return
+        if (plainRewriteRetriesLeft <= 0) {
+            pendingPlainRewrite = null
+            return
+        }
+        plainRewriteRetriesLeft--
+        val blocked = word.composition.isNotEmpty() || selectionNonEmpty()
+        if (blocked && plainRewriteRetriesLeft <= 0) {
+            pendingPlainRewrite = null
+            return
+        }
+        val outcome = rewritePlainVerified(target, requireConfirmed = false)
+        if (outcome == PlainRewriteOutcome.OK || !isRetryablePlainRewrite(outcome) ||
+            plainRewriteRetriesLeft <= 0
+        ) {
+            pendingPlainRewrite = null
+        }
+    }
+
+    private fun rewritePlainVerified(
+        target: String,
+        requireConfirmed: Boolean,
+    ): PlainRewriteOutcome {
+        if (requireConfirmed && !isConfirmedWord(target)) {
+            return PlainRewriteOutcome.FAILED_NOT_CONFIRMED
+        }
+        if (!confirmedTapAllowed()) return PlainRewriteOutcome.FAILED_NOT_ALLOWED
         syncSelection()
-        if (word.composition.isNotEmpty()) return false
-        if (selectionNonEmpty()) return false
-        if (!resolveUncertainHostComposition()) return false
-        if (selStart < 0 || selEnd < 0 || selStart != selEnd) return false
+        if (word.composition.isNotEmpty()) return PlainRewriteOutcome.FAILED_COMPOSITION
+        if (selectionNonEmpty()) return PlainRewriteOutcome.FAILED_SELECTION
+        if (!resolveUncertainHostComposition()) return PlainRewriteOutcome.FAILED_HOST_UNCERTAIN
+        if (selStart < 0 || selEnd < 0 || selStart != selEnd) {
+            return PlainRewriteOutcome.FAILED_CARET
+        }
         val rules = rulesProvider()
-        val after = readAfter(2) ?: return false
-        if (!ChipCommit.isCursorAtWordEnd(after, rules)) return false
-        val preWindow = completeTextBeforeCursor() ?: return false
-        if (!ChipCommit.previousWordMatches(preWindow, target, rules)) return false
-        val confirmed = confirmedWord ?: return false
-        var committed = false
+        val after = readAfter(2) ?: return PlainRewriteOutcome.FAILED_UNVERIFIED
+        if (!ChipCommit.isCursorAtWordEnd(after, rules)) {
+            return PlainRewriteOutcome.FAILED_WORD_END
+        }
+        val preWindow = completeTextBeforeCursor() ?: return PlainRewriteOutcome.FAILED_NO_WINDOW
+        if (!ChipCommit.previousWordMatches(preWindow, target, rules)) {
+            return PlainRewriteOutcome.FAILED_MISMATCH
+        }
+        if (requireConfirmed && confirmedWord == null) {
+            return PlainRewriteOutcome.FAILED_NOT_CONFIRMED
+        }
+        var outcome = PlainRewriteOutcome.FAILED_UNVERIFIED
         applyingChip = true
         try {
-            if (hostFinishComposingText()) {
+            if (!hostFinishComposingText()) {
+                hostCompositionUncertain = true
+                hostSpanNeedsBound = false
+                outcome = PlainRewriteOutcome.FAILED_FINISH
+            } else {
                 hostCompositionUncertain = false
                 hostSpanNeedsBound = false
                 resetHostComposition()
                 clearPresentedComposition()
-                if (deleteVerifiedBeforeCursor(target) == ChipDeleteOutcome.DELETED) {
-                    val expectedPrefix = completeTextBeforeCursor()
-                    if (expectedPrefix == null) {
-                        hostCommitText(target)
-                    } else {
-                        when (commitVerifiedChipText(target, expectedPrefix, preWindow)) {
-                            ChipCommitOutcome.COMMITTED -> committed = true
-                            ChipCommitOutcome.REJECTED -> {
-                                hostCommitText(target)
+                when (deleteVerifiedBeforeCursor(target)) {
+                    ChipDeleteOutcome.DELETED -> {
+                        val expectedPrefix = completeTextBeforeCursor()
+                        if (expectedPrefix == null) {
+                            hostCommitText(target)
+                            outcome = PlainRewriteOutcome.FAILED_UNVERIFIED
+                        } else {
+                            outcome = when (
+                                commitVerifiedChipText(target, expectedPrefix, preWindow)
+                            ) {
+                                ChipCommitOutcome.COMMITTED -> PlainRewriteOutcome.OK
+                                ChipCommitOutcome.REJECTED -> {
+                                    hostCommitText(target)
+                                    PlainRewriteOutcome.FAILED_COMMIT
+                                }
+                                ChipCommitOutcome.MISMATCH -> PlainRewriteOutcome.FAILED_UNVERIFIED
                             }
-                            ChipCommitOutcome.MISMATCH -> Unit
                         }
                     }
+                    ChipDeleteOutcome.NOT_DELETED,
+                    ChipDeleteOutcome.CORRUPTED,
+                    -> outcome = PlainRewriteOutcome.FAILED_DELETE
                 }
-            } else {
-                hostCompositionUncertain = true
-                hostSpanNeedsBound = false
             }
         } finally {
             applyingChip = false
         }
-        clearConfirmedWord()
-        forgetMarkedUnknownWord(confirmed)
+        val confirmed = confirmedWord
+        if (requireConfirmed) clearConfirmedWord()
+        forgetMarkedUnknownWord(target)
+        if (confirmed != null) forgetMarkedUnknownWord(confirmed)
         if (!hostCompositionUncertain) {
             compositionCursor = -1
             resetHostComposition()
             syncSelection()
         }
-        return committed
+        return outcome
     }
 
     fun moveCursor(steps: Int) {
@@ -2421,8 +2763,18 @@ class EditorSession(
         chip: SuggestionChip,
         onApplied: (SuggestionChip) -> Unit = {},
     ): ChipApplyOutcome {
-        if (applyingChip || chip.kind == SuggestionKind.ADD_WORD) return ChipApplyOutcome.Ignored
-        if (!isCurrentChip(chip)) return ChipApplyOutcome.Ignored
+        if (applyingChip) {
+            traceChipDropped(chip.kind.name, null, "applying")
+            return ChipApplyOutcome.Ignored
+        }
+        if (chip.kind == SuggestionKind.ADD_WORD) {
+            traceChipDropped(chip.kind.name, null, "other")
+            return ChipApplyOutcome.Ignored
+        }
+        if (!isCurrentChip(chip)) {
+            traceChipDropped(chip.kind.name, slotOf(chip), "not_current")
+            return ChipApplyOutcome.Ignored
+        }
         return applyChip(chip, slotOf(chip), onApplied)
     }
 
@@ -2435,11 +2787,25 @@ class EditorSession(
         item: WordMenuItem,
         onApplied: (SuggestionChip) -> Unit = {},
     ): ChipApplyOutcome {
-        if (applyingChip) return ChipApplyOutcome.Ignored
-        if (item.kind == WordMenuItemKind.ADD_WORD || item.kind == WordMenuItemKind.DISMISS) {
+        val kindName = when (item.kind) {
+            WordMenuItemKind.CORRECTION -> SuggestionKind.CORRECTION.name
+            WordMenuItemKind.SPLIT -> SuggestionKind.SPLIT.name
+            WordMenuItemKind.PREFIX -> SuggestionKind.PREFIX.name
+            WordMenuItemKind.ADD_WORD -> SuggestionKind.ADD_WORD.name
+            WordMenuItemKind.DISMISS -> null
+        }
+        if (applyingChip) {
+            traceChipDropped(kindName, null, "applying")
             return ChipApplyOutcome.Ignored
         }
-        if (!isCurrentMenuItem(item)) return ChipApplyOutcome.Ignored
+        if (item.kind == WordMenuItemKind.ADD_WORD || item.kind == WordMenuItemKind.DISMISS) {
+            traceChipDropped(kindName, null, "other")
+            return ChipApplyOutcome.Ignored
+        }
+        if (!isCurrentMenuItem(item)) {
+            traceChipDropped(kindName, null, "not_current")
+            return ChipApplyOutcome.Ignored
+        }
         val chip = SuggestionChip(
             text = item.text,
             kind = when (item.kind) {
@@ -2689,7 +3055,10 @@ class EditorSession(
         val previousCaret = if (selStart >= 0 && selStart == selEnd) selStart else -1
         clearSelectionConfirmation()
         syncSelection()
-        if (!resolveUncertainHostComposition()) return ChipApplyOutcome.Ignored
+        if (!resolveUncertainHostComposition()) {
+            traceChipDropped(chip.kind.name, slot, "other")
+            return ChipApplyOutcome.Ignored
+        }
         // Applying a current chip or menu row invalidates the unknown-word mark; a later
         // result may mark the word again.
         val confirmedBefore = confirmedWord
@@ -2789,6 +3158,7 @@ class EditorSession(
                     slot = slot,
                     label = chip.text,
                     snapshot = snapshot,
+                    ignoreReason = "stale_composition",
                 )
                 syncSelection()
                 return ChipApplyOutcome.Ignored
@@ -2808,6 +3178,15 @@ class EditorSession(
         val traceRequestName = requestNameOf(request)
         when (decision) {
             is ChipTapDecision.Ignore -> {
+                val chipIgnoreReason = ChipCommit.ignoreReason(
+                    request = request,
+                    chip = chip,
+                    compositionActive = compositionActive,
+                    hasSelection = hasSel,
+                    cursorAtWordEnd = cursorAtWordEnd,
+                    midWord = midWord,
+                    previousTextMatches = previousTextMatches,
+                )
                 val chipSnapshot = when {
                     hasSel && previousCaret >= 0 -> {
                         val snapshot = selectionTraceSnapshot(
@@ -2840,6 +3219,7 @@ class EditorSession(
                     slot = slot,
                     label = chip.text,
                     snapshot = chipSnapshot,
+                    ignoreReason = chipIgnoreReason,
                 )
                 emitHostTrace(
                     "chip_apply",
@@ -2848,6 +3228,9 @@ class EditorSession(
                     decision = "Ignore",
                     deleteCount = 0L,
                     request = traceRequestName,
+                    ignoreReason = chipIgnoreReason,
+                    compositionLen = localComposition.length.toLong(),
+                    wordLen = wordLenOf(request),
                 )
                 requestSuggestions()
                 // The unknown-word mark was cleared above; drop any host underline that
@@ -2889,6 +3272,7 @@ class EditorSession(
                         hostSpanNeedsBound = false
                         resetHostComposition()
                         clearPresentedComposition()
+                        boundChipCompositionAtCaret()
                         if (original.isNotEmpty() && decision.deleteCount == original.length) {
                             when (deleteVerifiedBeforeCursor(original)) {
                                 ChipDeleteOutcome.DELETED -> {
@@ -2941,6 +3325,7 @@ class EditorSession(
                     decision = "Replace",
                     deleteCount = chipOps.deleteCount ?: 0L,
                     request = traceRequestName,
+                    ignoreReason = if (applied) null else "host_rejected",
                 )
                 if (hostUnsafe) {
                     // Keep caches and suggestions untouched while the host may still own a
@@ -2971,6 +3356,7 @@ class EditorSession(
                 var postTraceSnapshot: TraceTextSnapshot? = null
                 var insertText = ""
                 var clearCompositionOnAbort = false
+                var insertFailure: String? = null
                 val chipOps = HostOps()
                 val previousHostOps = hostOps
                 hostOps = chipOps
@@ -3006,6 +3392,7 @@ class EditorSession(
                         hostSpanNeedsBound = false
                         resetHostComposition()
                         clearPresentedComposition()
+                        boundChipCompositionAtCaret()
                         var canCommit = true
                         var deletedComposition = false
                         if (compositionActive) {
@@ -3015,6 +3402,7 @@ class EditorSession(
                                 ChipDeleteOutcome.CORRUPTED -> {
                                     canCommit = false
                                     clearCompositionOnAbort = true
+                                    insertFailure = "composition_partial"
                                 }
                             }
                         }
@@ -3066,6 +3454,7 @@ class EditorSession(
                     decision = "Insert",
                     deleteCount = chipOps.deleteCount ?: 0L,
                     request = traceRequestName,
+                    ignoreReason = if (applied) null else (insertFailure ?: "host_rejected"),
                 )
                 if (clearCompositionOnAbort) word.resetComposition()
                 if (hostUnsafe) {

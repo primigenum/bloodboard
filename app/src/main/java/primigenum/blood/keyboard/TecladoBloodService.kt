@@ -627,10 +627,11 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     private fun traceState(event: EditorTraceEvent): TraceState {
         val packName = activePack?.let { "${it.id} ${it.version}" }.orEmpty()
         val engineName = engine?.status?.name.orEmpty()
-        // RESULT/HOST/STOP carry no field snapshot: build their state without reading
-        // the editor (no extra IPC/reads while tracing).
+        // RESULT/HOST/STOP/WORD_MENU/CHIP_DROPPED carry no field snapshot: build their
+        // state without reading the editor (no extra IPC/reads while tracing).
         if (event.action == TraceAction.RESULT || event.action == TraceAction.HOST ||
-            event.action == TraceAction.STOP
+            event.action == TraceAction.STOP || event.action == TraceAction.WORD_MENU ||
+            event.action == TraceAction.CHIP_DROPPED
         ) {
             return TraceState(
                 textBefore = "",
@@ -699,6 +700,14 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
                 deleteCount = event.deleteCount,
                 stopReason = event.stopReason,
                 cancelReason = event.cancelReason,
+                menuOpen = event.menuOpen,
+                reason = event.reason,
+                origin = event.origin,
+                ignoreReason = event.ignoreReason,
+                compositionLen = event.compositionLen,
+                wordLen = event.wordLen,
+                skippedReason = event.skippedReason,
+                plainRewrite = event.plainRewrite,
             )
             mainHandler.removeCallbacks(traceFlushRunnable)
             mainHandler.postDelayed(traceFlushRunnable, TRACE_FLUSH_DEBOUNCE_MS)
@@ -950,6 +959,14 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
 
     override fun onWordMenuVisibilityChanged(open: Boolean) {
         keyboardView?.requestLayout()
+    }
+
+    override fun onWordMenuChanged(open: Boolean, reason: String, origin: String?) {
+        session.traceWordMenu(open, reason, origin)
+    }
+
+    override fun onChipTapDropped(kind: String?, slot: Int?, reason: String) {
+        session.traceChipDropped(kind, slot, reason)
     }
 
     override fun onKeyboardModeChanged() {
@@ -1399,9 +1416,16 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
 
     override fun onSuggestionSelected(index: Int) {
         val connection = currentInputConnection ?: return
-        val chip = shownChips.getOrNull(index) ?: return
+        val chip = shownChips.getOrNull(index)
+        if (chip == null) {
+            session.traceChipDropped(null, index, "not_current")
+            return
+        }
         clearAddWordNotice()
-        if (!session.isCurrentChip(chip)) return
+        if (!session.isCurrentChip(chip)) {
+            session.traceChipDropped(chip.kind.name, index, "not_current")
+            return
+        }
         pendingUndo = null
         if (chip.kind == SuggestionKind.ADD_WORD) {
             if (!session.hasSelection()) handleAddWordChip(chip)
@@ -1427,8 +1451,22 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
     }
 
     override fun onWordMenuItemSelected(index: Int) {
-        val item = session.wordMenu.getOrNull(index) ?: return
-        if (!session.isCurrentMenuItem(item)) return
+        val item = session.wordMenu.getOrNull(index)
+        if (item == null) {
+            session.traceChipDropped(null, null, "not_current")
+            return
+        }
+        if (!session.isCurrentMenuItem(item)) {
+            val kindName = when (item.kind) {
+                WordMenuItemKind.CORRECTION -> SuggestionKind.CORRECTION.name
+                WordMenuItemKind.SPLIT -> SuggestionKind.SPLIT.name
+                WordMenuItemKind.PREFIX -> SuggestionKind.PREFIX.name
+                WordMenuItemKind.ADD_WORD -> SuggestionKind.ADD_WORD.name
+                WordMenuItemKind.DISMISS -> null
+            }
+            session.traceChipDropped(kindName, null, "not_current")
+            return
+        }
         clearAddWordNotice()
         // The view closes the menu locally on dismiss; nothing to apply here.
         if (item.kind == WordMenuItemKind.DISMISS) return
@@ -1469,25 +1507,34 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
 
     private fun handleAddWordChip(chip: SuggestionChip) {
         if (!canAddWord()) return
-        session.traceAddWord(chip)
-        addWordToDictionary(chip.text)
+        val trace = session.addWordChipTrace(chip)
+        val plainRewrite = addWordToDictionary(chip.text)
+        session.traceAddWord(trace, plainRewrite)
     }
 
     private fun handleAddWordMenuItem(item: WordMenuItem) {
         if (!canAddWord()) return
-        session.traceAddWordMenu(item)
-        addWordToDictionary(item.text)
+        val trace = session.addWordMenuTrace(item)
+        val plainRewrite = addWordToDictionary(item.text)
+        session.traceAddWord(trace, plainRewrite)
     }
 
-    private fun addWordToDictionary(word: String) {
-        val packId = activePack?.id ?: return
-        val bloodEngine = engine ?: return
+    /**
+     * Adds [word] to the user lexicon and returns the closed plain-rewrite token.
+     * Early returns (no pack or engine, invalid, already stored, lexicon full, save
+     * failure) happen before any rewrite was attempted, so they return null and the
+     * ADD_WORD trace omits `plain_rewrite` instead of widening the closed rewrite token
+     * set with a non-rewrite outcome.
+     */
+    private fun addWordToDictionary(word: String): String? {
+        val packId = activePack?.id ?: return null
+        val bloodEngine = engine ?: return null
         val current = UserLexiconStore.load(filesDir, packId)
         if (!UserLexiconStore.isValidWord(word, packRules)) {
             recordDiag(DiagEvent.ADD_WORD_FAILED, value = ADD_WORD_REASON_UNCHANGED, detail = 1)
             notifyAddWord(AddWordOutcome.INVALID, word)
             requestSuggestions()
-            return
+            return null
         }
         if (UserLexiconStore.containsWord(current, word)) {
             // Already stored (case/accent folded): never duplicate the row and keep
@@ -1495,13 +1542,13 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             recordDiag(DiagEvent.ADD_WORD_FAILED, value = ADD_WORD_REASON_UNCHANGED, detail = 2)
             notifyAddWord(AddWordOutcome.ALREADY_USER, word)
             requestSuggestions()
-            return
+            return null
         }
         if (current.size >= UserLexiconStore.MAX_WORDS) {
             recordDiag(DiagEvent.ADD_WORD_FAILED, value = ADD_WORD_REASON_UNCHANGED, detail = 3)
             notifyAddWord(AddWordOutcome.FULL, word)
             requestSuggestions()
-            return
+            return null
         }
         val updated = UserLexiconStore.withWord(current, word, packRules)
         val previous = UserLexiconStore.snapshotFile(filesDir, packId)
@@ -1509,9 +1556,15 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             recordDiag(DiagEvent.ADD_WORD_FAILED, value = ADD_WORD_REASON_SAVE_FAILED)
             notifyAddWord(AddWordOutcome.SAVE_FAILED, word)
             requestSuggestions()
-            return
+            return null
         }
-        session.rewriteConfirmedWordPlain(word)
+        val rewrite = session.rewriteConfirmedWordPlainOutcome(word)
+        if (rewrite != PlainRewriteOutcome.OK) {
+            // The word joined the dictionary but the host kept its danger spans: drop the
+            // stale mark and retry the plain rewrite once on the next selection callback.
+            session.forgetMarkedUnknownWord(word)
+            session.schedulePlainRewriteRetry(word, rewrite)
+        }
         session.cancelPending()
         renderSuggestions()
         personalizationSync.addWord(packId, word) { result ->
@@ -1569,6 +1622,7 @@ class TecladoBloodService : InputMethodService(), BloodKeyboardView.Listener {
             session.invalidateRequestCache()
             requestSuggestions()
         }
+        return rewrite.token
     }
 
     private fun revertAddedWord(packId: String, previous: UserLexiconSnapshot?) {

@@ -613,6 +613,131 @@ class ImeWindowGeometryTest {
     }
 
     @Test
+    fun standardMenuShowsOverflowOnlyWhileRowsRemainBelow() {
+        val density = 2.625f
+        val width = 412f * density
+        val headroom = 248f * density
+        // Three rows fit at 248dp: no overflow hint when everything is visible.
+        val fits = ImeWindowGeometry.menuLayout(3, width, headroom, density)
+        assertTrue(WordMenuGeometry.isUsable(fits))
+        assertEquals(0f, fits.maxScroll, 0.001f)
+        assertFalse(WordMenuGeometry.hasOverflow(fits))
+        assertEquals(0f, fits.overflow.width, 0f)
+        assertEquals(0f, fits.overflow.height, 0f)
+
+        val items = 8
+        val top = ImeWindowGeometry.menuLayout(items, width, headroom, density)
+        assertTrue(WordMenuGeometry.isUsable(top))
+        assertTrue(top.maxScroll > 0f)
+        assertTrue(WordMenuGeometry.hasOverflow(top))
+        assertTrue(top.overflow.width > 0f && top.overflow.height > 0f)
+        assertTrue(top.overflow.width <= WordMenuGeometry.OVERFLOW_WIDTH_DP * density + 0.001f)
+        assertTrue(top.overflow.left >= top.panel.left - 0.001f)
+        assertTrue(top.overflow.right <= top.panel.right + 0.001f)
+        assertTrue(top.overflow.top >= top.panel.top - 0.001f)
+        assertTrue(top.overflow.bottom <= top.panel.bottom + 0.001f)
+        // The hint lives in the title row, outside the tappable row viewport.
+        assertTrue(top.overflow.left >= top.title.left - 0.001f)
+        assertTrue(top.overflow.right <= top.title.right + 0.001f)
+        assertTrue(top.overflow.top >= top.title.top - 0.001f)
+        assertTrue(top.overflow.bottom <= top.title.bottom + 0.001f)
+        assertFalse(rectsOverlap(top.overflow, top.viewport))
+        for (row in top.rows) {
+            assertFalse(rectsOverlap(top.overflow, row))
+            assertFalse(rectsOverlap(top.overflow, clippedRow(row, top)!!))
+        }
+        assertEquals(top.overflow.right, top.title.right, 0.001f)
+
+        // Dragging keeps the hint while later rows are still hidden.
+        val partial = ImeWindowGeometry.menuLayout(items, width, headroom, density, top.rowPitch)
+        assertTrue(partial.visibleRange.last < items - 1)
+        assertTrue(WordMenuGeometry.hasOverflow(partial))
+
+        // At the end of the scroll the last row is visible and the hint disappears.
+        val end = ImeWindowGeometry.menuLayout(items, width, headroom, density, top.maxScroll)
+        assertEquals(items - 1, end.visibleRange.last)
+        assertFalse(WordMenuGeometry.hasOverflow(end))
+        assertEquals(0f, end.overflow.width, 0f)
+        assertEquals(0f, end.overflow.height, 0f)
+    }
+
+    @Test
+    fun compactMenuReservesBottomOverflowBandOutsideViewport() {
+        val density = 2f
+        val width = 412f * density
+        val headroom = 100f * density
+        val anchor = KeyRect(0f, headroom, width / SuggestionStrip.SLOT_COUNT, headroom)
+        val items = 8
+        val standard = WordMenuGeometry.layout(
+            anchor = anchor,
+            itemCount = items,
+            viewWidth = width,
+            viewHeight = headroom,
+            density = density,
+        )
+        assertFalse(WordMenuGeometry.isUsable(standard))
+        val first = WordMenuGeometry.layoutCompact(
+            anchor = anchor,
+            itemCount = items,
+            viewWidth = width,
+            viewHeight = headroom,
+            density = density,
+        )
+        assertTrue(WordMenuGeometry.isUsable(first))
+        assertTrue(WordMenuGeometry.hasOverflow(first))
+        assertTrue(first.maxScroll > 0f)
+        assertTrue(first.overflow.height <= WordMenuGeometry.COMPACT_OVERFLOW_HEIGHT_DP * density + 0.001f)
+        assertTrue(first.overflow.height > 0f)
+        // The band sits below the rows viewport, inside the panel, without covering rows.
+        assertTrue(first.viewport.bottom <= first.overflow.top + 0.001f)
+        assertFalse(rectsOverlap(first.viewport, first.overflow))
+        assertTrue(first.overflow.top >= first.panel.top - 0.001f)
+        assertTrue(first.overflow.bottom <= first.panel.bottom + 0.001f)
+        assertEquals(first.panel.left, first.overflow.left, 0.001f)
+        assertEquals(first.panel.right, first.overflow.right, 0.001f)
+        for (row in first.rows) {
+            assertFalse(rectsOverlap(row, first.overflow))
+            assertFalse(rectsOverlap(clippedRow(row, first)!!, first.overflow))
+            assertEquals(
+                first.visibleRange.first + first.rows.indexOf(row),
+                WordMenuGeometry.itemIndexAt(first, row.centerX, rowMidY(row, first)),
+            )
+        }
+        // A single item never shows the band.
+        val single = WordMenuGeometry.layoutCompact(
+            anchor = anchor,
+            itemCount = 1,
+            viewWidth = width,
+            viewHeight = headroom,
+            density = density,
+        )
+        assertFalse(WordMenuGeometry.hasOverflow(single))
+        // Scrolled to the end with the last row visible the band disappears.
+        val end = WordMenuGeometry.layoutCompact(
+            anchor = anchor,
+            itemCount = items,
+            viewWidth = width,
+            viewHeight = headroom,
+            density = density,
+            scrollOffset = first.maxScroll,
+        )
+        assertEquals(items - 1, end.visibleRange.last)
+        assertFalse(WordMenuGeometry.hasOverflow(end))
+        // Too little head-room above the minimal row for the band: it is not reserved
+        // and the single row takes the whole panel instead of leaving a clipped hint.
+        val tooTight = WordMenuGeometry.layoutCompact(
+            anchor = KeyRect(0f, 50f, width / SuggestionStrip.SLOT_COUNT, 50f),
+            itemCount = items,
+            viewWidth = width,
+            viewHeight = 50f,
+            density = density,
+        )
+        assertTrue(WordMenuGeometry.isUsable(tooTight))
+        assertFalse(WordMenuGeometry.hasOverflow(tooTight))
+        assertEquals(50f, tooTight.rows.single().height, 0.001f)
+    }
+
+    @Test
     fun openMenuWithShrunkHeadroomClosesOnAnyTouchInsteadOfCapturingIt() {
         val density = 2.625f
         val width = 412f * density

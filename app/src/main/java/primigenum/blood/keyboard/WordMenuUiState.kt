@@ -23,6 +23,10 @@ data class WordMenuUiState(
     val dragArmed: Boolean = false,
     val dragStartY: Float = 0f,
     val dragStartOffset: Float = 0f,
+    /** Trigger that opened the menu (`strip`/`confirmed`); null when closed. */
+    val origin: String? = null,
+    /** Fingerprint of the unknown-word window (word plus menu items) this open belongs to. */
+    val menuKey: Int? = null,
 ) {
     companion object {
         /** Closed, unscrolled state; strip/settings changes and closes reset to this value. */
@@ -69,6 +73,8 @@ data class WordMenuLabelCacheKey(
     val viewWidth: Int,
     val visibleStart: Int,
     val rowCount: Int,
+    /** Whether the overflow indicator steals width from the title and must refit it. */
+    val hasOverflow: Boolean = false,
 )
 
 /**
@@ -99,6 +105,7 @@ fun wordMenuLabelCacheKey(
         viewWidth = viewWidth,
         visibleStart = layout.visibleRange.first,
         rowCount = layout.rows.size,
+        hasOverflow = WordMenuGeometry.hasOverflow(layout),
     )
 }
 
@@ -106,10 +113,24 @@ object WordMenuInteraction {
     /**
      * Opens the menu only when the unknown word is actionable: active state with a
      * non-empty menu and suggestions enabled. Inactive state never opens.
+     *
+     * A repeated trigger with the same [origin] and unknown-word window while [previous]
+     * is still open returns [previous] unchanged, so re-entry neither reopens nor resets
+     * its scroll/drag state. A different trigger or window starts from a fresh open.
      */
-    fun open(unknownWord: UnknownWordState?, suggestionsEnabled: Boolean): WordMenuUiState {
+    fun open(
+        unknownWord: UnknownWordState?,
+        suggestionsEnabled: Boolean,
+        previous: WordMenuUiState = WordMenuUiState.CLOSED,
+        origin: String? = null,
+    ): WordMenuUiState {
         val actionable = suggestionsEnabled && unknownWord != null && unknownWord.menu.isNotEmpty()
-        return if (actionable) WordMenuUiState(open = true) else WordMenuUiState.CLOSED
+        if (!actionable) return WordMenuUiState.CLOSED
+        val windowKey = unknownWord.hashCode()
+        if (previous.open && previous.origin == origin && previous.menuKey == windowKey) {
+            return previous
+        }
+        return WordMenuUiState(open = true, origin = origin, menuKey = windowKey)
     }
 
     /** Drops open, scroll and pressed state; every strip/settings change and close uses this. */
@@ -391,6 +412,23 @@ object UnknownWordChipLayout {
     const val MARKER = "Nueva"
     const val PADDING_DP = 8f
     const val MARKER_GAP_DP = 3f
+    /**
+     * Alpha kept by the unknown-word chip while the modal menu is open, so the overlay
+     * reads as foreground without changing strip slots, touch routing or trace kinds.
+     */
+    const val MENU_OPEN_ALPHA = 0.45f
+
+    /** Chip alpha for the current menu state: unchanged when closed, attenuated when open. */
+    fun chipAlpha(menuOpen: Boolean): Float = if (menuOpen) MENU_OPEN_ALPHA else 1f
+
+    /** Applies [chipAlpha] to the alpha channel of [color]; opaque colors stay intact when closed. */
+    fun attenuatedColor(color: Int, menuOpen: Boolean): Int {
+        val alpha = chipAlpha(menuOpen)
+        if (alpha >= 1f) return color
+        val original = (color ushr 24) and 0xFF
+        val scaled = (original * alpha).toInt().coerceIn(0, 255)
+        return (scaled shl 24) or (color and 0x00FFFFFF)
+    }
 
     data class Layout(
         val marker: String,

@@ -27,7 +27,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # The ES 0.2.3 catalog and pack fixtures live in core main.
+      # The ES 0.2.4 / EN 0.2.0 / RU 0.2.0 catalog and pack fixtures live in core main.
       - name: Checkout BloodBoard core (catalog and pack fixtures)
         uses: actions/checkout@v6
         with:
@@ -69,15 +69,15 @@ jobs:
         run: |
           mkdir -p build/packs
           touch -d '2026-01-01T00:00:00Z' packs/es/manifest.json packs/es/rules.json packs/es/lexicon.txt packs/es/ngrams.txt
-          touch -d '2026-12-24T18:08:36Z' packs/en/rules.json
-          touch -d '2026-12-24T18:10:51Z' packs/en/lexicon.txt packs/en/ngrams.txt
-          touch -d '2026-12-24T18:11:00Z' packs/en/manifest.json
-          touch -d '2026-12-24T18:08:36Z' packs/ru/rules.json
-          touch -d '2026-12-24T18:10:51Z' packs/ru/lexicon.txt packs/ru/ngrams.txt
-          touch -d '2026-12-24T18:11:00Z' packs/ru/manifest.json
-          (cd packs/es && zip -X -q ../../build/packs/es-0.2.3.zip manifest.json rules.json lexicon.txt ngrams.txt)
-          (cd packs/en && zip -X -q ../../build/packs/en-0.1.0.zip manifest.json rules.json lexicon.txt ngrams.txt)
-          (cd packs/ru && zip -X -q ../../build/packs/ru-0.1.0.zip manifest.json rules.json lexicon.txt ngrams.txt)
+          touch -d '2026-01-01T00:00:00Z' packs/en/rules.json
+          touch -d '2026-01-01T00:00:00Z' packs/en/lexicon.txt packs/en/ngrams.txt
+          touch -d '2026-01-01T00:00:00Z' packs/en/manifest.json
+          touch -d '2026-01-01T00:00:00Z' packs/ru/rules.json
+          touch -d '2026-01-01T00:00:00Z' packs/ru/lexicon.txt packs/ru/ngrams.txt
+          touch -d '2026-01-01T00:00:00Z' packs/ru/manifest.json
+          (cd packs/es && zip -X -q ../../build/packs/es-0.2.4.zip manifest.json rules.json lexicon.txt ngrams.txt)
+          (cd packs/en && zip -X -q ../../build/packs/en-0.2.0.zip manifest.json rules.json lexicon.txt ngrams.txt)
+          (cd packs/ru && zip -X -q ../../build/packs/ru-0.2.0.zip manifest.json rules.json lexicon.txt ngrams.txt)
 
       - name: Unit tests and debug APK
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain

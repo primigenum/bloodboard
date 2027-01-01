@@ -47,6 +47,19 @@ class BloodKeyboardView(
         /** The modal word menu opened or closed; the service refreshes the window insets. */
         fun onWordMenuVisibilityChanged(open: Boolean) {}
 
+        /**
+         * The modal word menu opened or closed with a closed trace token ([reason]) and,
+         * when opening, its [origin] (`strip`/`confirmed`). Never carries text.
+         */
+        fun onWordMenuChanged(open: Boolean, reason: String, origin: String? = null) {}
+
+        /**
+         * A strip gesture toward a chip or the unknown-word indicator was swallowed by
+         * the notice overlay or a popup before reaching the session; [kind] is a closed
+         * chip-kind token (or null) and [reason] a closed drop token.
+         */
+        fun onChipTapDropped(kind: String?, slot: Int?, reason: String) {}
+
         /** Undo was tapped on the transient add-word strip notice. */
         fun onAddWordNoticeUndo() {}
 
@@ -260,7 +273,7 @@ class BloodKeyboardView(
             stripWordCacheWord = null
             stripWordCacheViewWidth = -1
             stripWordLayout = null
-            resetWordMenu()
+            resetWordMenu("strip_change")
             val strip = activePointers.firstOfKind(PointerKind.STRIP)
             if (strip != null) {
                 removePointer(strip)
@@ -290,7 +303,7 @@ class BloodKeyboardView(
         }
         if (changed) {
             // Any visible settings change resets the modal menu and its pressed state.
-            resetWordMenu()
+            resetWordMenu("strip_change")
             invalidate()
         }
     }
@@ -307,7 +320,7 @@ class BloodKeyboardView(
 
     /** Called on field changes and lifecycle resets: shift off, letters layer, no gesture. */
     fun resetState() {
-        clearGesture()
+        clearGesture("field_end")
         resetAddWordNotice()
         controller.reset()
         invalidate()
@@ -343,7 +356,7 @@ class BloodKeyboardView(
         stripWordCacheWord = null
         stripWordCacheViewWidth = -1
         stripWordLayout = null
-        resetWordMenu()
+        resetWordMenu("strip_change")
         val strip = activePointers.firstOfKind(PointerKind.STRIP)
         if (strip != null) {
             removePointer(strip)
@@ -391,16 +404,19 @@ class BloodKeyboardView(
         clearNoticeLayoutCache()
     }
 
-    private fun resetWordMenu() {
-        updateWordMenuUi(WordMenuInteraction.close())
+    private fun resetWordMenu(reason: String = "other") {
+        updateWordMenuUi(WordMenuInteraction.close(), reason)
         wordMenuPointerId = null
         menuCacheKey = null
     }
 
-    private fun updateWordMenuUi(next: WordMenuUiState) {
+    private fun updateWordMenuUi(next: WordMenuUiState, reason: String = "other", origin: String? = null) {
         val wasOpen = wordMenuUi.open
         wordMenuUi = next
-        if (wasOpen != next.open) listener.onWordMenuVisibilityChanged(next.open)
+        if (wasOpen != next.open) {
+            listener.onWordMenuVisibilityChanged(next.open)
+            listener.onWordMenuChanged(next.open, reason, if (next.open) origin else null)
+        }
     }
 
     /** Whether a valid installed pack is loaded; without one the strip shows the empty-pack notice. */
@@ -453,7 +469,7 @@ class BloodKeyboardView(
         if (wordMenuUi.open) {
             val layout = wordMenuLayout()
             if (layout == null || !WordMenuGeometry.isUsable(layout)) {
-                resetWordMenu()
+                resetWordMenu("other")
                 invalidate()
             } else if (layout.scrollOffset != wordMenuUi.scrollOffset) {
                 updateWordMenuUi(wordMenuUi.copy(scrollOffset = layout.scrollOffset))
@@ -508,14 +524,14 @@ class BloodKeyboardView(
         keysBottomInset = bottomInset
     }
 
-    private fun clearGesture() {
+    private fun clearGesture(reason: String = "other") {
         val removed = activePointers.clearAll()
         for (gesture in removed) cancelPointerTasks(gesture)
         noticePointerId = null
         clearPopup()
         cancelPressReveal()
         animatePressScale(1f)
-        resetWordMenu()
+        resetWordMenu(reason)
     }
 
     private fun cancelPointerTasks(gesture: PointerGesture) {
@@ -740,7 +756,16 @@ class BloodKeyboardView(
             touchSlop,
         )
         if (!outcome.consumed) return
-        updateWordMenuUi(outcome.state)
+        val closeReason = when (outcome.action) {
+            is WordMenuTouchAction.SelectItem -> "confirmed_tap"
+            WordMenuTouchAction.Dismiss -> "dismiss"
+            WordMenuTouchAction.None -> when (phase) {
+                WordMenuTouchPhase.DOWN -> "outside"
+                WordMenuTouchPhase.CANCEL -> "dismiss"
+                else -> "other"
+            }
+        }
+        updateWordMenuUi(outcome.state, closeReason)
         if (!wordMenuUi.open) wordMenuPointerId = null
         when (val action = outcome.action) {
             WordMenuTouchAction.None, WordMenuTouchAction.Dismiss -> Unit
@@ -764,14 +789,23 @@ class BloodKeyboardView(
                     noticePointerId = pointerId
                     performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     invalidate()
+                } else if (stripTargetAt(x, y) != null) {
+                    val slotIndex = SuggestionStrip.slotIndexAt(stripGeometry(), x, y)
+                    val kind = (stripSlots.getOrNull(slotIndex ?: -1) as? SuggestionSlot.Chip)
+                        ?.chip?.kind?.name
+                    listener.onChipTapDropped(kind, slotIndex, "tap_blocked_notice")
                 }
                 return
             }
             val target = stripTargetAt(x, y) ?: return
-            // The alternatives popup owns the strip while it is visible.
-            if (target is SuggestionTouchTarget.UnknownWord && popup != null) return
-            if (activePointers.hasKind(PointerKind.STRIP)) return
             val slotIndex = SuggestionStrip.slotIndexAt(stripGeometry(), x, y) ?: return
+            // The alternatives popup owns the strip while it is visible; the menu is not
+            // open here, so only the dropped chip tap is traced.
+            if (target is SuggestionTouchTarget.UnknownWord && popup != null) {
+                listener.onChipTapDropped(null, slotIndex, "popup_blocked")
+                return
+            }
+            if (activePointers.hasKind(PointerKind.STRIP)) return
             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             val gesture = PointerGesture(pointerId, PointerKind.STRIP, downX = x, downY = y)
             gesture.stripIndex = slotIndex
@@ -952,7 +986,7 @@ class BloodKeyboardView(
                 when (target) {
                     is SuggestionTouchTarget.Chip ->
                         if (slotIndex != null) listener.onSuggestionSelected(slotIndex)
-                    is SuggestionTouchTarget.UnknownWord -> openWordMenuFromStrip()
+                    is SuggestionTouchTarget.UnknownWord -> openWordMenuFromStrip("strip", "strip_tap")
                     null -> Unit
                 }
                 invalidate()
@@ -966,7 +1000,7 @@ class BloodKeyboardView(
      * (a tap on a confirmed marked unknown word). Ignored when no actionable menu is active.
      */
     fun openWordMenu() {
-        openWordMenuFromStrip()
+        openWordMenuFromStrip("confirmed", "confirmed_tap")
         invalidate()
     }
 
@@ -975,16 +1009,26 @@ class BloodKeyboardView(
      * precedence; otherwise concurrent pointers and the popup are dropped before the
      * modal menu opens so no key or strip gesture stays alive underneath.
      */
-    private fun openWordMenuFromStrip() {
+    private fun openWordMenuFromStrip(origin: String, reason: String) {
         val menu = wordMenu ?: return
-        if (popup != null) return
-        val opened = WordMenuInteraction.open(menu, suggestionsEnabled)
+        if (popup != null) {
+            // Closing an actually open menu emits the single WORD_MENU close; with the
+            // menu already closed there is nothing to report.
+            if (wordMenuUi.open) {
+                updateWordMenuUi(WordMenuInteraction.close(), "popup_blocked")
+            }
+            return
+        }
+        val opened = WordMenuInteraction.open(menu, suggestionsEnabled, wordMenuUi, origin)
         if (!opened.open) return
+        // A repeated trigger for the same origin/window keeps the open state and its
+        // scroll: no gesture drop, reset or second open.
+        if (opened === wordMenuUi) return
         // A head-room too short for one row never opens a dead menu.
         val layout = wordMenuLayout() ?: return
         if (!WordMenuGeometry.isUsable(layout)) return
         clearGesture()
-        updateWordMenuUi(opened)
+        updateWordMenuUi(opened, reason, origin)
         wordMenuPointerId = null
     }
 
@@ -1060,7 +1104,7 @@ class BloodKeyboardView(
         if (menu != null && wordMenuUi.open) {
             val layout = wordMenuLayout()
             if (layout == null || !WordMenuGeometry.isUsable(layout)) {
-                resetWordMenu()
+                resetWordMenu("other")
             } else {
                 drawWordMenu(canvas, layout, menu, wordMenuUi)
             }
@@ -1174,6 +1218,9 @@ class BloodKeyboardView(
                             if (bold) textPaint.typeface = typefaces.bodyMedium
                         }
                         is SuggestionSlot.UnknownWord -> {
+                            // Fade the chip while the modal menu is open; only painting
+                            // changes, never the slots, touch routing or trace kinds.
+                            val menuOpen = wordMenuUi.open
                             if (pressedChip) {
                                 val centerX = (innerLeft + innerRight) / 2f
                                 val centerY = (innerTop + innerBottom) / 2f
@@ -1185,18 +1232,23 @@ class BloodKeyboardView(
                                     centerX + halfWidth,
                                     centerY + halfHeight,
                                 )
-                                fillPaint.color = palette.stripPressedFill
+                                fillPaint.color = UnknownWordChipLayout.attenuatedColor(
+                                    palette.stripPressedFill,
+                                    menuOpen,
+                                )
                                 canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
                             } else {
                                 rect.set(innerLeft, innerTop, innerRight, innerBottom)
-                                fillPaint.color = palette.wordChipFill
+                                fillPaint.color = UnknownWordChipLayout.attenuatedColor(
+                                    palette.wordChipFill,
+                                    menuOpen,
+                                )
                                 canvas.drawRoundRect(rect, chipCornerRadius, chipCornerRadius, fillPaint)
                             }
-                            val color = if (pressedChip) {
-                                palette.stripPressedText
-                            } else {
-                                palette.wordChipText
-                            }
+                            val color = UnknownWordChipLayout.attenuatedColor(
+                                if (pressedChip) palette.stripPressedText else palette.wordChipText,
+                                menuOpen,
+                            )
                             drawUnknownWordChip(
                                 canvas,
                                 slot.word,
@@ -1753,6 +1805,18 @@ class BloodKeyboardView(
         updateMenuLabelCache(layout, menu)
         drawWordMenuTitle(canvas, layout)
         drawWordMenuRows(canvas, layout, menu, ui)
+        drawWordMenuOverflow(canvas, layout)
+    }
+
+    /** Width available to the title text once the overflow indicator slot is reserved. */
+    private fun menuTitleAvailableWidth(layout: WordMenuLayout): Float {
+        val titlePadX = 2f * density
+        val overflowSpace = if (WordMenuGeometry.hasOverflow(layout)) {
+            layout.overflow.width + WordMenuGeometry.OVERFLOW_GAP_DP * density
+        } else {
+            0f
+        }
+        return (layout.title.width - 2f * titlePadX - overflowSpace).coerceAtLeast(0f)
     }
 
     private fun drawWordMenuTitle(canvas: Canvas, layout: WordMenuLayout) {
@@ -1769,11 +1833,39 @@ class BloodKeyboardView(
             val textLeft = title.left + titlePadX
             canvas.drawText(menuTitleLabel, textLeft, baseline, menuTextPaint)
             val measured = menuTextPaint.measureText(menuTitleLabel)
-            val waveEnd = (textLeft + measured).coerceAtMost(title.right - titlePadX)
+            val waveEnd = (textLeft + measured)
+                .coerceAtMost(textLeft + menuTitleAvailableWidth(layout))
             val waveY = baseline + menuTextPaint.descent() +
                 (WordUnderline.AMPLITUDE_DP + 0.5f) * density
             drawWaveUnderline(canvas, textLeft, waveEnd, waveY, palette.wordUnderline)
         }
+    }
+
+    /**
+     * Draws the "more rows below" hint in the reserved area outside the row viewport:
+     * a theme divider on the edge facing the rows plus a muted `más` label.
+     */
+    private fun drawWordMenuOverflow(canvas: Canvas, layout: WordMenuLayout) {
+        if (!WordMenuGeometry.hasOverflow(layout)) return
+        val overflow = layout.overflow
+        val below = overflow.top >= layout.viewport.bottom - 0.001f
+        fillPaint.color = palette.stripDivider
+        if (below) {
+            rect.set(overflow.left, overflow.top, overflow.right, overflow.top + strokeWidth)
+            canvas.drawRect(rect, fillPaint)
+        } else {
+            rect.set(overflow.left, overflow.top, overflow.left + strokeWidth, overflow.bottom)
+            canvas.drawRect(rect, fillPaint)
+        }
+        val textSize = minOf(menuRowTextSize, overflow.height * 0.72f).coerceAtLeast(minTextSize)
+        menuTextPaint.typeface = typefaces.bodyBold
+        menuTextPaint.textSize = textSize
+        menuTextPaint.textAlign = Paint.Align.CENTER
+        menuTextPaint.color = palette.stripMutedText
+        val baseline = overflow.top + overflow.height / 2f -
+            (menuTextPaint.ascent() + menuTextPaint.descent()) / 2f
+        canvas.drawText(WordMenuGeometry.OVERFLOW_LABEL, overflow.centerX, baseline, menuTextPaint)
+        menuTextPaint.textAlign = Paint.Align.LEFT
     }
 
     private fun drawWordMenuRows(
@@ -1841,8 +1933,7 @@ class BloodKeyboardView(
         menuCacheKey = key
         val firstRowWidth = key.rowWidth
         val measure: (String) -> Float = { candidate -> menuTextPaint.measureText(candidate) }
-        val titlePadX = 2f * density
-        val titleAvailable = (layout.title.width - 2f * titlePadX).coerceAtLeast(0f)
+        val titleAvailable = if (layout.title.width > 0f) menuTitleAvailableWidth(layout) else 0f
         menuTextPaint.typeface = typefaces.bodyBold
         menuTextPaint.textSize = menuTitleTextSize
         menuTitleLabel = if (layout.title.width > 0f) {
