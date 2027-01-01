@@ -22,6 +22,7 @@ class KeyboardPreferences internal constructor(
         borderColorClassic = readString(KeyboardSettings.KEY_BORDER_COLOR_CLASSIC),
         textColorBlood = readString(KeyboardSettings.KEY_TEXT_COLOR_BLOOD),
         textColorClassic = readString(KeyboardSettings.KEY_TEXT_COLOR_CLASSIC),
+        enabledPacks = readString(KeyboardSettings.KEY_ENABLED_PACKS),
     )
 
     /** Uses commit so an activity or IME restart right after a toggle sees the new values. */
@@ -43,6 +44,12 @@ class KeyboardPreferences internal constructor(
         putColorOverride(editor, KeyboardSettings.KEY_BORDER_COLOR_CLASSIC, settings.borderColorClassic)
         putColorOverride(editor, KeyboardSettings.KEY_TEXT_COLOR_BLOOD, settings.textColorBlood)
         putColorOverride(editor, KeyboardSettings.KEY_TEXT_COLOR_CLASSIC, settings.textColorClassic)
+        val enabledPacks = settings.enabledPackIds.sorted().joinToString(",")
+        if (enabledPacks.isEmpty()) {
+            editor.remove(KeyboardSettings.KEY_ENABLED_PACKS)
+        } else {
+            editor.putString(KeyboardSettings.KEY_ENABLED_PACKS, enabledPacks)
+        }
         return editor.commit()
     }
 

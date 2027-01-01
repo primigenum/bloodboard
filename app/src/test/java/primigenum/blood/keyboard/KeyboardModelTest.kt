@@ -1378,6 +1378,12 @@ class KeyboardModelTest {
             LongPressAction.SWITCH_IME,
             controller.longPressAction(key(Layer.SYMBOLS, "space", symbolsPage = 2)),
         )
+        assertEquals(
+            LongPressAction.SWITCH_IME,
+            controller.longPressAction(key(Layer.LETTERS, "switch_language")),
+        )
+        assertTrue(controller.alternativesFor(key(Layer.LETTERS, "switch_language")).isEmpty())
+        assertTrue(controller.longPressLabels(key(Layer.LETTERS, "switch_language")).isEmpty())
         assertEquals(LongPressAction.ALTERNATIVES, controller.longPressAction(key(Layer.LETTERS, "letter_a")))
         assertEquals(LongPressAction.ALTERNATIVES, controller.longPressAction(key(Layer.LETTERS, "letter_u")))
         assertEquals(LongPressAction.ALTERNATIVES, controller.longPressAction(key(Layer.LETTERS, "letter_n")))

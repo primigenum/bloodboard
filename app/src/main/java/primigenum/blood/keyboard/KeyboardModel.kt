@@ -1534,7 +1534,8 @@ class KeyboardController {
     fun alternativeHint(key: KeySpec): String? = alternativesFor(key).firstOrNull()
 
     fun longPressAction(key: KeySpec): LongPressAction = when {
-        key.id == KEY_SPACE -> LongPressAction.SWITCH_IME
+        key.id == KEY_SPACE || key.action == KeyAction.SWITCH_LANGUAGE ->
+            LongPressAction.SWITCH_IME
         key.action == KeyAction.ENTER -> LongPressAction.OPEN_SETTINGS
         key.action == KeyAction.TEXT && alternativesFor(key).isNotEmpty() ->
             LongPressAction.ALTERNATIVES

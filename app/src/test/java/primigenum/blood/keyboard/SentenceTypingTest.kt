@@ -2,6 +2,7 @@ package primigenum.blood.keyboard
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -180,6 +181,7 @@ private class SentenceEditor : Editor {
 private class ScriptedEngine(
     private val corrections: Map<Triple<String, String, String>, String>,
     private val unknownWords: Set<String> = emptySet(),
+    private val prefixWords: Map<String, List<String>> = emptyMap(),
 ) : SuggestionEngine {
     override val ready: Boolean = true
     val requests = mutableListOf<SuggestionRequest>()
@@ -195,6 +197,7 @@ private class ScriptedEngine(
     private fun resultFor(request: SuggestionRequest): EngineResult = when (request) {
         is SuggestionRequest.ForWord -> {
             val corrected = corrections[Triple(request.word, request.prev, request.prev2)]
+            val prefixes = prefixWords[request.word]
             when {
                 corrected != null -> EngineResult(
                     corrections = listOf(
@@ -203,6 +206,10 @@ private class ScriptedEngine(
                     known = false,
                 )
                 request.word in unknownWords -> EngineResult(known = false)
+                prefixes != null -> EngineResult(
+                    prefixes = prefixes.map { SuggestExItem(SuggestionKind.PREFIX, it, 0, false) },
+                    known = true,
+                )
                 else -> EngineResult(known = true)
             }
         }
@@ -211,9 +218,16 @@ private class ScriptedEngine(
     }
 }
 
-private class SentenceHarness {
+private class SentenceHarness(
+    unknownWords: Set<String> = setOf("tsl"),
+    prefixWords: Map<String, List<String>> = emptyMap(),
+) {
     val editor = SentenceEditor()
-    val engine = ScriptedEngine(SCRIPTED_CORRECTIONS, unknownWords = setOf("tsl"))
+    val engine = ScriptedEngine(
+        SCRIPTED_CORRECTIONS,
+        unknownWords = unknownWords,
+        prefixWords = prefixWords,
+    )
     val session = EditorSession(
         editor = editor,
         engineProvider = { engine },
@@ -535,5 +549,40 @@ class SentenceTypingTest {
         assertEquals("Hola que tal ", h.editor.text)
         assertEquals(h.editor.text.length, h.editor.selEnd)
         assertFalse(h.session.autocorrectSuppressed)
+    }
+
+    @Test
+    fun wordKnownByAnotherPackShowsPrefixWithoutUnknownOrAddOrAutocorrect() {
+        val h = SentenceHarness(prefixWords = mapOf("deploy" to listOf("deploying")))
+        h.session.autocorrectEnabled = true
+        h.typeLetters("deploy")
+
+        assertNull(h.session.unknownWord)
+        assertEquals(listOf(SuggestionChip("deploying", SuggestionKind.PREFIX)), h.session.chips)
+        assertTrue(h.session.chips.none { it.kind == SuggestionKind.ADD_WORD })
+        assertEquals(listOf(SuggestionSlot.Empty, SuggestionSlot.Chip(SuggestionChip("deploying", SuggestionKind.PREFIX)), SuggestionSlot.Empty), visibleStripSlots(h.session.chips, h.session.unknownWord, true))
+
+        h.session.commitBoundary(" ")
+        assertEquals("deploy ", h.editor.text)
+        assertTrue(h.session.chips.isEmpty())
+    }
+
+    @Test
+    fun wordUnknownInEveryPackStillShowsUnknownStateRedAndAddChip() {
+        val h = SentenceHarness(unknownWords = setOf("zzqqx"))
+        h.typeLetters("zzqqx")
+
+        val state = h.session.unknownWord ?: error("unknown word expected")
+        assertEquals("zzqqx", state.word)
+        val add = h.session.chips.single { it.kind == SuggestionKind.ADD_WORD }
+        assertEquals("+ A\u00f1adir \u00abzzqqx\u00bb", SuggestionPolicy.chipLabel(add))
+        assertEquals(
+            listOf(
+                SuggestionSlot.UnknownWord("zzqqx"),
+                SuggestionSlot.Chip(add),
+                SuggestionSlot.Empty,
+            ),
+            visibleStripSlots(h.session.chips, state, true),
+        )
     }
 }

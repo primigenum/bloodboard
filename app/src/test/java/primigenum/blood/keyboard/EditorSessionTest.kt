@@ -8258,4 +8258,24 @@ class EditorSessionTest {
         assertEquals("", f.session.composition)
         assertNull(f.session.unknownWord)
     }
+
+    @Test
+    fun extraKnownResultClearsUnknownStateAndUnderlineWhileKeepingPrefix() {
+        val f = StylingFixture(addWord = true)
+        f.type("deploy")
+        assertTrue(f.engine.deliverLatest(unknownMenuResult()))
+        assertNotNull(f.session.unknownWord)
+        assertEquals(StyledComposition("deploy", true), f.editor.composingTextCalls.last())
+
+        val knownElsewhere = EngineResult(
+            prefixes = listOf(SuggestExItem(SuggestionKind.PREFIX, "deploying", 0)),
+            known = true,
+            complete = true,
+        )
+        assertTrue(f.engine.replayLast(knownElsewhere))
+        assertNull(f.session.unknownWord)
+        assertEquals(listOf(SuggestionChip("deploying", SuggestionKind.PREFIX)), f.session.chips)
+        assertTrue(f.session.chips.none { it.kind == SuggestionKind.ADD_WORD })
+        assertEquals(StyledComposition("deploy", false), f.editor.composingTextCalls.last())
+    }
 }

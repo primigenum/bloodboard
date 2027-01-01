@@ -333,13 +333,113 @@ cabe en 320dp aun con la tecla en el borde derecho. La pag. 2 ya no tiene `$`, `
 ni `¥`.
 `Currency` (`symbol`, `storageValue`) y su valor por defecto viven en
 `KeyboardSettings`; un valor ausente o desconocido cae a `€`. En Ajustes ->
-TECLADO (autocorreccion, sugerencias, tecla de idioma y moneda, en ese orden),
-tras «Tecla de idioma» y al final de la tarjeta, hay un dropdown `Spinner` «Moneda
-predeterminada» con las 4 opciones que persiste en `bloodboard_settings` (clave
-`currency`, valores `eur`/`usd`/`gbp`/`jpy`) y actualiza el teclado en vivo sin
-recrear la Activity; el desplegable se deshabilita con los demas controles
-mientras hay operaciones o cambio de tema. Tema, color de acento, color de la letra y
-forma de teclas viven en la tarjeta APARIENCIA (ver abajo).
+TECLADO (autocorreccion, sugerencias, tecla de idioma y moneda, en ese orden), al
+final de la tarjeta hay una fila «Moneda» con el valor actual y chevron que abre un
+dialogo tematizado de opcion unica con las 4 monedas (`settings_currency_*`)
+que persiste en `bloodboard_settings` (clave `currency`, valores
+`eur`/`usd`/`gbp`/`jpy`) y actualiza el teclado en vivo sin recrear la Activity; los
+controles se deshabilitan mientras hay operaciones o cambio de tema. Tema, color de
+acento, color de la letra y forma de teclas viven en la seccion APARIENCIA (ver
+abajo).
+
+Multi-diccionario instalado (`PackSelection`, `SettingsPackRows`,
+`InstalledKnownWords`). `KeyboardSettings` anade `enabledPackIds` (clave
+`enabled_packs`, CSV como `es,en` en `bloodboard_settings`) y conserva `activePack`
+(`active_pack`); `KeyboardPreferences` serializa/parsea el CSV. `PackSelection`
+(logica pura) mantiene los invariantes: los habilitados son subconjunto de los
+instalados, el activo siempre esta efectivamente habilitado y con algun pack
+instalado nunca quedan cero habilitados. Sin `enabled_packs` explicito (instalacion
+previa) se habilita solo el activo resuelto (`effectiveEnabled`); `resolveActive`
+elige el activo pedido si esta habilitado, si no el primer habilitado, si no el
+pedido si esta instalado, si no el pack ES por defecto
+(`PackStore.DEFAULT_PACK_ID`) y si no el primero instalado. `order` pone primero los
+del catalogo y luego los ids desconocidos por orden alfabetico. Importar un pack lo
+habilita y conserva el activo previo (solo pasa a activo si no habia activo
+valido); habilitar materializa el conjunto efectivo; deshabilitar el ultimo
+habilitado se rechaza (`settings_pack_last_enabled`) y en la fila su interruptor
+queda deshabilitado; deshabilitar el activo mueve el activo al siguiente
+habilitado en orden de catalogo con vuelta; borrar el activo mueve al primer
+habilitado en orden de catalogo; borrar el ultimo habilitado deja
+habilitado el primero instalado. Solo el pack activo carga motor, predicciones,
+sugerencias, `next_words`, aprendizaje y personalizacion
+(`filesDir/teclado_blood/user/<packId>/`). `InstalledKnownWords` es un indice puro
+sobre `rules.json` y `lexicon.txt` de todos los packs instalados (tolera packs
+corruptos por separado) que reproduce el predicado `is_known` del core; el servicio
+lo prepara en `blood-start` junto al pack y lo reconstruye solo cuando cambia
+`installedPacksDigest` (id, version, tamano y mtime del manifiesto de cada pack en
+orden de catalogo), aunque el pack activo no cambie. `BloodEngine.setExtraKnownWords`
+lo aplica a las peticiones y a `isKnown` (limpia la cache): una palabra conocida
+solo por otro pack cuenta como conocida (`known=true`, sin correcciones ni splits) y
+`BloodEngine.isKnown` la da por conocida, asi que el rojo de palabra desconocida, su
+menu, `+ Añadir`, la promocion y la consulta de conocidas miran todos los packs
+instalados, no solo el activo; si los packs instalados cambian sin cambiar el
+activo, el servicio reemplaza el indice en sitio sin reiniciar motor ni pack. La
+pulsacion larga del espacio (`BloodKeyboardView.onSpaceLongPress`, umbral
+`SPACE_LONG_PRESS_MS`; `KeyboardModel.longPressAction` mapea espacio y
+`SWITCH_LANGUAGE` a `LongPressAction.SWITCH_IME`) llega a
+`TecladoBloodService.onSpaceLongPress` -> `spaceLongPress(enabledCount,
+hasOtherIme)` y, con mas de un pack habilitado, abre el selector modal
+`SpacePicker` dibujado en el head-room de la ventana del IME (patron de
+`WordMenu`, sin `Dialog`): una fila por habilitado en orden de catalogo con su
+nombre visible y marca en el activo (`PackSelection.resolveActive`), mas la fila
+`Cambiar de teclado` (`space_picker_switch_ime`) solo con otro IME habilitado
+(`hasOtherIme` = `InputMethodManager.enabledInputMethodList.size > 1`; sin el,
+`SpaceLongPress.PACK_PICKER`). Tocar un pack cierra el selector y, si no era el
+activo, lo activa por el mismo camino que `onSwitchLanguage` (persiste
+`activePack`, recarga motor y layout); tocar `Cambiar de teclado` cierra y llama
+`showInputMethodPicker()`; tocar fuera o cancelacion de gesto cierra sin cambiar
+nada ni insertar espacio, y el long-press no inserta espacio al disparar ni al
+soltar; la tecla atras la maneja el sistema (oculta el teclado, con el selector
+abierto incluido) y tampoco cambia idioma ni texto. Con
+<=1 habilitado y otro IME (`SpaceLongPress.IME_PICKER`) llama
+`showInputMethodPicker()` directo; sin otro IME (`SpaceLongPress.NONE`) no hace
+nada. La tecla de idioma visible (`languageKey`) al pulsar sigue cambiando al
+siguiente habilitado (`onSwitchLanguage`); su pulsacion larga
+(`onLanguageKeyLongPress` -> `languageKeyLongPress(hasOtherIme)`) abre el selector
+de IME si hay otro IME y es no-op si no, y al soltar no ejecuta el tap. El
+selector es logica pura (`SpacePicker`/`SpacePickerGeometry`/`SpacePickerInteraction`)
+y al abrir o cerrar avisa `onModalOverlayVisibilityChanged` para recalcular los
+insets (`modalOverlayOpen`). `refreshSettings` reacciona a cambios de `activePack`
+o `enabledPackIds` y `refreshPackIfChanged` re-prepara el pack.
+
+Ajustes usa el diseno «Panel Blood C» (`BloodSettingsActivity` con vistas de
+plataforma, sin layouts XML ni recursos `-night`; tokens de color en
+`SettingsTokens` para Blood y Clasico con sus pares de contraste WCAG, e
+iconos/segmentos/fondo en `SettingsPanelViews`). La pantalla raiz tiene barra
+superior `AJUSTES` (`settings_heading`) con el boton de icono compartir, hero `EN
+USO` con el nombre del pack activo, codigo de dos letras
+(`SettingsPackRows.codeFor`) y `%d diccionario(s) · Tema <Tema>`
+(`SettingsPackRows.hero`/`meta`), y las secciones TECLADO, DICCIONARIOS,
+APARIENCIA, APRENDIZAJE Y PALABRAS y SISTEMA en ese orden, con vista de estado y
+pie `BLOODBOARD · PRIMIGENUM` (`settings_footer`). Las pantallas hijas viven en la
+misma Activity con cabecera de volver (`settings_back`): detalle de diccionario
+(`SettingsScreen.PackDetail`: cabecera con estado, filas Id/Version/Tamano/Licencia/
+Origen/Atribucion/Estado, interruptor Habilitar, «Usar ahora» si procede, Abrir web,
+Pagina y Borrar diccionario con confirmacion), Mi diccionario (`Lexicon`), Palabras
+aprendidas (`LearningWords`), Diagnostico y trazas (`Diagnostics`) y Creditos y
+licencias (`Credits`: version, atribucion, privacidad y boton Licencias). TECLADO:
+interruptores Aplicar correccion automatica, Sugerencias y Tecla de idioma, y fila
+Moneda con dialogo de opcion unica. DICCIONARIOS: filas de packs instalados en
+orden de catalogo con insignia de dos letras, estado En uso/Habilitado/Deshabilitado
+(`SettingsPackStatus`), interruptor (`settings_pack_switch`; deshabilitado si es el
+ultimo habilitado), boton «Usar ahora» en habilitados no activos, chevron al
+detalle, boton Importar diccionario (`settings_import_dictionary`, SAF 4101) y nota
+`settings_dictionary_note` («La pulsación larga del espacio elige diccionario (o
+cambia de teclado si hay otro método de entrada habilitado). El rojo de palabra
+desconocida consulta todos los instalados.»); sin packs instalados muestra
+`settings_no_pack`.
+APARIENCIA: Tema (Blood | Clasico, segmento), Forma de teclas (Gota | Cuadrado |
+Redondo, segmento compartido) y filas Color de acento y Color de la letra (muestra,
+hex o «Por defecto», chevron; abren su dialogo de rueda). APRENDIZAJE Y PALABRAS:
+fila Mi diccionario con recuento de palabras propias (`settings_lexicon_count_*`),
+fila Aprendizaje local con recuento (`settings_learning_count_*`; sin pack activo
+`Sin diccionario activo`) e interruptor «Aprender de como escribes»
+(`learning_enabled`), y fila Palabras aprendidas; Mi diccionario y Palabras
+aprendidas abren su pantalla hija y Aprendizaje local es fila con recuento e
+interruptor.
+SISTEMA: filas Diagnostico y trazas y Creditos y licencias. `SettingsPackRows`
+tambien resuelve «Usar ahora» (`afterUseNow`: promueve un habilitado a activo y
+materializa el conjunto efectivo) y los textos singular/plural (`meta`, `counter`).
 
 Diccionario de usuario y aprendizaje local por pack activo. Con `Sugerencias`
 activo, sin `noSuggestions`/`noPersonalizedLearning`, motor `READY` y pack activo,
@@ -441,8 +541,9 @@ captura el epoch en la misma seccion critica; en main descarta el resultado si e
 epoch cambio.
 
 Promocion automatica al diccionario (`LearningPromotionStore`, logica pura,
-`PromotionQueue`). Una palabra nueva (no en `lexicon.txt`, desconocida del pack via
-`BloodEngine.isKnown` — consulta sincrona acotada que se ejecuta en el hilo
+`PromotionQueue`). Una palabra nueva (no en `lexicon.txt`, desconocida en todos los
+packs instalados via `BloodEngine.isKnown` (incluye `extraKnownWords`) — consulta
+sincrona acotada que se ejecuta en el hilo
 `blood-engine` con timeout `IS_KNOWN_TIMEOUT_MS=500` y `false` conservador; el
 servicio solo la invoca desde su hilo de promocion —, no
 bloqueada, solo letras Unicode con 2..32 escalares y
@@ -512,25 +613,30 @@ filtro/caducidad/peso efectivo/lista negra, max 4 MiB y 20 000 lineas, UTF-8
 estricto). El lexico exportado no lleva metadatos y la exportacion no incluye
 promociones ni candidatas; al importar lexico se reconcilian las promociones (las
 palabras importadas quedan manuales y se eliminan `c`/`r` de palabras del lexico y
-`a` huerfanas). Ajustes: MI DICCIONARIO con lista, `Borrar`/`Borrar todo` y
-Exportar/Importar; APRENDIZAJE LOCAL con resumen (`%1$d palabras · %2$d contextos ·
-%3$d máximo · se limpian solas tras 90 días sin uso`), interruptor persistente
-«Aprender de cómo escribes» (`learning_enabled`, default on, fuera de
-`KeyboardSettings` como `diag_traces_enabled`; apaga aprendizaje y personalizacion
-en vivo sin borrar datos y al reactivarlo reaplica/replay) e interruptor «Mostrar
-palabras aprendidas» desactivado por defecto
-y no persistente. Con pack activo Exportar e Importar estan siempre visibles y
-`Borrar todo` mientras hay filas, independientes del interruptor; la lista y
-`Borrar` por palabra solo al activarlo; sin pack activo se ocultan resumen,
-interruptor, acciones y lista; botones por palabra con `trackBusy`.
+`a` huerfanas). Ajustes: la seccion APRENDIZAJE Y PALABRAS tiene la fila Mi
+diccionario (recuento de palabras propias), la fila Aprendizaje local (recuento de
+palabras aprendidas e interruptor persistente «Aprender de cómo escribes»,
+`learning_enabled`, default on, fuera de `KeyboardSettings` como
+`diag_traces_enabled`; apaga aprendizaje y personalizacion en vivo sin borrar datos
+y al reactivarlo reaplica/replay) y la fila Palabras aprendidas; Mi diccionario y
+Palabras aprendidas abren pantallas hijas (`Lexicon`/`LearningWords`); Aprendizaje
+local solo aloja el interruptor. Mi diccionario (`Lexicon`) muestra resumen, Exportar/Importar,
+lista con `Borrar` por palabra y `Borrar todo` con confirmacion; Palabras aprendidas
+(`LearningWords`) muestra resumen, estadisticas (`%1$d palabras · %2$d contextos ·
+%3$d máximo · se limpian solas tras 90 días sin uso`), Exportar/Importar, lista con
+`Borrar` por palabra y `Borrar todo`; sin pack activo ambas muestran el aviso
+`settings_user_data_no_pack`. Con pack activo Exportar e Importar estan siempre
+visibles y `Borrar todo` aparece si hay palabras o filas; ya no existe el
+interruptor «Mostrar palabras aprendidas» (la lista esta siempre visible); botones
+por palabra con `trackBusy`.
 
-Tarjeta APARIENCIA, color de acento y color de la letra por tema. En Ajustes, tras
-TECLADO, la tarjeta APARIENCIA contiene: Tema (Blood | Clasico), «Personalización de
-«<Tema>»» con dos filas («Color de acento» y «Color de la letra»; cada una con
-muestra, valor hex o «Por defecto», boton «Elegir color» que abre su dialogo y, si hay
-override, boton en linea «Restablecer») y Forma de teclas (Gota | Cuadrado | Redondo,
-compartida por ambos temas). TECLADO conserva autocorreccion, sugerencias, tecla
-de idioma y moneda; ya no contiene Tema ni Forma. Los overrides se guardan por tema
+Seccion APARIENCIA, color de acento y color de la letra por tema. En Ajustes, la
+seccion APARIENCIA (tras DICCIONARIOS) contiene: Tema (Blood | Clasico, segmento en
+fila), Forma de teclas (Gota | Cuadrado | Redondo, segmento compartido por ambos
+temas) y dos filas («Color de acento» y «Color de la letra»; cada una con muestra,
+valor hex o «Por defecto» y chevron; al tocarla abre su dialogo de rueda). TECLADO
+conserva autocorreccion, sugerencias, tecla de idioma y moneda; no contiene Tema ni
+Forma. Los overrides se guardan por tema
 en `bloodboard_settings` con las claves `border_color_blood`/`border_color_classic`
 (acento) y `text_color_blood`/`text_color_classic` (letra) (`KeyboardSettings.KEY_*`,
 `ColorTarget`, `BorderColorUi`); valor canonico `#RRGGBB` en mayusculas
@@ -709,8 +815,9 @@ receptor existente registrado con `RECEIVER_NOT_EXPORTED` en API 33+;
 `onTraceSettingChanged` aplica el cambio en vivo (`onTraceEnabledChanged`) y
 `onDiagnosticCleared()` cancela los flushes diferidos y limpia memoria y fichero de
 ambos registros sin tocar la preferencia ni el campo.
-En Ajustes, la cabecera muestra un boton Compartir diagnostico y trazas
-(`settings_share`, siempre visible): prepara fuera del hilo principal los textos
+En Ajustes, la barra superior de la pantalla raiz muestra el boton de icono
+Compartir diagnostico y trazas (`SettingsIcon.SHARE`, `settings_share`, siempre
+visible): prepara fuera del hilo principal los textos
 de diagnostico (`DiagnosticLog.render`) y, solo si hay trazas con eventos >0,
 de trazas (`TraceRecorder.exportText`) en `cacheDir/share/`
 (`bloodboard-diagnostico.txt` y `bloodboard-trazas.jsonl`), tras confirmacion de
@@ -723,8 +830,9 @@ diagnostico. `ShareExportProvider` es un `ContentProvider` propio minimo (sin
 AndroidX; authority `primigenum.blood.keyboard.share`, `exported=false`,
 `grantUriPermissions=true`, `openFile` solo lectura y solo para los dos nombres
 permitidos directamente en `cacheDir/share`, rechazando symlinks y rutas fuera;
-`getType` `text/plain`, `query` con `DISPLAY_NAME`/`SIZE`). La tarjeta
-DIAGNÓSTICO (tras APRENDIZAJE LOCAL y antes de CREDITOS) muestra introduccion,
+`getType` `text/plain`, `query` con `DISPLAY_NAME`/`SIZE`). La pantalla hija
+DIAGNÓSTICO (`SettingsScreen.Diagnostics`, abierta desde la fila «Diagnóstico y
+trazas» de la seccion SISTEMA) muestra introduccion,
 resumen (`Diagnóstico: N eventos / B` y
 `Trazas: activadas|desactivadas · N eventos / B`), boton Exportar diagnóstico
 (confirmacion de texto plano; SAF 4106,
@@ -767,8 +875,8 @@ eventos; 147/165 `SERVICE_DESTROY` con `detail=3`, `FIELD_ACTIVE|TRACE_ACTIVE`),
 no un fallo propio; no hay hack OEM.
 
 Identidad: `primigenum.blood.keyboard`, servicio
-`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.2.0-blood`,
-`versionCode 37`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
+`primigenum.blood.keyboard/.TecladoBloodService`, `versionName 0.2.1-blood`,
+`versionCode 38`, `minSdk 28`, `targetSdk 35`, release `arm64-v8a`.
 
 ## Estructura
 
@@ -797,7 +905,14 @@ Identidad: `primigenum.blood.keyboard`, servicio
   `LearningFileGate`, `LearningPersistence`, `LearningPromotionStore`,
   `UserDataManager`, `UserDataTransfer`, `CursorGesture`, `MultiTouch`,
   `BorderColorUi`/`ColorTarget`, `BorderPreviewView`, `ColorWheelMath`, `ColorWheelView`,
-  `DialogLayout` (colores de acento/letra por tema y dialogos), `DiagnosticLog`
+  `DialogLayout` (colores de acento/letra por tema y dialogos),
+  `PackSelection`/`SpaceLongPress`/`LanguageKeyLongPress` (logica pura de
+  multi-diccionario) y `SpacePicker`/`SpacePickerGeometry`/`SpacePickerInteraction`
+  (filas, geometria y toques del selector del espacio),
+  `InstalledKnownWords` (indice puro de palabras conocidas de todos los packs),
+  `SettingsPackRows` (modelo puro de filas/hero de DICCIONARIOS),
+  `SettingsTokens`/`SettingsPanelViews` (tokens e iconos/segmentos del Panel Blood C),
+  `DiagnosticLog`
   (`AppStartInfo`/`ServiceDestroyReason`/`LifecycleMarker`, eventos
   tecnicos sin texto), `TypingTrace`/`TraceRecorder` (trazas opt-in v1/v2), `TracePrivacy`
   (deteccion de campos privados), `ShareExport`/`ShareExportProvider` (compartir diagnostico/trazas con provider propio de solo lectura).
@@ -826,9 +941,10 @@ Identidad: `primigenum.blood.keyboard`, servicio
   sha256 `65733384a660c229ef0ed0649d739c1b2ac120a19ee939b4bb3dac3057ff91bc`) y
   `licenses/`.
 - `app/src/debug/`: `DebugActivity` y stub x86_64 del motor (solo debug).
-- `app/src/test/`: tests JVM (JUnit 4); 43 suites, 1070 tests por variante
-  (ultima ejecucion de gates; detalle por suite en los XML de
-  `app/build/test-results/`).
+- `app/src/test/`: tests JVM (JUnit 4); 48 suites, 1164 tests por variante
+  (incluye `InstalledKnownWordsTest`, `PackSelectionTest`, `SpacePickerTest`,
+  `SettingsPackRowsTest`, `SettingsTokensTest`; ultima ejecucion de gates; detalle
+  por suite en los XML de `app/build/test-results/`).
 - `jni/`: `blood_jni.c`, `teclado_blood.h` (header con
   `teclado_blood_suggest_ex_ctx` y las 6 funciones K14 `is_known`, `user_add`,
   `user_clear`, `learn`, `learn_clear`, `set_personalization`; 3444 B, sha256
@@ -852,7 +968,8 @@ Desde la raiz del repo (el wrapper de Gradle 8.9 esta incluido):
 ```
 
 El rebuild limpio en una copia sin `build/`, `app/build/`, `.gradle/` ni `.kotlin/` debe dar
-APKs y `mapping.txt` byte-identicos (0.1.30-blood, 0.1.31-blood, 0.1.32-blood y 0.1.33-blood verificados).
+APKs y `mapping.txt` byte-identicos (0.1.30-blood, 0.1.31-blood, 0.1.32-blood y 0.1.33-blood
+verificados; 0.2.1-blood verificado en release: APK y `mapping.txt`).
 
 - La primera build necesita red para bajar AGP 8.7.3, Kotlin 2.4.0 y JUnit; despues
   `--offline` funciona.
@@ -863,7 +980,7 @@ APKs y `mapping.txt` byte-identicos (0.1.30-blood, 0.1.31-blood, 0.1.32-blood y 
 - SDK Android: `ANDROID_HOME`/`ANDROID_SDK_ROOT` o `local.properties` (ignorado por
   git). El CI usa JDK 17, `platforms;android-35` y `build-tools;35.0.0`.
 - Emulador/debug: instala
-  `app/build/outputs/apk/debug/bloodboard-0.2.0-blood-debug.apk`, activa
+  `app/build/outputs/apk/debug/bloodboard-0.2.1-blood-debug.apk`, activa
   `primigenum.blood.keyboard/.TecladoBloodService` con `ime enable`/`ime set` y abre
   `DebugActivity` (`am start -n primigenum.blood.keyboard/.DebugActivity`). El
   stub x86_64 no ejecuta prediccion real.

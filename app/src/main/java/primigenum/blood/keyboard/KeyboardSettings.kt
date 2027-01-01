@@ -50,6 +50,7 @@ data class KeyboardSettings(
     val borderColorClassic: String? = null,
     val textColorBlood: String? = null,
     val textColorClassic: String? = null,
+    val enabledPackIds: Set<String> = emptySet(),
 ) {
     companion object {
         const val PREFS_NAME = "bloodboard_settings"
@@ -64,6 +65,7 @@ data class KeyboardSettings(
         const val KEY_BORDER_COLOR_CLASSIC = "border_color_classic"
         const val KEY_TEXT_COLOR_BLOOD = "text_color_blood"
         const val KEY_TEXT_COLOR_CLASSIC = "text_color_classic"
+        const val KEY_ENABLED_PACKS = "enabled_packs"
 
         const val DEFAULT_AUTOCORRECT = false
         const val DEFAULT_SUGGESTIONS = true
@@ -72,6 +74,7 @@ data class KeyboardSettings(
         val DEFAULT_ACTIVE_PACK: String? = null
         const val DEFAULT_LANGUAGE_KEY = true
         val DEFAULT_CURRENCY: Currency = Currency.EUR
+        val DEFAULT_ENABLED_PACK_IDS: Set<String> = emptySet()
         val DEFAULT = KeyboardSettings()
 
         fun fromRaw(
@@ -86,6 +89,7 @@ data class KeyboardSettings(
             borderColorClassic: String? = null,
             textColorBlood: String? = null,
             textColorClassic: String? = null,
+            enabledPacks: String? = null,
         ): KeyboardSettings = KeyboardSettings(
             autocorrect = autocorrect ?: DEFAULT_AUTOCORRECT,
             suggestions = suggestions ?: DEFAULT_SUGGESTIONS,
@@ -98,6 +102,7 @@ data class KeyboardSettings(
             borderColorClassic = parseBorderColor(borderColorClassic),
             textColorBlood = parseTextColor(textColorBlood),
             textColorClassic = parseTextColor(textColorClassic),
+            enabledPackIds = parseEnabledPacks(enabledPacks),
         )
 
         fun parseTheme(raw: String?): KeyboardTheme = KeyboardTheme.fromStorage(raw)
@@ -116,6 +121,18 @@ data class KeyboardSettings(
         fun parseActivePack(raw: String?): String? {
             val normalized = raw?.trim()?.lowercase() ?: return null
             return normalized.takeIf { PackCatalog.ID_PATTERN.matches(it) }
+        }
+
+        /**
+         * CSV of enabled pack ids; malformed tokens are dropped instead of throwing so
+         * garbage persisted by an older or hostile writer never breaks loading.
+         */
+        fun parseEnabledPacks(raw: String?): Set<String> {
+            if (raw == null) return DEFAULT_ENABLED_PACK_IDS
+            return raw.split(',')
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() && PackCatalog.ID_PATTERN.matches(it) }
+                .toSet()
         }
     }
 }

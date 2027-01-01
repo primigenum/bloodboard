@@ -200,6 +200,20 @@ class BloodEngineTest {
     private fun requestNext(engine: BloodEngine, prev: String, current: String): EngineResult =
         requestResult(engine, SuggestionRequest.ForNextWord(prev, current))
 
+    private fun knownPack(lexicon: String): InstalledKnownWords {
+        val fold = ('a'..'z').joinToString(",", prefix = "[", postfix = "]") { c ->
+            "{\"from\":\"${c.uppercaseChar()}\",\"to\":\"$c\"}"
+        }
+        val upper = ('a'..'z').joinToString(",", prefix = "[", postfix = "]") { c ->
+            "{\"from\":\"$c\",\"to\":\"${c.uppercaseChar()}\"}"
+        }
+        val rules = "{\"schema_version\":1,\"word_chars\":\"abcdefghijklmnopqrstuvwxyz'\"," +
+            "\"fold\":$fold,\"upper\":$upper,\"accept_capitalized\":true," +
+            "\"accept_uppercase\":true,\"accent_edit_cost\":1,\"max_suggestions\":10," +
+            "\"max_edits_cap\":4,\"plural_rules\":[{\"from\":\"s\",\"to\":\"\"}]}"
+        return InstalledKnownWords.fromPackSources(listOf(PackSource(rules, lexicon)))
+    }
+
     @Test
     fun startLoadsLibrariesInitsPackAndRunsWordRequestOnEngineThread() {
         val backend = FakeBackend()
@@ -1829,5 +1843,150 @@ class BloodEngineTest {
         awaitUntil { unavailable.status == BloodEngine.Status.UNAVAILABLE }
         assertFalse(requestWord(unavailable, "hol", true).complete)
         unavailable.close()
+    }
+
+    @Test
+    fun extraKnownWordsMarkKnownDropCorrectionsAndSplitsButKeepPrefixes() {
+        val backend = FakeBackend()
+        backend.suggestResult = listOf(
+            prefix("deploying"),
+            correction("deployed"),
+            split("de ploy"),
+        )
+        val engine = startReady(backend)
+        engine.setExtraKnownWords(knownPack("deploy\t10\n"))
+        backend.calls.clear()
+
+        val result = requestWord(engine, "deploy", false)
+        assertTrue(result.complete)
+        assertTrue(result.known)
+        assertEquals(emptyList<SuggestExItem>(), result.corrections)
+        assertEquals(emptyList<SuggestExItem>(), result.splits)
+        assertEquals(listOf(prefix("deploying")), result.prefixes)
+        assertTrue(backend.calls.any { it.startsWith("suggestExCtx:") })
+        assertTrue(backend.calls.contains("isKnown:42:deploy"))
+        assertTrue(engine.isKnown("deploy"))
+        assertTrue(engine.isKnown("Deploy"))
+        assertFalse(engine.isKnown("zzqqx"))
+        engine.close()
+    }
+
+    @Test
+    fun unknownWordInEveryPackKeepsCorrectionsSplitsAndPrefixes() {
+        val backend = FakeBackend()
+        backend.suggestResult = listOf(
+            prefix("zzqqxing"),
+            correction("zzqqy"),
+            split("zz qqx"),
+        )
+        val engine = startReady(backend)
+        engine.setExtraKnownWords(knownPack("deploy\t10\n"))
+
+        val result = requestWord(engine, "zzqqx", false)
+        assertTrue(result.complete)
+        assertFalse(result.known)
+        assertEquals(listOf(correction("zzqqy")), result.corrections)
+        assertEquals(listOf(split("zz qqx")), result.splits)
+        assertEquals(listOf(prefix("zzqqxing")), result.prefixes)
+        engine.close()
+    }
+
+    @Test
+    fun engineKnownWordKeepsActivePackCandidates() {
+        val backend = FakeBackend()
+        backend.knownResult = true
+        backend.suggestResult = listOf(
+            correction("perrito"),
+            prefix("perros"),
+            split("pe rro"),
+        )
+        val engine = startReady(backend)
+        engine.setExtraKnownWords(knownPack("perro\t10\n"))
+
+        val result = requestWord(engine, "perro", false)
+        assertTrue(result.complete)
+        assertTrue(result.known)
+        assertEquals(listOf(correction("perrito")), result.corrections)
+        assertEquals(listOf(split("pe rro")), result.splits)
+        assertEquals(listOf(prefix("perros")), result.prefixes)
+        engine.close()
+    }
+
+    @Test
+    fun isKnownFailureNeverMarksWordKnownButQueryUnionIncludesExtraPack() {
+        val backend = FakeBackend(failIsKnown = RuntimeException("isKnown boom"))
+        backend.suggestResult = listOf(prefix("deploying"), correction("deployed"))
+        val engine = startReady(backend)
+        engine.setExtraKnownWords(knownPack("deploy\t10\n"))
+
+        val result = requestWord(engine, "deploy", false)
+        assertFalse(result.complete)
+        assertFalse(result.known)
+        assertEquals(listOf(correction("deployed")), result.corrections)
+        assertEquals(listOf(prefix("deploying")), result.prefixes)
+        assertTrue(engine.isKnown("deploy"))
+        assertFalse(engine.isKnown("zzqqx"))
+        engine.close()
+
+        val idleBackend = FakeBackend()
+        val idle = directEngine(idleBackend)
+        idle.setExtraKnownWords(knownPack("deploy\t10\n"))
+        assertFalse(idle.isKnown("deploy"))
+        assertTrue(idleBackend.calls.isEmpty())
+        idle.close()
+
+        val closedBackend = FakeBackend()
+        val closed = startReady(closedBackend)
+        closed.setExtraKnownWords(knownPack("deploy\t10\n"))
+        closed.close()
+        assertFalse(closed.isKnown("deploy"))
+    }
+
+    @Test
+    fun setExtraKnownWordsClearsCachedResultsAndEqualInstanceAlsoClears() {
+        val backend = FakeBackend()
+        backend.suggestResult = listOf(correction("deployed"))
+        val engine = startReady(backend)
+        val before = requestWord(engine, "deploy", false)
+        assertFalse(before.known)
+        assertEquals(listOf(correction("deployed")), before.corrections)
+        val cachedBefore = requestWord(engine, "deploy", false)
+        assertFalse(cachedBefore.known)
+        assertEquals(BloodEngine.CacheStats(hits = 1, misses = 1), engine.cacheStats())
+
+        engine.setExtraKnownWords(knownPack("deploy\t10\n"))
+        val after = requestWord(engine, "deploy", false)
+        assertTrue(after.known)
+        assertEquals(emptyList<SuggestExItem>(), after.corrections)
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
+        val repeat = requestWord(engine, "deploy", false)
+        assertTrue(repeat.known)
+        assertEquals(BloodEngine.CacheStats(hits = 1, misses = 1), engine.cacheStats())
+
+        // A different instance with identical content still clears the cache.
+        engine.setExtraKnownWords(knownPack("deploy\t10\n"))
+        val recreated = requestWord(engine, "deploy", false)
+        assertTrue(recreated.known)
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
+
+        engine.setExtraKnownWords(InstalledKnownWords.EMPTY)
+        val cleared = requestWord(engine, "deploy", false)
+        assertFalse(cleared.known)
+        assertEquals(listOf(correction("deployed")), cleared.corrections)
+        assertEquals(BloodEngine.CacheStats(hits = 0, misses = 1), engine.cacheStats())
+        engine.close()
+    }
+
+    @Test
+    fun nextWordRequestsIgnoreExtraKnownWords() {
+        val backend = FakeBackend()
+        backend.nextResult = listOf(NextWord("deploying"))
+        val engine = startReady(backend)
+        engine.setExtraKnownWords(knownPack("deploy\t10\n"))
+
+        val next = requestNext(engine, "deploy", "")
+        assertTrue(next.complete)
+        assertEquals(listOf(NextWord("deploying")), next.nextWords)
+        engine.close()
     }
 }
