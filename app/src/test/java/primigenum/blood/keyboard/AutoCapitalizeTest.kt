@@ -37,6 +37,17 @@ class AutoCapitalizeTest {
     }
 
     @Test
+    fun sentenceStartArmsAfterAttachedSignOnPredictedWord() {
+        assertTrue(AutoCapitalize.sentenceStart("palabra."))
+        assertTrue(AutoCapitalize.sentenceStart("palabra?"))
+        assertTrue(AutoCapitalize.sentenceStart("palabra!"))
+        assertTrue(AutoCapitalize.sentenceStart("palabra.\u201d"))
+        assertFalse(AutoCapitalize.sentenceStart("palabra,"))
+        assertFalse(AutoCapitalize.sentenceStart("palabra;"))
+        assertFalse(AutoCapitalize.sentenceStart("palabra\u2026"))
+    }
+
+    @Test
     fun sentenceStartHandlesLineBreaks() {
         assertTrue(AutoCapitalize.sentenceStart("hola\n"))
         assertTrue(AutoCapitalize.sentenceStart("hola.\n"))

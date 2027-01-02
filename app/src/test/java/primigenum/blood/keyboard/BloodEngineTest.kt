@@ -233,27 +233,32 @@ class BloodEngineTest {
         }
         awaitUntil { callbacks.size == 1 }
         assertEquals("word:[hola]:[perro]", callbacks[0])
-        assertTrue(backend.calls.contains("suggestExCtx:42:perrro:::1:true"))
+        assertTrue(backend.calls.contains("suggestExCtx:42:perrro:::2:true"))
         assertFalse(backend.calls.any { it.startsWith("predict:") || it.startsWith("autocorrect:") })
         engine.close()
     }
 
     @Test
     fun maxEditsAreAdaptiveForShortAndLongWords() {
+        assertEquals(1, BloodEngine.maxEditsForWord(""))
         assertEquals(1, BloodEngine.maxEditsForWord("h"))
+        assertEquals(1, BloodEngine.maxEditsForWord("ho"))
         assertEquals(1, BloodEngine.maxEditsForWord("hol"))
-        assertEquals(1, BloodEngine.maxEditsForWord("hola"))
-        assertEquals(1, BloodEngine.maxEditsForWord("perro"))
-        // Six letters stay at one edit; seven code points allow two.
-        assertEquals(1, BloodEngine.maxEditsForWord("perrro"))
+        // Four or more code points allow two edits, aligned with the core.
+        assertEquals(2, BloodEngine.maxEditsForWord("hola"))
+        assertEquals(2, BloodEngine.maxEditsForWord("perro"))
+        assertEquals(2, BloodEngine.maxEditsForWord("perrro"))
         assertEquals(2, BloodEngine.maxEditsForWord("perrros"))
         assertEquals(2, BloodEngine.maxEditsForWord("transcripcione"))
-        assertEquals(1, BloodEngine.maxEditsForWord("café"))
-        assertEquals(1, BloodEngine.maxEditsForWord("música"))
+        assertEquals(2, BloodEngine.maxEditsForWord("café"))
+        assertEquals(2, BloodEngine.maxEditsForWord("música"))
         assertEquals(2, BloodEngine.maxEditsForWord("canción"))
         // Code points, not UTF-16 units, decide the boundary (surrogate pair counts once).
-        assertEquals(1, BloodEngine.maxEditsForWord("abcde\uD83D\uDE00"))
+        assertEquals(1, BloodEngine.maxEditsForWord("ab\uD83D\uDE00"))
+        assertEquals(2, BloodEngine.maxEditsForWord("abc\uD83D\uDE00"))
         assertEquals(2, BloodEngine.maxEditsForWord("abcdef\uD83D\uDE00"))
+        assertEquals(2, BloodEngine.maxEditsForWord("a".repeat(32)))
+        assertEquals(2, BloodEngine.maxEditsForWord("a".repeat(32) + "\uD83D\uDE00"))
 
         val backend = FakeBackend()
         val engine = startReady(backend)
@@ -261,8 +266,8 @@ class BloodEngineTest {
         requestWord(engine, "hola", true)
         requestWord(engine, "perrro", true)
         requestWord(engine, "perrros", true)
-        assertTrue(backend.calls.contains("suggestExCtx:42:hola:::1:true"))
-        assertTrue(backend.calls.contains("suggestExCtx:42:perrro:::1:true"))
+        assertTrue(backend.calls.contains("suggestExCtx:42:hola:::2:true"))
+        assertTrue(backend.calls.contains("suggestExCtx:42:perrro:::2:true"))
         assertTrue(backend.calls.contains("suggestExCtx:42:perrros:::2:true"))
         engine.close()
     }
@@ -286,8 +291,8 @@ class BloodEngineTest {
         val withoutContext = requestResult(engine, SuggestionRequest.ForWord("vion", true))
         assertEquals(listOf(correction("avión", 950, false)), withoutContext.corrections)
         assertEquals(listOf(split("vi on")), withoutContext.splits)
-        assertTrue(backend.calls.contains("suggestExCtx:42:vion:un::1:true"))
-        assertTrue(backend.calls.contains("suggestExCtx:42:vion:::1:true"))
+        assertTrue(backend.calls.contains("suggestExCtx:42:vion:un::2:true"))
+        assertTrue(backend.calls.contains("suggestExCtx:42:vion:::2:true"))
         assertEquals(2, backend.calls.count { it.startsWith("suggestExCtx:") })
         assertEquals(BloodEngine.CacheStats(hits = 0, misses = 2), engine.cacheStats())
         engine.close()
@@ -345,7 +350,7 @@ class BloodEngineTest {
         val engine = startReady(backend)
         backend.calls.clear()
         requestResult(engine, SuggestionRequest.ForWord("hola", true, "que"))
-        assertTrue(backend.calls.contains("suggestExCtx:42:hola:que::1:true"))
+        assertTrue(backend.calls.contains("suggestExCtx:42:hola:que::2:true"))
         engine.close()
     }
 
@@ -851,7 +856,7 @@ class BloodEngineTest {
             } else {
                 assertTrue(result.corrections.isEmpty())
             }
-            val maxEdits = if (word == "transcripcione") 2 else 1
+            val maxEdits = if (word == "h" || word == "ho") 1 else 2
             assertTrue(backend.calls.contains("suggestExCtx:42:$word:::$maxEdits:$want"))
             engine.close()
         }

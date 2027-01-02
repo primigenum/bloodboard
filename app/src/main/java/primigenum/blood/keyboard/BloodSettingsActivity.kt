@@ -15,11 +15,16 @@ import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -84,6 +89,8 @@ class BloodSettingsActivity : Activity() {
     private var confirmDialog: Dialog? = null
     private var colorDialog: Dialog? = null
     private var themeSwitching = false
+    // Survives renderScreen() rebuilds so typing in the root test field is not lost.
+    private var testInputText: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -163,14 +170,16 @@ class BloodSettingsActivity : Activity() {
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         // targetSdk 35 draws edge-to-edge; pad the scroll viewport so its content is clipped
-        // below the status bar and above the navigation bar instead of sliding underneath.
+        // below the status bar, above the navigation bar and above the IME (so the root
+        // test field stays reachable while the keyboard is visible) instead of sliding
+        // underneath.
         scroll.setOnApplyWindowInsetsListener { view, insets ->
             val left: Int
             val top: Int
             val right: Int
             val bottom: Int
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
                 left = bars.left
                 top = bars.top
                 right = bars.right
@@ -283,6 +292,7 @@ class BloodSettingsActivity : Activity() {
         val hero = SettingsPackRows.hero(entries, order, state)
         addTopBar()
         addHero(hero)
+        addTestFieldSection()
         addKeyboardSection()
         addPacksSection(entries, order, state)
         addAppearanceSection()
@@ -309,13 +319,23 @@ class BloodSettingsActivity : Activity() {
             letterSpacing = 0.2f
             setTextColor(tokens.topBrand)
             includeFontPadding = false
+            maxLines = 1
         }
         bar.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val share = iconButton(SettingsIcon.SHARE, getString(R.string.settings_share)) { confirmShare() }
-        bar.addView(
-            share,
-            LinearLayout.LayoutParams(dp(tokens.iconButtonDp), dp(tokens.iconButtonDp)),
-        )
+        val version = TextView(this).apply {
+            text = getString(R.string.settings_top_version, appVersion())
+            textSize = 12.5f
+            typeface = typefaces.body
+            setTextColor(tokens.value)
+            includeFontPadding = false
+            gravity = Gravity.END
+            maxLines = 1
+        }
+        val versionParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { marginStart = dp(8) }
+        bar.addView(version, versionParams)
         content.addView(bar, matchWrap())
     }
 
@@ -386,6 +406,51 @@ class BloodSettingsActivity : Activity() {
             )
         }
         content.addView(box, matchWrap())
+    }
+
+    private fun addTestFieldSection() {
+        addSectionHeader(getString(R.string.settings_section_test))
+        val card = panelCard()
+        val input = EditText(this).apply {
+            // Plain text without NO_SUGGESTIONS so the strip offers chips here; this is
+            // the in-Settings target for manual keyboard tests.
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+            textSize = 16f
+            typeface = typefaces.body
+            setTextColor(tokens.value)
+            setHintTextColor(tokens.sub)
+            hint = getString(R.string.settings_test_hint)
+            // The panel card draws the fill and border; drop the platform underline.
+            background = ColorDrawable(Color.TRANSPARENT)
+            includeFontPadding = false
+            minimumHeight = dp(48)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            if (testInputText.isNotEmpty()) {
+                setText(testInputText)
+                setSelection(testInputText.length)
+            }
+        }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                testInputText = s?.toString() ?: ""
+            }
+        })
+        input.setOnClickListener { showTestKeyboard(input) }
+        input.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) showTestKeyboard(input) }
+        card.addView(input, matchWrap())
+        content.addView(card, matchWrap())
+    }
+
+    // The emulator may expose a hardware keyboard, so focus alone does not always raise the IME.
+    private fun showTestKeyboard(input: EditText) {
+        input.post {
+            if (isFinishing || isDestroyed) return@post
+            getSystemService(InputMethodManager::class.java)
+                ?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }
     }
 
     private fun addKeyboardSection() {
@@ -954,6 +1019,10 @@ class BloodSettingsActivity : Activity() {
         )
         body.addView(
             secondaryButton(getString(R.string.settings_trace_export)) { confirmExportTraces() },
+            matchWrap().apply { topMargin = dp(8) },
+        )
+        body.addView(
+            secondaryButton(getString(R.string.settings_share)) { confirmShare() },
             matchWrap().apply { topMargin = dp(8) },
         )
         card.addView(body)

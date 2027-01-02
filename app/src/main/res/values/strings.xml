@@ -165,8 +165,11 @@
     <string name="settings_share_empty">No hay diagnóstico que compartir</string>
     <string name="settings_share_error">Error al preparar el contenido para compartir: %1$s</string>
     <string name="settings_heading">AJUSTES</string>
+    <string name="settings_top_version">v%1$s</string>
     <string name="settings_section_learning_words">APRENDIZAJE Y PALABRAS</string>
     <string name="settings_section_system">SISTEMA</string>
+    <string name="settings_section_test">CAMPO DE PRUEBAS</string>
+    <string name="settings_test_hint">Escribe aquí para probar el teclado</string>
     <string name="settings_hero_eyebrow">EN USO</string>
     <string name="settings_hero_no_pack">Sin diccionario</string>
     <string name="settings_hero_meta_one">%1$d diccionario · Tema %2$s</string>

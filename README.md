@@ -14,14 +14,14 @@ la app no tiene permiso `INTERNET` ni codigo de red.
 |---|---|
 | Paquete | `primigenum.blood.keyboard` |
 | Servicio IME | `primigenum.blood.keyboard/.TecladoBloodService` |
-| Version | `0.2.1-blood` (versionCode `38`) |
+| Version | `0.2.2-blood` (versionCode `39`) |
 | ABI de la release | `arm64-v8a` |
 | Android | minSdk 28 (Android 9), targetSdk 35, compileSdk 35 |
 | Permisos | ninguno (sin `INTERNET`) |
-| APK release | `bloodboard-0.2.1-blood.apk`, 1377993 bytes |
-| SHA-256 del APK | `af1b4bfd14e2905b873018716ef9945313e01bb88c55c29daee9762925334fcd` |
-| APK debug | `bloodboard-0.2.1-blood-debug.apk`, 4971872 bytes, SHA-256 `69c4743ddfda68079d76c5c7ca340a1b7bc066963edc3b2406d3e65dcccf380a` |
-| `mapping.txt` release | 3703570 bytes, SHA-256 `c23369bfd24cb443ed672a2b0766a4247258911220a0669e16283885144b8300` |
+| APK release | `bloodboard-0.2.2-blood.apk`, 1378249 bytes |
+| SHA-256 del APK | `dc5a04c6ec3ef9a1560716425ac647beced311c4c7609b06dd5adf832b7f6694` |
+| APK debug | `bloodboard-0.2.2-blood-debug.apk`, 4972104 bytes, SHA-256 `ce943a1cb723748858dbf2c056a740bfe2fafa2b421faadd99d625bb3b5a2016` |
+| `mapping.txt` release | 3710717 bytes, SHA-256 `5c4e1d3ab3190eb84b66f700815ff7d62a4f7dc33fb8cf26a51b160d17c03c28` |
 | Packs del catalogo | ES `0.2.4` (`es-0.2.4.zip`, 723851 bytes), EN `0.2.0` (`en-0.2.0.zip`, 778814 bytes), RU `0.2.0` (`ru-0.2.0.zip`, 716451 bytes) |
 | Licencia | MIT-0 (ver `LICENSE` y `NOTICE`) |
 
@@ -112,8 +112,8 @@ descarga nada: los zips se bajan con el navegador o
 con `gh`/`curl` y se importan desde Ajustes. Las filas de `v0.2.1`/`v0.2.2` son
 historicas, no se publicaron y se conservan como referencia. Copias locales para
 desarrollo en `teclado_blood_core/build/packs/es-0.2.4.zip`,
-`en-0.2.0.zip` y `ru-0.2.0.zip`; `teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.2.1-blood.apk`
-y `teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.2.1-blood-debug.apk`.
+`en-0.2.0.zip` y `ru-0.2.0.zip`; `teclado_blood_app/app/build/outputs/apk/release/bloodboard-0.2.2-blood.apk`
+y `teclado_blood_app/app/build/outputs/apk/debug/bloodboard-0.2.2-blood-debug.apk`.
 
 ### Verificar integridad
 
@@ -185,7 +185,7 @@ Estado publicado hoy: la APK publicada es `0.2.0-blood` (`v0.2.0`) con packs EN/
 0.2.0; el pack ES 0.2.4 esta en el release `v0.2.4`. Los releases `v0.2.4` y
 `v0.2.0` ya contienen todos los assets del catalogo embebido.
 
-Los pasos 5 y 6 describen la interfaz de `0.2.1-blood` (DICCIONARIOS con packs
+Los pasos 5 y 6 describen la interfaz de `0.2.2-blood` (DICCIONARIOS con packs
 habilitados, **Importar diccionario**, **Usar ahora** y espacio largo que abre el
 selector de diccionarios habilitados, con **Cambiar de teclado** si hay otro teclado
 habilitado); en la APK publicada `0.2.0-blood` la seccion DICCIONARIOS usa el boton
@@ -230,7 +230,13 @@ habilitado); en la APK publicada `0.2.0-blood` la seccion DICCIONARIOS usa el bo
   automática** desactivado: al escribir `bken` aparecen arriba los chips `bien` y
   `buen` sin cambiar el texto; espacio, signo y Enter dejan `bken` tal cual, y tocar
   un chip reemplaza solo esa palabra. Si se activa la corrección automática,
-  espacio y signo aplican la corrección; Enter nunca autocorrige.
+  espacio y signo aplican la corrección; Enter nunca autocorrige. Un signo de cierre
+  pegado a una palabra manual desconocida con corrección en caché aplica esa
+  corrección al activar el ajuste (`perrro,` -> `perro,` en texto plano) y sin él
+  deja la palabra cruda con su marca (`perrro,`); una palabra conocida queda plana
+  (`hola,`). Tras tocar un chip, el primer signo de cierre se pega a la palabra del
+  chip con independencia del ajuste (`palabra.`), pero una letra conserva el espacio
+  del chip y abre una palabra nueva (`palabra x`).
 - **Sugerencias contextuales**: el motor usa las dos palabras anteriores
   (`prev1`/`prev2`, `suggest_ex_ctx`): tras `hola` + `q` el chip superior es
   `qué`, tras `hola que` + `t` es `tal`, y la prediccion de siguiente palabra
@@ -251,6 +257,22 @@ habilitado); en la APK publicada `0.2.0-blood` la seccion DICCIONARIOS usa el bo
   (`MIN_CORRECTION_SCALARS = 2`), pero la autocorreccion automatica en frontera
   sigue exigiendo al menos 4 (`MIN_AUTOCORRECT_LENGTH = 4`): una palabra corta
   muestra chip y nunca se autocorrige al pulsar espacio o signo.
+- **Correcciones de 2 ediciones y continuacion de palabra marcada**: el motor
+  admite 2 ediciones desde 4 escalares (1 edicion por debajo de 4, medido en code
+  points; `BloodEngine.maxEditsForWord`). Las correcciones `C` de 2 ediciones para
+  4+ escalares (4 o mas, sin tope superior: el core limita a
+  `min(max_edits, max_edits_cap, 2)`) llegan con `auto=false`, asi que solo se ofrecen como chip y
+  cambian el texto al tocar; la autocorreccion automatica sigue limitada a `auto`
+  (distancia <=1) y nunca aplica una correccion a distancia mayor. Si una letra
+  continua la palabra marcada como desconocida, la marca y su menu se conservan
+  (no accionables) hasta el resultado del motor para la nueva composicion:
+  conocida -> texto plano, desconocida -> nueva marca. El subrayado rojo de la
+  composicion viva cubre la palabra marcada y su continuacion; al confirmar en
+  frontera o con Enter con la peticion de la nueva composicion aun en vuelo se
+  envian los spans de la palabra confirmada completa y se recuerda en la memoria
+  FIFO de 64 palabras, con el mismo gating (nunca en contraseña, campos
+  restringidos, `noSuggestions`, `noPersonalizedLearning` o sugerencias
+  desactivadas).
 - **Extensiones puras sombreadas por un prefijo más largo**: una corrección `C`
   que solo alarga la palabra tecleada (sin edición interna;
   `SuggestionPolicy.isPurePrefixExtension`) se descarta si existe al menos un
@@ -371,7 +393,12 @@ habilitado); en la APK publicada `0.2.0-blood` la seccion DICCIONARIOS usa el bo
   al texto plano, y si crear los spans falla se usa texto plano. Desde un IME no
   hay API para pintar ondulado rojo en el texto de otra app: el host puede ignorar
   los spans y el rojo del subrayado en el host es best-effort; el ondulado
-  garantizado es el de la franja. Al confirmar una palabra desconocida accionable
+  garantizado es el de la franja. Las continuaciones que el motor da por conocidas
+  (`hola` + `s` -> `holas`) no se marcan ni ofrecen `+ Añadir`; las desconocidas
+  (`holam`) muestran subrayado y `+ Añadir`, y al confirmarlas con espacio o signo
+  pegado (`holam,`/`holam.`) conservan la marca en la palabra; un resultado
+  incompleto (`complete=false`) solo ofrece `+ Añadir` sin subrayado ni marca. Al
+  confirmar una palabra desconocida accionable
   (espacio, signo o Enter) la app envía los mismos spans sobre la palabra
   confirmada y la recuerda en una memoria de sesión de hasta 64 palabras (FIFO,
   sin persistencia): si el host conserva spans en `commitText`, el rojo
@@ -481,10 +508,10 @@ habilitado); en la APK publicada `0.2.0-blood` la seccion DICCIONARIOS usa el bo
   trazas de escritura:
   explica que nada se envía y que se pueden exportar o borrar, y muestra el resumen
   (`Diagnóstico: N eventos / B` y `Trazas: activadas|desactivadas · N eventos / B`).
-  En la barra superior de la pantalla raíz de Ajustes, siempre visible, el botón de
-  icono **Compartir diagnóstico y trazas** pide
-  confirmación de texto plano que avisa si se envían trazas (cancelar no escribe ni
-  abre selector); prepara fuera del hilo principal los textos en `cacheDir/share/`
+  En la pantalla hija **DIAGNÓSTICO**, el botón etiquetado **Compartir diagnóstico
+  y trazas** pide confirmación de texto plano que avisa si se envían trazas
+  (cancelar no escribe ni abre selector); prepara fuera del hilo principal los
+  textos en `cacheDir/share/`
   (`bloodboard-diagnostico.txt` y, solo si hay trazas con eventos >0,
   `bloodboard-trazas.jsonl`), limpia solo esos dos ficheros y abre el selector del
   sistema (`ACTION_SEND_MULTIPLE` con ambos, o `ACTION_SEND` si solo va el
@@ -613,8 +640,14 @@ habilitado); en la APK publicada `0.2.0-blood` la seccion DICCIONARIOS usa el bo
   el espacio mueve el cursor; mantener pulsado borrar repite.
 - **Ajustes**: se abre solo desde el popup de **Intro** (mantener pulsado); la
   franja de sugerencias no tiene boton de engranaje y los chips usan todo el ancho.
-  El panel tiene barra superior `AJUSTES` con el botón de icono **Compartir
-  diagnóstico y trazas**, hero `EN USO`, las secciones TECLADO, DICCIONARIOS,
+  El panel tiene barra superior `AJUSTES` con la versión de la app a la derecha
+  (p. ej. `v0.2.2-blood`, de `appVersion()`), sin botón compartir; el botón
+  etiquetado **Compartir diagnóstico y trazas** está solo en la pantalla hija
+  **DIAGNÓSTICO**; hero `EN USO`, la tarjeta **CAMPO DE PRUEBAS** (entre el hero
+  y TECLADO) con el campo «Escribe aquí para probar el teclado» para probar el
+  teclado y las sugerencias dentro de Ajustes (el texto se conserva al cambiar de
+  pantalla dentro de Ajustes y la ventana se encoge para dejar ver el campo sobre
+  el teclado), las secciones TECLADO, DICCIONARIOS,
   APARIENCIA, APRENDIZAJE Y PALABRAS y SISTEMA, y el pie `BLOODBOARD · PRIMIGENUM`;
   las filas abren pantallas hijas con cabecera de volver (detalle de diccionario,
   Mi diccionario, Palabras aprendidas, Diagnóstico y trazas, Créditos y
@@ -812,9 +845,9 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
     y que ningún cambio altera la tecla de moneda ni la franja.
 44. Abre Ajustes y comprueba que tras **APRENDIZAJE LOCAL** y antes de **CREDITOS**
     aparece la tarjeta **DIAGNÓSTICO** con su introducción, el resumen
-    `Diagnóstico: N eventos / B` y `Trazas: desactivadas · N eventos / B`, el botón
-    de cabecera **Compartir diagnóstico y trazas** siempre visible, los botones
-    **Exportar diagnóstico**, **Exportar trazas** y **Borrar**, y al final el
+    `Diagnóstico: N eventos / B` y `Trazas: desactivadas · N eventos / B`, los
+    botones **Exportar diagnóstico**, **Exportar trazas**, **Compartir diagnóstico
+    y trazas** y **Borrar**, y al final el
     interruptor **Grabar trazas de escritura (incluye lo que escribes)** desactivado.
 45. Pulsa **Exportar diagnóstico**, acepta el aviso de texto plano y elige Descargas
     en el selector SAF: debe guardarse `bloodboard-diagnostico.txt` con cabecera
@@ -949,7 +982,7 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   gestor de archivos y confirma.
 - **Error al importar un pack**: solo se aceptan los zips oficiales cuyo tamano y
   SHA-256 coinciden con el catalogo; descargalo de la URL exacta de la tabla
-  (con `0.2.1-blood`: ES en `v0.2.4`, EN/RU en `v0.2.0`; con el
+  (con `0.2.2-blood`: ES en `v0.2.4`, EN/RU en `v0.2.0`; con el
   `0.1.33-blood` historico: ES `v0.2.3`, EN/RU `v0.1.0`). Un
   import fallido no rompe el pack que ya estuviera instalado.
 - **No hay sugerencias**: importa el pack ES (u otro); sin pack el teclado funciona
@@ -971,24 +1004,24 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   un chip de prefijo sobre una palabra confirmada la reemplaza (no la duplica) y
   la readopcion de la palabra completa evita perder el contexto tras un callback
   atrasado del campo. Si ves `deberdeberías`, comprueba que la version instalada
-  es `0.2.1-blood` (`versionCode 38`).
+  es `0.2.2-blood` (`versionCode 39`).
 - **Chip que duplicaba texto o dejaba restos de composición en WhatsApp**: corregido
   en `0.1.28-blood`; el chip cierra la composición del host, comprueba cuánto borra
   y que el texto escrito coincide con lo esperado, restaura lo perdido si el campo
   borra de menos o de más y retira lo insertado si el host conservó una región más
   ancha. Si ves `Por cuertocierto` o restos al tocar un chip, comprueba que la
-  versión instalada es `0.2.1-blood` (`versionCode 38`).
+  versión instalada es `0.2.2-blood` (`versionCode 39`).
 - **Tecleo con bloqueos o letras perdidas**: corregido en `0.1.28-blood`; la
   promoción al diccionario se hace en segundo plano (el hilo del teclado no espera
   al motor ni al disco) y los callbacks atrasados u offsets obsoletos del campo ya
   no descartan la composición válida. Si notas pausas o letras perdidas, comprueba
-  que la versión instalada es `0.2.1-blood` (`versionCode 38`).
+  que la versión instalada es `0.2.2-blood` (`versionCode 39`).
 - **Tecleo con pausas con trazas activas o al borrar**: mejorado en `0.1.29-blood`;
   las lecturas del campo se reutilizan por accion (sin lecturas extra con trazas),
   la selección se pide acotada (sin ventanas de 1 M), el ack de selección propio es
   fast path y el aprendizaje/diagnóstico/trazas escriben en segundo plano sin
   bloquear el hilo del teclado. Si notas pausas al escribir, comprueba que la
-  versión instalada es `0.2.1-blood` (`versionCode 38`).
+  versión instalada es `0.2.2-blood` (`versionCode 39`).
 - **Chip de prefijo igual a la palabra escrita**: corregido en `0.1.30-blood`; la
   franja ya no muestra ningun chip `PREFIX` igual a la palabra tecleada (el motor
   puede repetir la palabra exacta en `P`) y, con composicion activa, un `PREFIX`
@@ -997,8 +1030,8 @@ Pasos manuales para validar la entrega en un dispositivo `arm64-v8a` (Android 9+
   predicciones `PREFIX` (incluidas tildes o erratas que no extienden la palabra)
   siguen insertando con composicion activa como en `0.1.29`, y sin composicion solo
   se reemplaza la palabra si el chip la extiende estrictamente. Si ves un chip que
-  repite el texto, comprueba que la version instalada es `0.2.1-blood`
-  (`versionCode 38`).
+  repite el texto, comprueba que la version instalada es `0.2.2-blood`
+  (`versionCode 39`).
 - **Subrayado rojo en el texto de otra app**: solo está garantizado en la franja
   del teclado (ondulado rojo). En el texto del host la app envía `UnderlineSpan` y
   `ForegroundColorSpan` con el color de peligro del tema, pero Android no da a un
@@ -1048,8 +1081,8 @@ export ANDROID_HOME=/opt/android-sdk   # o crea local.properties con sdk.dir=...
 
 La primera ejecucion descarga Android Gradle Plugin 8.7.3, Kotlin 2.4.0 y JUnit
 4.13.2; despues puedes anadir `--offline`. Resultado esperado: `BUILD SUCCESSFUL`,
-48 suites y 1164 tests por variante (los mismos en Debug y Release), y
-`app/build/outputs/apk/debug/bloodboard-0.2.1-blood-debug.apk` (incluye
+48 suites y 1209 tests por variante (los mismos en Debug y Release), y
+`app/build/outputs/apk/debug/bloodboard-0.2.2-blood-debug.apk` (incluye
 `arm64-v8a` y un stub x86_64 para emulador).
 
 `assembleRelease` aplica R8 y shrink de recursos y exige la configuracion de firma
@@ -1066,7 +1099,14 @@ verifico reproducible byte a byte en una copia limpia (sin `build/`, `app/build/
 --no-build-cache --rerun-tasks`): el APK release y `mapping.txt` salen identicos a
 los publicados (hashes en "Mediciones reales"). Para `0.2.0-blood` (`versionCode 37`)
 no se ha rehecho la comprobacion de rebuild limpio byte-identico; hashes verificados
-en "Mediciones reales".
+en "Mediciones reales". Para `0.2.2-blood` (`versionCode 39`) los gates Debug y
+Release con `--rerun-tasks` pasaron verdes y el rebuild limpio en el arbol
+(`./gradlew clean :app:assembleDebug :app:assembleRelease --offline
+--no-build-cache --rerun-tasks`) dio los hashes de "Mediciones reales" para
+release, `mapping.txt` y debug; no se ha repetido en copia sin `build/`. Las
+mediciones de APK se toman siempre de builds limpios con `--no-build-cache
+--rerun-tasks` (un empaquetado incremental del debug tras la build release
+puede dejar hueco muerto en el zip).
 
 ### Reconstruir `libblood_jni.so` (NDK)
 
@@ -1117,7 +1157,7 @@ app/src/main/assets/catalog.json                catalogo de packs embebido
 app/src/main/assets/licenses/                   textos OFL y CC BY 2.0 FR
 app/src/main/jniLibs/arm64-v8a/                 libteclado_blood.so (motor) y libblood_jni.so
 app/src/debug/                                  DebugActivity y stub x86_64 para emulador
-app/src/test/                                   tests JVM (JUnit 4), 48 suites / 1164 tests
+app/src/test/                                   tests JVM (JUnit 4), 48 suites / 1209 tests
                                                 (incluye EditorSessionTest.kt,
                                                 InstalledKnownWordsTest.kt,
                                                 PackSelectionTest.kt,
@@ -1260,7 +1300,10 @@ o un `next_words` de 1 campo se acepta con `unknown`, y un codigo desconocido de
 a `unknown`. Las palabras del usuario ademas pesan por recencia en el motor, se
 eximen de `exact_priority` y entran en `next_words` y en `predict_folded_ctx`. La app pide correcciones desde 2
 escalares (`MIN_CORRECTION_SCALARS`) y mantiene `MIN_AUTOCORRECT_LENGTH = 4`
-para aplicar autocorreccion en frontera. El cursor, la seleccion, la composicion
+para aplicar autocorreccion en frontera. El presupuesto de ediciones es 1 por
+debajo de 4 escalares y 2 desde 4 (`BloodEngine.maxEditsForWord`); las `C` de 2
+ediciones para 4+ escalares llegan con `auto=false` y solo se aplican al tocar (el
+gate de `auto` sigue en distancia <=1). El cursor, la seleccion, la composicion
 y los taps de chip se resuelven en `EditorSession` (logica pura con interfaces
 `Editor`/`SuggestionEngine`): seleccion limpia chips, taps obsoletos no mutan
 texto, `Replace` valida palabra anterior y no reemplaza con seleccion o a mitad
@@ -1291,8 +1334,12 @@ optimista si `setComposingText` devuelve `false`, y `FieldStartTracker` no
 resetea la composicion con `restarting` y la misma conexion. El subrayado rojo de
 palabra desconocida en el host es best-effort (`UnderlineSpan` +
 `ForegroundColorSpan` con `wordUnderline` del tema, verificado el texto antes del
-cursor antes de reenviar); al confirmar se mantiene la marca en una memoria de
-sesion de 64 palabras FIFO y tocar una palabra marcada (solo via
+cursor antes de reenviar); una letra que continua la palabra marcada conserva la
+marca y su menu hasta el resultado del motor de la nueva composicion (conocida ->
+plano, desconocida -> nueva marca), el subrayado de la composicion viva cubre la
+continuacion, y al confirmar en frontera o con Enter con la peticion en vuelo se
+envian los spans de la palabra confirmada completa y se mantiene la marca en una
+memoria de sesion de 64 palabras FIFO; tocar una palabra marcada (solo via
 `onUpdateSelection` con seleccion nueva) coloca el cursor al final y reabre el menu
 de la palabra confirmada (`ConfirmedWordTap`). La franja es estatica, con 3 huecos fijos e iguales
 (izquierda, centro, derecha): el centro lleva `chips[0]`, los chips de palabra
@@ -1354,8 +1401,39 @@ logica, gates de build (tests debug/release, R8, `aapt2`, `apksigner`,
 temporales. El motor Blood se construyo con su toolchain y se valido con pruebas
 propias de carga de packs, evaluacion y latencia host.
 
-### Mediciones reales (2027-01-01; lib y tests del core del 2027-01-01)
+### Mediciones reales (2027-01-02; lib y tests del core del 2027-01-01)
 
+- APK release 0.2.2-blood: **1378249 bytes** (objetivo <= 2 MB cumplido, 1.31 MiB,
+  sin diccionarios dentro), 42 entradas en el zip, 1 dex (`classes.dex` 480272
+  bytes, SHA-256
+  `06c4b4798967cd04af5897091db76816b9b31d48ad25371a1c214603ed486db1`), firmada
+  v2/v3 (`apksigner verify --min-sdk-version 26 --verbose` da v2 y v3 true),
+  `zipalign -c -v 4` correcto en release y debug, 0 permisos (`aapt2 dump
+  permissions` solo `package: primigenum.blood.keyboard`), `aapt2 dump badging`
+  `versionCode='39' versionName='0.2.2-blood'`, minSdk 28, targetSdk 35, `ime`,
+  `arm64-v8a`; sin packs, sin `DebugActivity` y sin `classes2.dex`; SHA-256
+  `dc5a04c6ec3ef9a1560716425ac647beced311c4c7609b06dd5adf832b7f6694`, copia local
+  `bloodboard-0.2.2-blood.apk` en la raiz del proyecto (en desarrollo, no
+  publicado); `mapping.txt`: 3710717 bytes, SHA-256
+  `5c4e1d3ab3190eb84b66f700815ff7d62a4f7dc33fb8cf26a51b160d17c03c28`; hashes de
+  `libteclado_blood.so` `a73e91dd…` 472440 bytes, `libblood_jni.so` `5c163372…`
+  13568 bytes y `catalog.json` `65733384…` 1848 bytes identicos a los del APK
+  0.2.0 y a `AGENTS.md`. Cambio funcional: tras tocar un chip de prediccion, los
+  signos de cierre `, . ? ! ; : … ) ] } » ” ’` quedan pegados a la palabra
+  (`palabra.`); aperturas, comillas rectas, `-` y el resto conservan el espacio.
+  Ademas la raiz de Ajustes anade la tarjeta **CAMPO DE PRUEBAS** (entre `EN USO`
+  y TECLADO) con un campo de texto para probar el teclado y las sugerencias dentro
+  de BloodBoard: `TYPE_CLASS_TEXT` sin `NO_SUGGESTIONS` (chips visibles), el texto
+  se conserva entre recomposiciones de la pantalla y la ventana encoge con el IME
+  (`adjustResize` + `WindowInsets.Type.ime()`).
+  Para probar el teclado ahi: abre Ajustes (pulsacion larga en Intro ->
+  Ajustes), toca el campo y teclea (`cas` muestra los chips en la franja; el
+  texto sigue tras entrar en una pantalla hija y volver).
+- APK debug 0.2.2-blood: 4972104 bytes, SHA-256
+  `ce943a1cb723748858dbf2c056a740bfe2fafa2b421faadd99d625bb3b5a2016` (45 entradas,
+  3 dex: `classes.dex` 2626000 bytes, `classes2.dex` 11884 bytes, `classes3.dex`
+  1273432 bytes; `arm64-v8a` con `libteclado_blood.so` 472440 bytes `a73e91dd…` y
+  stub x86_64 `libteclado_blood.so` 5160 bytes / `libblood_jni.so` 12624 bytes).
 - APK release 0.2.1-blood: **1377993 bytes** (objetivo <= 2 MB cumplido, 1.31 MiB,
   sin diccionarios dentro), 42 entradas en el zip, 1 dex (`classes.dex` 477136
   bytes, SHA-256
@@ -1414,7 +1492,7 @@ propias de carga de packs, evaluacion y latencia host.
   publicados en `v0.2.4` (ES) y `v0.2.0` (EN/RU); hashes de los zips `b51ddfe6…`,
   `afe1bb9e…`, `3e3a1c56…`; la evaluacion carga ES 25509 palabras / 134542
   n-gramas, EN 31383 / 129779 y RU 55361 / 78152.
-- Tests JVM: **48 suites, 1164 tests por variante** en Debug y Release (0 fallos,
+- Tests JVM: **48 suites, 1209 tests por variante** en Debug y Release (0 fallos,
   0 errores, 0 omitidos; `--rerun`; desglose por suite en los XML de
   `app/build/test-results/testDebugUnitTest` y
   `app/build/test-results/testReleaseUnitTest`). Tests del core Blood: **91/91** (0 fallos; detalle en

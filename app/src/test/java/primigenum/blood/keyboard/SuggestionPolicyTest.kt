@@ -693,6 +693,26 @@ class SuggestionPolicyTest {
     }
 
     @Test
+    fun attachedSignsAfterPredictionAreExactlyTheClosingSet() {
+        val attached = listOf(
+            ",", ".", "?", "!", ";", ":", "\u2026", ")", "]", "}", "\u00bb", "\u201d", "\u2019",
+        )
+        assertEquals(attached.toSet(), SuggestionPolicy.ATTACHED_AFTER_PREDICTION)
+        for (sign in attached) {
+            assertTrue("sign=$sign", SuggestionPolicy.attachesAfterPrediction(sign))
+        }
+        val detached = listOf(
+            "\u00bf", "\u00a1", "(", "[", "{", "\u00ab", "\u201c", "\u2018", "\"", "'", "-",
+            "@", "#", "&", "*", "+", "=", "<", ">", "\\", "/", "_", "|", "~", "^", "\u00b0",
+            "\u2022", "\u00f7", "\u00d7", "\u221a", "\u03c0", "%", "0", "\u20ac", " ",
+            "", "..", ",,", ". ", " ,",
+        )
+        for (sign in detached) {
+            assertFalse("sign=$sign", SuggestionPolicy.attachesAfterPrediction(sign))
+        }
+    }
+
+    @Test
     fun effectiveCorrectionSkipsWordsThatAreValidPrefixes() {
         assertTrue(SuggestionPolicy.hasValidCompletion("hol", listOf("hola")))
         assertTrue(SuggestionPolicy.hasValidCompletion("est", listOf("este", "esta", "estas")))

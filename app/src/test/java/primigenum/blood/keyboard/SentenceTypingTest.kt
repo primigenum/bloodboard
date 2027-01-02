@@ -585,4 +585,44 @@ class SentenceTypingTest {
             visibleStripSlots(h.session.chips, state, true),
         )
     }
+
+    @Test
+    fun attachedSignAfterInsertedCorrectionChipJoinsPredictedWord() {
+        for (sign in listOf(",", ".", "?", "!")) {
+            val h = SentenceHarness()
+            h.typeLetters("Hola")
+            h.session.commitBoundary(" ")
+            h.typeLetters("que")
+            h.session.commitBoundary(" ")
+            h.typeLetters("tsl")
+            val chip = h.session.chips.first { it.kind == SuggestionKind.CORRECTION }
+            assertEquals(ChipApplyOutcome.Inserted("tal "), h.session.tapChip(chip))
+            assertEquals("Hola que tal ", h.editor.text)
+            val outcome = h.session.commitBoundary(sign)
+            assertEquals("sign=$sign", "Hola que tal$sign", h.editor.text)
+            assertEquals("sign=$sign", sign, outcome.committed)
+            assertEquals("sign=$sign", "Hola que tal$sign".length, h.editor.selStart)
+            assertEquals("sign=$sign", "Hola que tal$sign".length, h.editor.selEnd)
+            assertTrue("sign=$sign", h.session.chips.isEmpty())
+        }
+    }
+
+    @Test
+    fun letterAfterAttachedPeriodContinuesWithFreshSentenceContext() {
+        val h = SentenceHarness()
+        h.typeLetters("Hola")
+        h.session.commitBoundary(" ")
+        h.typeLetters("que")
+        h.session.commitBoundary(" ")
+        h.typeLetters("tsl")
+        val chip = h.session.chips.first { it.kind == SuggestionKind.CORRECTION }
+        h.session.tapChip(chip)
+        h.session.commitBoundary(".")
+        h.typeLetters("x")
+        assertEquals("Hola que tal.x", h.editor.text)
+        assertEquals(
+            SuggestionRequest.ForWord("x", false, "", ""),
+            h.engine.requests.last(),
+        )
+    }
 }
