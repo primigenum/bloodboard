@@ -11,7 +11,8 @@
             android:name=".BloodSettingsActivity"
             android:exported="true"
             android:label="@string/settings_title"
-            android:theme="@android:style/Theme.Material.NoActionBar" />
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
 
         <provider
             android:name=".ShareExportProvider"

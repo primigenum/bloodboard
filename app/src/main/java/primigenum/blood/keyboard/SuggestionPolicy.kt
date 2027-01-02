@@ -621,6 +621,28 @@ object SuggestionPolicy {
         else -> chip.text + " "
     }
 
+    /**
+     * Signs that attach to a predicted word: the chip's trailing space is removed so
+     * `palabra.` stays joined. Openings, straight quotes, hyphen and the rest stay out.
+     */
+    val ATTACHED_AFTER_PREDICTION: Set<String> = setOf(
+        ",",
+        ".",
+        "?",
+        "!",
+        ";",
+        ":",
+        "\u2026",
+        ")",
+        "]",
+        "}",
+        "\u00bb",
+        "\u201d",
+        "\u2019",
+    )
+
+    fun attachesAfterPrediction(text: String): Boolean = text in ATTACHED_AFTER_PREDICTION
+
     /** Visible chip label: ADD_WORD shows `+ Añadir «word»`; others show their text. */
     fun chipLabel(chip: SuggestionChip): String =
         if (chip.kind == SuggestionKind.ADD_WORD) "+ A\u00f1adir \u00ab${chip.text}\u00bb" else chip.text
@@ -1187,7 +1209,12 @@ class WordSession {
         // A new word starts with an empty composition; edits to older text no longer apply.
         if (composition.isEmpty()) autocorrectSuppressed = false
         composition += addition
-        unknownWord = null
+        // Extending the marked unknown word keeps its underline until the next result settles
+        // the longer word; any other append drops the stale mark.
+        val previousMark = unknownWord
+        unknownWord = previousMark?.takeIf {
+            it.word.isNotEmpty() && composition.startsWith(it.word)
+        }
         cachedWord = null
         cachedCorrection = null
         cachedAuto = false
@@ -1241,7 +1268,13 @@ class WordSession {
         // A new request drops visible chips from the previous one at once, so a tap on an
         // old chip can never pair with the new request; the service clears the view too.
         chips = emptyList()
-        unknownWord = null
+        // Only a request for the continuation of the marked word carries its mark; any other
+        // request (or a different word) drops it before the next result arrives.
+        val previousMark = unknownWord
+        val continuing = request is SuggestionRequest.ForWord && request.word == composition
+        unknownWord = previousMark?.takeIf {
+            continuing && it.word.isNotEmpty() && composition.startsWith(it.word)
+        }
         currentRequest = request
         currentToken = ++nextToken
         val nextRequest = request as? SuggestionRequest.ForNextWord

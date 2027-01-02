@@ -834,15 +834,15 @@ class BloodEngine(
         internal const val EXCEPTION_STAGE_INIT = 3
         internal const val EXCEPTION_STAGE_PERSONALIZATION = 4
 
-        private const val WORD_LONG_MIN_LETTERS = 7
+        private const val WORD_LONG_MIN_LETTERS = 4
         private const val WORD_MAX_EDITS_SHORT = 1
         private const val WORD_MAX_EDITS_LONG = 2
         private const val CACHE_MAX_ENTRIES = 32
         private const val CACHE_MAX_BYTES = 64L * 1024L
 
         /**
-         * Adaptive edit budget aligned with the core: fewer than 7 code points allow one
-         * edit (six-letter words stay conservative), 7 or more allow two.
+         * Adaptive edit budget aligned with the core: fewer than 4 code points allow one
+         * edit, 4 or more allow two.
          */
         internal fun maxEditsForWord(word: String): Int =
             if (word.codePointCount(0, word.length) >= WORD_LONG_MIN_LETTERS) {

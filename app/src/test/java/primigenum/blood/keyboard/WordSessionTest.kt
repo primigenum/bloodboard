@@ -1126,16 +1126,51 @@ class WordSessionTest {
     }
 
     @Test
-    fun unknownWordClearedOnEveryWordSessionTransition() {
+    fun unknownWordClearedOnEveryWordSessionTransitionExceptContinuation() {
         fun assertCleared(action: (WordSession) -> Unit) {
             val session = markedSession()
             action(session)
             assertNull(session.unknownWord)
         }
-        assertCleared { it.appendLetter("x") }
-        assertCleared { it.readopt("Xkopr", "x") }
+        // Continuing the marked word keeps the mark while the next result is in flight.
+        run {
+            val session = markedSession()
+            assertEquals("Xkoprx", session.appendLetter("x"))
+            assertEquals("Xkopr", session.unknownWord?.word)
+            val (token, request) = session.requestFor(TextContext("Xkoprx", "", ""))
+            assertEquals(SuggestionRequest.ForWord("Xkoprx", true), request)
+            assertEquals("Xkopr", session.unknownWord?.word)
+            assertTrue(session.chips.isEmpty())
+            session.onResult(token, request, EngineResult(known = true, complete = true))
+            assertNull(session.unknownWord)
+        }
+        run {
+            val session = markedSession()
+            // readopt appends prefix+letter, which still starts with the marked word.
+            assertEquals("XkoprXkoprx", session.readopt("Xkopr", "x"))
+            assertEquals("Xkopr", session.unknownWord?.word)
+        }
+        run {
+            val fresh = WordSession()
+            fresh.resetField(EditorFlags())
+            val menu = listOf(WordMenuItem(WordMenuItemKind.CORRECTION, "cor1", "cor1", 90))
+            fresh.setConfirmedUnknownWord("Xkopr", menu)
+            assertEquals("Xkoprx", fresh.readopt("Xkopr", "x"))
+            assertEquals("Xkopr", fresh.unknownWord?.word)
+        }
+        run {
+            val fresh = WordSession()
+            fresh.resetField(EditorFlags())
+            val menu = listOf(WordMenuItem(WordMenuItemKind.CORRECTION, "cor1", "cor1", 90))
+            fresh.setConfirmedUnknownWord("Xkopr", menu)
+            assertEquals("Otrax", fresh.readopt("Otra", "x"))
+            assertNull(fresh.unknownWord)
+        }
         assertCleared { it.deleteBackward() }
-        assertCleared { it.requestFor(TextContext("Xkopr", "", "")) }
+        assertCleared { it.adoptComposition("Xkop") }
+        assertCleared { it.requestFor(SuggestionRequest.ForWord("otra", true)) }
+        assertCleared { it.requestFor(SuggestionRequest.ForNextWord("", "Xkopr")) }
+        assertCleared { it.requestFor(SuggestionRequest.None) }
         assertCleared { it.cancelPending() }
         assertCleared { it.discardSuggestions() }
         assertCleared { it.clearChips() }
@@ -1146,6 +1181,71 @@ class WordSessionTest {
         assertCleared { it.onEnter() }
         assertCleared { it.suggestionsEnabled = false }
         assertCleared { it.clearUnknownWord() }
+    }
+
+    @Test
+    fun unknownWordContinuationKeepsMarkUntilNextResult() {
+        // A known next result clears the carried mark.
+        run {
+            val session = markedSession()
+            session.appendLetter("x")
+            val (token, request) = session.requestFor(TextContext("Xkoprx", "", ""))
+            assertEquals("Xkopr", session.unknownWord?.word)
+            assertTrue(session.chips.isEmpty())
+            assertEquals(token, session.currentToken)
+            session.onResult(token, request, EngineResult(known = true, complete = true))
+            assertNull(session.unknownWord)
+        }
+
+        // An unknown next result replaces the mark with the longer word.
+        run {
+            val session = markedSession()
+            session.appendLetter("x")
+            val (token, request) = session.requestFor(TextContext("Xkoprx", "", ""))
+            val chips = session.onResult(
+                token,
+                request,
+                EngineResult(corrections = listOf(correction("cor1", 90))),
+            )
+            assertEquals("Xkoprx", session.unknownWord?.word)
+            assertEquals(
+                "cor1",
+                session.unknownWord!!.menu.first { it.kind == WordMenuItemKind.CORRECTION }.text,
+            )
+            assertTrue(chips.any { it.kind == SuggestionKind.ADD_WORD })
+        }
+
+        // Incomplete/error and empty-menu results clear the carried mark.
+        run {
+            val session = markedSession()
+            session.appendLetter("x")
+            val (token, request) = session.requestFor(TextContext("Xkoprx", "", ""))
+            session.onResult(token, request, EngineResult(known = false, complete = false))
+            assertNull(session.unknownWord)
+        }
+        run {
+            val session = markedSession()
+            session.appendLetter("x")
+            val (token, request) = session.requestFor(TextContext("Xkoprx", "", ""))
+            session.onResult(token, request, EngineResult(known = true), allowAddWord = false)
+            assertNull(session.unknownWord)
+        }
+
+        // A stale result for the previous word never overwrites or drops the carried mark.
+        run {
+            val session = markedSession()
+            val (oldToken, oldRequest) = session.requestFor(TextContext("Xkopr", "", ""))
+            val (priorToken, priorRequest) = session.requestFor(TextContext("Xkopr", "", ""))
+            session.appendLetter("x")
+            val (token, request) = session.requestFor(TextContext("Xkoprx", "", ""))
+            assertEquals("Xkopr", session.unknownWord?.word)
+            session.onResult(oldToken, oldRequest, EngineResult(known = true))
+            assertEquals("Xkopr", session.unknownWord?.word)
+            session.onResult(priorToken, priorRequest, EngineResult(known = true))
+            assertEquals("Xkopr", session.unknownWord?.word)
+            session.onResult(token, request, EngineResult(known = true))
+            assertNull(session.unknownWord)
+        }
     }
 
     @Test
